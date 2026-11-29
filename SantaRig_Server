@@ -1,0 +1,357 @@
+--[[
+	🎅 SantaRig_Server — Santa joue ses animations (publiées) : il respire, et de temps en temps il fait une scène
+	📍 ServerScriptService ▸ SantaRig_Server (Script)
+
+	• Santa = le modèle « Santa Claus » du kit (R6, son sac, le cadeau, la boule de neige, la tasse, la clochette,
+	  la liste, le cookie et le sucre d'orge sont sur des Motor6D : les animations les bougent).
+	• Les animations viennent de NPC_DIALOG_CONFIG ▸ Profiles.SantaClaus.Animations (les IDs publiés).
+	  En Studio, tant qu'un ID est vide, la KeyframeSequence de ServerStorage ▸ SantaAnimations est utilisée.
+	• Ce qu'il fait quand personne ne lui parle : Profiles.SantaClaus.Behaviours (au hasard, jamais 2 fois de suite),
+	  joué ici sur le serveur → tous les joueurs voient la même chose.
+	• Quelqu'un lui parle (bouton Talk) → il arrête sa scène et reste attentif tant que ce joueur est près de lui.
+	• Pendant une scène, l'attribut SantaScene = son nom : chaque joueur affiche au-dessus de sa tête LA phrase
+	  de cette scène (NPC_DIALOG_LINES ▸ SantaClaus ▸ Barks ▸ Scenes).
+	• Entre deux scènes (avec des petites pauses), il dit une ou deux phrases (Barks ▸ Lines) en faisant le geste de
+	  leur balise : attribut SantaBark = « numéro de la phrase:compteur ». Lecture seule côté client.
+	• Plusieurs Santa (tu dupliques le modèle) : chacun vit sa vie, indépendamment.
+	• Boule de neige (Snowball, Snowball_Throw) : s'il y a un joueur pas trop loin, Santa se tourne vers lui avant de
+	  lancer (son sac reste en place), puis revient à sa place. Le même pour tout le monde.
+	• Attribut SantaHold = true sur Santa → il ne lance plus de scène (cinématique…).
+	• En test Studio SEULEMENT (IDs pas encore collés) : les KeyframeSequences sont aussi mises à disposition de tes
+	  joueurs de test (ReplicatedStorage ▸ NpcAnimations ▸ SantaClaus, le temps du Play), pour que ses gestes pendant
+	  la discussion et avec ses phrases marchent tout de suite. Rien de tout ça dans le jeu publié.
+	Aucun RemoteEvent : rien à exploiter.
+--]]
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
+local CollectionService = game:GetService("CollectionService")
+local ProximityPromptService = game:GetService("ProximityPromptService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
+
+local cfgModule = ReplicatedStorage:WaitForChild("NPC_DIALOG_CONFIG", 10)
+if not cfgModule then warn("❌ [SantaRig] NPC_DIALOG_CONFIG introuvable") return end
+local D = require(cfgModule)
+
+local PROPS = { "SantaBag", "SantaGift", "Snowball", "SantaMug", "SantaBell", "SantaScroll", "SantaRoll", "SantaCookie", "SantaCane" }
+
+local function profileFor(model)
+	for key, p in pairs(D.Profiles or {}) do
+		local m = p.Match or {}
+		if type(p.Behaviours) == "table" and ((m.Attribute and model:GetAttribute(m.Attribute)) or (m.Name and model.Name == m.Name)) then
+			return key, p
+		end
+	end
+	return nil
+end
+
+-- ID publié, sinon (Studio) la KeyframeSequence du kit
+local tempIds = {}
+local function animId(key, profile, name)
+	local id = profile.Animations and profile.Animations[name]
+	if type(id) == "number" then id = tostring(id) end
+	if type(id) == "string" and id ~= "" and id ~= "0" then
+		return id:find("rbxassetid://", 1, true) and id or ("rbxassetid://" .. id)
+	end
+	if not RunService:IsStudio() then return nil end
+	local k = key .. "/" .. name
+	if tempIds[k] ~= nil then return tempIds[k] or nil end
+	local folder = ServerStorage:FindFirstChild("SantaAnimations")
+	local kfs = folder and folder:FindFirstChild(name)
+	local ok, res = false, nil
+	if kfs and kfs:IsA("KeyframeSequence") then
+		ok, res = pcall(function() return KeyframeSequenceProvider:RegisterKeyframeSequence(kfs) end)
+	end
+	tempIds[k] = ok and res or false
+	return ok and res or nil
+end
+
+-- 🧪 Studio : les gestes joués chez le joueur (discussion, phrases) trouvent aussi les KeyframeSequences du kit
+local function studioMirror(key)
+	if not RunService:IsStudio() then return end
+	local src = ServerStorage:FindFirstChild("SantaAnimations")
+	if not src then return end
+	local na = ReplicatedStorage:FindFirstChild("NpcAnimations")
+	if not na then na = Instance.new("Folder") na.Name = "NpcAnimations" na.Parent = ReplicatedStorage end
+	local f = na:FindFirstChild(key)
+	if f then return end
+	f = Instance.new("Folder")
+	f.Name = key
+	for _, k in ipairs(src:GetChildren()) do
+		if k:IsA("KeyframeSequence") then k:Clone().Parent = f end
+	end
+	f.Parent = na
+end
+
+local function setup(model, key)
+	local hrp = model:FindFirstChild("HumanoidRootPart")
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if not (hrp and hrp:IsA("BasePart") and hum and model:FindFirstChild("Torso")) then
+		warn(("❌ [SantaRig] %s : il faut le modèle « Santa Claus » du kit (R6 + Humanoid)"):format(model:GetFullName()))
+		return nil
+	end
+	local missing = {}
+	for _, n in ipairs(PROPS) do
+		local m = hrp:FindFirstChild(n)
+		if not (m and m:IsA("Motor6D")) then table.insert(missing, n) end
+	end
+	if #missing > 0 then
+		warn(("⚠️ [SantaRig] %s : il manque %s (utilise le modèle « Santa Claus » du kit : le sac et les objets y sont déjà montés)")
+			:format(model:GetFullName(), table.concat(missing, ", ")))
+	end
+	hum.RigType = Enum.HumanoidRigType.R6
+	hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	hum.BreakJointsOnDeath = false
+	hum.RequiresNeck = false
+	hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
+	for _, d in ipairs(model:GetChildren()) do
+		if (d:IsA("Script") or d:IsA("LocalScript")) and d.Name == "Animate" then d.Enabled = false end
+	end
+	hrp.Anchored = true
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") and d ~= hrp then d.Anchored = false end
+	end
+	-- les animations du kit ne doivent pas partir chez chaque joueur avec le modèle
+	local saves = model:FindFirstChild("AnimSaves")
+	if saves then saves.Parent = nil end
+	pcall(function() model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent end)
+	pcall(studioMirror, key)
+	model:SetAttribute("NpcProfile", key)
+	model:SetAttribute("SantaRig", true)
+	CollectionService:AddTag(model, "SantaRig")
+	return hum:FindFirstChildOfClass("Animator") or Instance.new("Animator", hum)
+end
+
+-- 🎯 se tourner vers un joueur (boule de neige) : on pivote le HumanoidRootPart (ancré) autour de lui-même,
+--    le sac (Motor6D « SantaBag » sur le HRP) est contre-tourné pour rester exactement où il est
+local AIM = { Snowball = 26, Snowball_Throw = 20 }   -- portée (studs) de chaque animation
+local AIM_MAX_DEG = 110                               -- il ne se retourne pas complètement
+local function makeAimer(model)
+	local hrp = model:FindFirstChild("HumanoidRootPart")
+	if not hrp then return nil end
+	local base = hrp.CFrame
+	local bag = hrp:FindFirstChild("SantaBag")
+	local bagC0 = bag and bag:IsA("Motor6D") and bag.C0 or nil
+	local yaw = 0
+	local function set(y)
+		yaw = y
+		hrp.CFrame = base * CFrame.Angles(0, y, 0)
+		if bagC0 then bag.C0 = CFrame.Angles(0, -y, 0) * bagC0 end
+	end
+	local function turn(goal, dur)
+		local from = yaw
+		local t0 = os.clock()
+		while true do
+			local u = math.min(1, (os.clock() - t0) / dur)
+			u = u * u * (3 - 2 * u)
+			set(from + (goal - from) * u)
+			if u >= 1 then break end
+			RunService.Heartbeat:Wait()
+		end
+	end
+	local A = {}
+	-- le joueur le plus proche à portée (devant ou sur les côtés), ou nil
+	function A.target(range)
+		local best, bd
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+			local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+			if r and hum and hum.Health > 0 then
+				local loc = base:PointToObjectSpace(r.Position)
+				local d = Vector3.new(loc.X, 0, loc.Z).Magnitude
+				local y = math.atan2(-loc.X, -loc.Z)
+				if d > 3 and d <= range and math.abs(math.deg(y)) <= AIM_MAX_DEG and (not bd or d < bd) then best, bd = y, d end
+			end
+		end
+		return best
+	end
+	function A.aim(y) turn(y, 0.45) end
+	function A.back() if yaw ~= 0 then turn(0, 0.5) end end
+	function A.reset() set(0) end
+	return A
+end
+
+local function run(model, key, profile, animator)
+	local tracks = {}
+	local aimer = makeAimer(model)
+	local function track(name)
+		if tracks[name] ~= nil then return tracks[name] or nil end
+		local id = animId(key, profile, name)
+		if not id then tracks[name] = false return nil end
+		local a = Instance.new("Animation")
+		a.AnimationId = id
+		local ok, tr = pcall(function() return animator:LoadAnimation(a) end)
+		tracks[name] = ok and tr or false
+		if not ok then warn("⚠️ [SantaRig] " .. name .. " : " .. tostring(tr)) end
+		return ok and tr or nil
+	end
+
+	local idle = track("Idle")
+	if idle then idle.Looped = true idle:Play(0.3) else
+		warn("⚠️ [SantaRig] pas d'animation Idle : colle les IDs dans NPC_DIALOG_CONFIG ▸ Profiles.SantaClaus.Animations")
+	end
+
+	-- quelqu'un lui parle : il arrête sa scène (chez tout le monde) tant que ce joueur reste près de lui
+	local busy = {}
+	local current
+	ProximityPromptService.PromptTriggered:Connect(function(prompt, plr)
+		if prompt:IsDescendantOf(model) then
+			local r = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+			busy[plr] = { t = os.clock(), at = r and r.Position }
+			if current and current.IsPlaying then current:Stop(0.25) end
+			model:SetAttribute("SantaScene", nil)
+			model:SetAttribute("SantaBark", nil)
+		end
+	end)
+	Players.PlayerRemoving:Connect(function(plr) busy[plr] = nil end)
+	local function isBusy()
+		local hrp = model:FindFirstChild("HumanoidRootPart")
+		for plr, b in pairs(busy) do
+			local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+			-- fini : il s'éloigne, il a bougé (la discussion bloque ses pas, donc elle est finie), ou au bout de TalkMax s
+			if not (root and hrp) or (root.Position - hrp.Position).Magnitude > (profile.TalkRange or 18)
+				or (b.at and (root.Position - b.at).Magnitude > 4) or os.clock() - b.t > (profile.TalkMax or 45) then
+				busy[plr] = nil
+			end
+		end
+		return next(busy) ~= nil or model:GetAttribute("SantaHold") == true
+	end
+
+	local list = {}
+	for _, b in ipairs(profile.Behaviours) do
+		if type(b[1]) == "string" and (b[2] or 0) > 0 then table.insert(list, { name = b[1], w = b[2] }) end
+	end
+	local gap = profile.BehaviourGap or { 3, 6 }
+	local rng = Random.new()
+	local recent = {}
+
+	-- 💬 ses phrases au-dessus de la tête (NPC_DIALOG_LINES ▸ <profil> ▸ Barks ▸ Lines) : c'est le serveur qui les lance,
+	--    avec le geste de leur balise → le même pour tout le monde, jamais en même temps qu'une scène
+	local barkLines = {}
+	do
+		local lm = ReplicatedStorage:FindFirstChild("NPC_DIALOG_LINES")
+		local ok, L = pcall(function() return lm and require(lm) end)
+		local b = ok and type(L) == "table" and type(L[key]) == "table" and L[key].Barks
+		barkLines = (type(b) == "table" and b.Lines) or (profile.Barks and profile.Barks.Lines) or {}
+	end
+	local function gestureFor(line)
+		local tag = type(line) == "string" and string.match(line, "%[(%a+)%]")
+		local a = tag and profile.AnimTags and (profile.AnimTags[tag] or profile.AnimTags[string.lower(tag)])
+		if type(a) == "table" then
+			local ok = {}
+			for _, n in ipairs(a) do if track(n) then table.insert(ok, n) end end
+			return ok[rng:NextInteger(1, math.max(1, #ok))]
+		end
+		return a
+	end
+	local recentBark, recentSet, barkN = {}, {}, 0
+	local function bark()
+		if #barkLines == 0 then return end
+		local idx
+		for _ = 1, 12 do
+			idx = rng:NextInteger(1, #barkLines)
+			if not recentSet[idx] then break end
+		end
+		recentSet[idx] = true
+		table.insert(recentBark, idx)
+		if #recentBark > math.min(8, #barkLines - 1) then recentSet[table.remove(recentBark, 1)] = nil end
+		local name = gestureFor(barkLines[idx])
+		local tr = name and track(name)
+		barkN += 1
+		model:SetAttribute("SantaBark", idx .. ":" .. barkN)    -- chaque joueur affiche CETTE phrase…
+		local t0 = os.clock()
+		if tr then
+			local aimY = aimer and AIM[name] and aimer.target(AIM[name])
+			if aimY then aimer.aim(aimY) end                         -- 🎯 il se tourne vers le joueur visé
+			current = tr
+			tr.Looped = false
+			tr:Play(0.25)                                          -- …pendant que Santa fait son geste
+			while tr.IsPlaying and os.clock() - t0 < 20 do
+				if isBusy() then tr:Stop(0.25) break end
+				task.wait(0.2)
+			end
+			current = nil
+			if aimY then if isBusy() then aimer.reset() else aimer.back() end end
+		end
+		-- la bulle reste au moins 3 s (le temps de la lire)
+		while os.clock() - t0 < 3 and not isBusy() do task.wait(0.2) end
+		model:SetAttribute("SantaBark", nil)
+	end
+
+	local function scene()
+		local total = 0
+		for _, b in ipairs(list) do if not recent[b.name] and track(b.name) then total += b.w end end
+		if total <= 0 then recent = {} return end
+		local r, pick = rng:NextNumber(0, total), nil
+		for _, b in ipairs(list) do
+			if not recent[b.name] and track(b.name) then
+				r -= b.w
+				if r <= 0 then pick = b break end
+			end
+		end
+		pick = pick or list[1]
+		table.insert(recent, pick.name)
+		recent[pick.name] = true
+		if #recent > math.min(4, #list - 1) then recent[table.remove(recent, 1)] = nil end
+		local tr = track(pick.name)
+		if not tr then return end
+		local aimY = aimer and AIM[pick.name] and aimer.target(AIM[pick.name])
+		if aimY then aimer.aim(aimY) end                             -- 🎯 il se tourne vers le joueur visé
+		current = tr
+		tr.Looped = false
+		tr:Play(0.3)
+		model:SetAttribute("SantaScene", pick.name)      -- (la phrase de la scène, chez chaque joueur)
+		local t0 = os.clock()
+		-- attend la fin (ou qu'on lui parle)
+		while tr.IsPlaying and os.clock() - t0 < 30 do
+			if isBusy() then tr:Stop(0.25) break end
+			task.wait(0.2)
+		end
+		model:SetAttribute("SantaScene", nil)
+		current = nil
+		if aimY then if isBusy() then aimer.reset() else aimer.back() end end
+	end
+	local function pause(a, b)
+		local t = rng:NextNumber(a, b)
+		local t0 = os.clock()
+		while os.clock() - t0 < t and not isBusy() do task.wait(0.2) end
+	end
+
+	-- 🎬 la journée de Santa : une scène, une petite pause, une ou deux phrases (avec leur geste), une pause… et on recommence
+	task.wait(rng:NextNumber(2, 4))
+	while model.Parent do
+		if isBusy() then
+			task.wait(1)
+		else
+			scene()
+			pause(gap[1], gap[2])
+			for _ = 1, rng:NextInteger(1, 2) do
+				if isBusy() or not model.Parent then break end
+				bark()
+				pause(gap[1], gap[2])
+			end
+		end
+	end
+end
+
+local done = {}
+local function try(model)
+	if done[model] or not model:IsA("Model") then return end
+	local key, profile = profileFor(model)
+	if not key then return end
+	done[model] = true
+	local ok, animator = pcall(setup, model, key)
+	if not ok then warn("❌ [SantaRig] " .. tostring(animator)) return end
+	if not animator then return end
+	print(("🎅 [SantaRig] %s prêt (%s)"):format(model:GetFullName(), key))
+	task.spawn(run, model, key, profile, animator)
+end
+
+for _, d in ipairs(workspace:GetDescendants()) do
+	if d:IsA("Model") then task.spawn(try, d) end
+end
+workspace.DescendantAdded:Connect(function(d)
+	if d:IsA("Model") then task.defer(try, d) end
+end)

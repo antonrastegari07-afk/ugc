@@ -290,6 +290,45 @@ end
 function FX.SteamOn(model) steam(model, true) end
 function FX.SteamOff(model) steam(model, false) end
 
+-- 🎯 pendant la discussion (« Snowball fight! ») : Santa se tourne vers TOI avant de lancer, puis revient à sa place.
+--    (Chez toi seulement ; son sac ne bouge pas. Quand c'est le serveur qui lance la boule, c'est lui qui le tourne.)
+local function localAim(model, track)
+	local hrp = model:FindFirstChild("HumanoidRootPart")
+	local me = Players.LocalPlayer and Players.LocalPlayer.Character
+	local myRoot = me and me:FindFirstChild("HumanoidRootPart")
+	if not (hrp and myRoot) or hrp:GetAttribute("SantaAiming") then return end
+	local base = hrp.CFrame
+	local loc = base:PointToObjectSpace(myRoot.Position)
+	local d = Vector3.new(loc.X, 0, loc.Z).Magnitude
+	local goal = math.atan2(-loc.X, -loc.Z)
+	if d < 3 or d > 20 or math.abs(math.deg(goal)) > 110 then return end
+	local bag = hrp:FindFirstChild("SantaBag")
+	local bagC0 = bag and bag:IsA("Motor6D") and bag.C0 or nil
+	hrp:SetAttribute("SantaAiming", true)
+	local yaw = 0
+	local function set(y)
+		yaw = y
+		hrp.CFrame = base * CFrame.Angles(0, y, 0)
+		if bagC0 then bag.C0 = CFrame.Angles(0, -y, 0) * bagC0 end
+	end
+	local function turn(to, dur)
+		local from, t0 = yaw, os.clock()
+		while hrp.Parent do
+			local u = math.min(1, (os.clock() - t0) / dur)
+			u = u * u * (3 - 2 * u)
+			set(from + (to - from) * u)
+			if u >= 1 then break end
+			RunService.RenderStepped:Wait()
+		end
+	end
+	task.spawn(function()
+		turn(goal, 0.4)
+		if track.IsPlaying then track.Stopped:Wait() end
+		turn(0, 0.45)
+		hrp:SetAttribute("SantaAiming", nil)
+	end)
+end
+
 -- ─────────────────────────────────────────────── les pistes d'animation de Santa (jouées par le serveur ou par ton dialogue)
 local function near(model)
 	local cam = workspace.CurrentCamera
@@ -308,6 +347,11 @@ local function watch(model)
 		local steaming = false
 		table.insert(conns, track:GetMarkerReachedSignal("Fx"):Connect(function(param)
 			if param == "SteamOn" then steaming = true elseif param == "SteamOff" then steaming = false end
+			-- (une boule de neige jouée par TON dialogue — pas une scène du serveur : il te vise)
+			if param == "SnowScoop" and model:IsDescendantOf(workspace) and model:GetAttribute("SantaScene") == nil
+				and model:GetAttribute("SantaBark") == nil then
+				task.spawn(localAim, model, track)
+			end
 			if param == "SteamOff" or near(model) then
 				local f = FX[param]
 				if f then pcall(f, model) end
