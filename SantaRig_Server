@@ -148,7 +148,7 @@ local function makeAimer(model)
 			u = u * u * (3 - 2 * u)
 			set(from + (goal - from) * u)
 			if u >= 1 then break end
-			RunService.Heartbeat:Wait()
+			task.wait()
 		end
 	end
 	local A = {}

@@ -290,6 +290,7 @@ local skipIndex = 1
 local busyUntil = 0           -- anti double-clic
 
 local refresh, toast          -- (définies plus bas)
+local openPos                 -- (définie plus bas)
 local TABS_W, GAP = 200, 22
 local PW, PH = UI.Width or 1000, UI.Height or 600
 local W = TABS_W + GAP + PW
@@ -1097,7 +1098,9 @@ end
 
 -- 📅 avant le début : uniquement l'écran « bientôt »
 local function showSoon(on)
+	local was = soon.page.Visible
 	soon.page.Visible = on
+	if was ~= on and isOpen and openPos then tween(root, 0.25, { Position = openPos(true) }, Enum.EasingStyle.Quad) end   -- (recentré)
 	header.Visible = not on
 	content.Visible = not on
 	for _, t in pairs(tabBtns) do t.slot.Visible = not on end
@@ -1303,9 +1306,19 @@ local function fit()
 		0.3, 1.5)
 	return true
 end
-local function openPos(opened)
+openPos = function(opened)
 	local extra = (view and view.tester) and TESTBAR_H * uiScale.Scale or 0
-	return UDim2.new(0.5, 0, opened and 0.5 or 0.56, topY() / 2 + 6 - extra / 2)
+	-- 🎯 le panneau est centré à l'écran : avant l'event (sans les onglets) il est seul, on le recentre sur lui
+	local alone = soon.page.Visible
+	if view == nil then     -- (1re ouverture, la réponse du serveur n'est pas encore là : on se fie à la date)
+		local ok, st = pcall(function()
+			local t = C.StartUTC
+			return DateTime.fromUniversalTime(t.Year, t.Month, t.Day, t.Hour or 0, t.Minute or 0, 0).UnixTimestamp
+		end)
+		alone = ok and serverNow() < st
+	end
+	local dx = alone and -(TABS_W + GAP) / 2 * uiScale.Scale or 0
+	return UDim2.new(0.5, dx, opened and 0.5 or 0.56, topY() / 2 + 6 - extra / 2)
 end
 local function onViewport()
 	if fit() and isOpen then root.Position = openPos(true) end
