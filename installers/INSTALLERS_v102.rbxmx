@@ -8056,19 +8056,7 @@ local function render(mult)
 	infoRow("➕", "Stacks with your other boosts", "It adds on top of the boosts you already have.", n())
 
 	sectionTitle("WHY SUBSCRIBE?", n())
-	local save1 = st.permPrice - st.subPrice
-	if save1 > 0 then
-		local why = "Only playing for a month or two? Pay just for the time you play: 1 month costs "
-			.. rbx(st.subPrice) .. " instead of " .. rbx(st.permPrice) .. " for the permanent pass, so you keep "
-			.. gold(rbx(save1)) .. "."
-		local save2 = st.permPrice - 2 * st.subPrice
-		if save2 > 0 then
-			why ..= " Even with 2 months (" .. rbx(2 * st.subPrice) .. ") you still save " .. rbx(save2) .. "."
-		end
-		infoRow("💰", "Save up to " .. gold(rbx(save1) .. " Robux"), why, n())
-	else
-		infoRow("💸", "Pay month by month", rbx(st.subPrice) .. " per month instead of " .. rbx(st.permPrice) .. " for the permanent pass.", n())
-	end
+	infoRow("💸", "Much cheaper to start", rbx(st.subPrice) .. " per month instead of " .. rbx(st.permPrice) .. " for the permanent pass.", n())
 	infoRow("🔒", "No surprise payments", "It never renews by itself. Each month, you decide if you want to renew.", n())
 
 	sectionTitle("FREQUENTLY ASKED QUESTIONS", n())
