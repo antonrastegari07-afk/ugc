@@ -1,0 +1,18 @@
+{
+  "id": "LivePrices_MAJ2",
+  "title": "💎 Prix Roblox Plus sur TOUS les boutons (exact si Roblox l'envoie, sinon -10 % / -20 % calculé) + ligne de contrôle dans la console",
+  "version": 1,
+  "marker": "[LivePrices v2]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted14",
+  "targets": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "LivePrices"], "class": "LocalScript", "edits": ["01"]},
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "offers on screen"], "class": "LocalScript", "edits": ["02"]},
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup"], "class": "LocalScript", "edits": ["03"]},
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "GiftingClient"], "class": "LocalScript", "edits": ["04"]},
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "HalloweenEvent_Client"], "class": "LocalScript", "edits": ["05"]},
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "ChristmasEvent_Client"], "class": "LocalScript", "edits": ["05"]}
+  ],
+  "creates": [
+    {"parent": ["ReplicatedStorage"], "name": "PlusPrice", "class": "ModuleScript", "file": "PlusPrice.module.lua"}
+  ]
+}

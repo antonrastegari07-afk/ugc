@@ -1,0 +1,14 @@
+{
+  "id": "GiftSubscription",
+  "title": "🎁 Offrir un abonnement x5 / x10 (30 jours) : section SUBSCRIPTION à côté des SPINS dans le menu cadeaux",
+  "version": 1,
+  "marker": "[GiftSub v1]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted14",
+  "targets": [
+    {"path": ["ReplicatedStorage", "GIFT_CONFIG"], "class": "ModuleScript", "edits": ["G1","G2","G3","G4"]},
+    {"path": ["ServerScriptService", "GIFT system"], "class": "Script", "edits": ["S1","S2","S3"]},
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "GiftingClient"], "class": "LocalScript", "edits": ["C1","C2","C3"]},
+    {"path": ["ServerScriptService", "TimedPasses"], "class": "Script", "edits": ["T1"]}
+  ],
+  "creates": []
+}

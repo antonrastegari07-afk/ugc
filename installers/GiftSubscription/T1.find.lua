@@ -1,0 +1,1 @@
+-- 📱 INFOS POUR LE CLIENT (fenêtre de choix du shop)

@@ -1,0 +1,12 @@
+{
+  "id": "SubscriptionPopup_MAJ4",
+  "title": "🖼️ Fenêtre d'abonnement : icônes du jeu à la place des emojis",
+  "version": 1,
+  "marker": "[SubPopup v4]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted14",
+  "targets": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup"], "class": "LocalScript",
+     "edits": ["01","02","03","04","05","06","07","08","09","10","11","12"]}
+  ],
+  "creates": []
+}

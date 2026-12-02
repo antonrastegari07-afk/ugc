@@ -1,0 +1,1 @@
+				robuxPrice[pid] = (function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, pid, "Product") end end return tonumber(i.PriceInRobux) end)(info) -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)

@@ -24,6 +24,10 @@ require(game.ServerStorage.INSTALLERS_v102.LivePrices)()             -- prix exa
 require(game.ServerStorage.INSTALLERS_v102.PlusPrices)()             -- après LivePrices : prix réduits Roblox Plus (GetProductInfoAsync)
 require(game.ServerStorage.INSTALLERS_v102.TimedPass_MAJ2)()         -- ID des produits Subsciption + jamais cumulé avec le pass (acheté/offert)
 require(game.ServerStorage.INSTALLERS_v102.TimedPass_MAJ3)()         -- après MAJ2 : ID x5/x10 imposés + nom/prix vérifiés dans la console
+require(game.ServerStorage.INSTALLERS_v102.LivePrices_MAJ2)()        -- après PlusPrices : réduction Roblox Plus vraiment affichée partout
+require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup_MAJ4)() -- icônes du jeu à la place des emojis
+require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ2)()         -- après BanReplay : recherche par joueur / période
+require(game.ServerStorage.INSTALLERS_v102.GiftSubscription)()       -- après TimedPass : offrir un abonnement (section SUBSCRIPTION)
 require(game.ServerStorage.INSTALLERS_v102.TimedPass)()
 require(game.ServerStorage.INSTALLERS_v102.PerfFix)()                -- après LockAimBillboards et Multiplicateurs (v2)
 ```
@@ -52,6 +56,10 @@ Pour retirer : même ligne avec `("uninstall")`, **dans l'ordre inverse** de l'i
 | PlusPrices | LivePrices, SubscriptionPopup, offers on screen, GiftingClient, HalloweenEvent_Client, ChristmasEvent_Client : GetProductInfo → GetProductInfoAsync | — |
 | TimedPass_MAJ2 | TimedPasses (ID produits 3738659058 / 3738659296 si encore à 0, possession du pass inconnue = abonnement à 0, réessais) | — |
 | TimedPass_MAJ3 | TimedPasses (ID 3738659058 / 3738659296 imposés, nom + prix affichés au démarrage) | — |
+| LivePrices_MAJ2 | LivePrices, offers on screen, SubscriptionPopup, GiftingClient, HalloweenEvent_Client, ChristmasEvent_Client : prix calculé par PlusPrice | PlusPrice (ModuleScript, ReplicatedStorage) |
+| SubscriptionPopup_MAJ4 | SubscriptionPopup (icônes du jeu au lieu des emojis) | — |
+| BanReplay_MAJ2 | BanReplay (action « search »), Admin client (barre de recherche + périodes) | — |
+| GiftSubscription | GIFT_CONFIG (catégorie + 2 items à ID 0), GIFT system (livraison + contrôles), GiftingClient (écran SUBSCRIPTION), TimedPasses (_G.TimedPassGift) | — |
 | TimedPass | Z New Process receip handler…, les 2 boutons x5/x10 du shop | TimedPasses, TimedPassClient |
 
 Chaque ajout est marqué dans le code (`[PtsSafe v1]`, `[PvPDupFix v1]`, …) → Ctrl+Shift+F.
@@ -59,6 +67,9 @@ Chaque ajout est marqué dans le code (`[PtsSafe v1]`, `[PvPDupFix v1]`, …) �
 ## Réglages à faire
 - **TimedPass** : crée 2 Developer Products (« x5 Points — 30 days » 1599 R$, « x10 Points — 30 days » 3199 R$)
   et colle leurs ID dans `ServerScriptService ▸ TimedPasses ▸ CONFIG.PRODUCTS`. Tant que c'est 0 : rien ne change.
+- **GiftSubscription** : crée 2 NOUVEAUX Developer Products (« Gift Subscription x5 — 30 days »,
+  « Gift Subscription x10 — 30 days », même prix que tes abonnements) et colle leurs ID dans
+  `ReplicatedStorage ▸ GIFT_CONFIG` (lignes `kind = "subscription"`). Tant que c'est 0 : section cachée.
 - **PointsSafety** : `PtsSafe.USE_V1_FALLBACK = true`. Mets `false` seulement si tu étais passé de
   PlayerData_v1 à v2 EXPRÈS pour remettre tout le monde à zéro.
 

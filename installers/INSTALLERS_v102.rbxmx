@@ -3109,6 +3109,234 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX7">
 			<Properties>
+				<string name="Name">BanReplay_MAJ2</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🎬 Replays anti-triche : recherche par ID / pseudo du joueur banni et par période (24 h, 7 j, 30 j, dates)  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ2)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ2)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ2)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "BanReplay_MAJ2", title = "🎬 Replays anti-triche : recherche par ID / pseudo du joueur banni et par période (24 h, 7 j, 30 j, dates)",
+	version = 1, marker = "[BanReplay v2]",
+	targets = {
+		{ path = { "ServerScriptService", "BanReplay" }, class = "Script", edits = {
+			{ -- S1
+				find = [=[
+	elseif action == "get" then]=],
+				replace = [=[
+	elseif action == "search" then
+		-- 🔎 [BanReplay v2] TOUS les replays d'un joueur (ID ou pseudo exact), même ceux sortis
+		--    de la liste des 150 derniers : lecture des clés « r_<id>_… » du DataStore.
+		if not rl(player.UserId, "s", 2) then return { ok = false, msg = "trop rapide, attends 2 s" } end
+		local uid = tonumber(a)
+		if not uid and type(a) == "string" and #a >= 3 and #a <= 20 and a:match("^[%w_]+$") then
+			local okN, id = pcall(function() return Players:GetUserIdFromNameAsync(a) end)
+			uid = okN and id or nil
+		end
+		uid = uid and math.floor(uid) or nil
+		if not uid or uid <= 0 then return { ok = false, msg = "joueur introuvable (tape son ID ou son pseudo exact)" } end
+		local okName, name = pcall(function() return Players:GetNameFromUserIdAsync(uid) end)
+		local out = {}
+		local okL = pcall(function()
+			local pages = STORE:ListKeysAsync("r_" .. uid .. "_", 50)
+			for _ = 1, 4 do   -- 200 replays max pour un même joueur
+				for _, k in ipairs(pages:GetCurrentPage()) do
+					local at = tonumber(string.match(k.KeyName, "^r_%d+_(%d+)$"))
+					if at then table.insert(out, { k = k.KeyName, u = uid, at = at }) end
+				end
+				if pages.IsFinished then break end
+				pages:AdvanceToNextPageAsync()
+			end
+		end)
+		if not okL and #out == 0 then return { ok = false, msg = "recherche impossible pour l'instant, réessaie" } end
+		return { ok = true, uid = uid, name = okName and name or tostring(uid), list = out }
+	elseif action == "get" then]=],
+			},
+		} },
+		{ path = { "ServerStorage", "AdminClientScripts.", "Admin client" }, class = "LocalScript", edits = {
+			{ -- AD2
+				find = [=[
+		if S.tab == "saved" then
+			local list = S.data.list or {}
+			if #list == 0 then
+				note(body, 1, "Aucun replay. Un replay est sauvegardé automatiquement quand l'anti-cheat bannit "
+					.. "(ou prive d'UGC) un joueur qu'il enregistrait, ou avec 💾 dans « En cours ».")
+			end
+			for i = 1, math.min(#list, S.shown) do
+				local e = list[i]
+				row(body, i, e.u, string.format("%s  ·  il y a %s", tostring(e.d or e.n or e.u), ago(e.at)),
+					string.format("%s · %s images", tostring(e.reason), tostring(e.frames)), "▶ Voir", RED,
+					function() task.spawn(watch, e.k) end)
+			end
+			if #list > S.shown then
+				row(body, 9999, 1, "…", (#list - S.shown) .. " de plus", "Voir plus", C.BG_LIGHT,
+					function() S.shown += 25 ; screen(false) end)
+			end]=],
+				replace = [=[
+		if S.tab == "saved" then
+			-- 🔎 [BanReplay v2] recherche par joueur (ID ou pseudo) et par période
+			S.period = S.period or "all"
+			local bh = IS_MOBILE and 30 or 36
+			local function inputBox(parent, placeholder, value, size, pos)
+				local tb = Instance.new("TextBox")
+				tb.Size = size
+				tb.Position = pos or UDim2.new()
+				tb.BackgroundColor3 = C.BG_DARK
+				tb.BorderSizePixel = 0
+				tb.Font = FONT
+				tb.PlaceholderText = placeholder
+				tb.PlaceholderColor3 = C.TEXT_DIM
+				tb.Text = value or ""
+				tb.TextColor3 = C.TEXT_WHITE
+				tb.TextSize = IS_MOBILE and 12 or 15
+				tb.TextXAlignment = Enum.TextXAlignment.Left
+				tb.ClearTextOnFocus = false
+				tb.ZIndex = 12
+				tb.Parent = parent
+				corner(tb, 9) ; stroke(tb, C.BORDER_SUBTLE, 1)
+				local sp = Instance.new("UIPadding") ; sp.PaddingLeft = UDim.new(0, 10) ; sp.Parent = tb
+				return tb
+			end
+			local function smallButton(parent, text, color, size, pos, fn)
+				local holder = Instance.new("Frame")
+				holder.Size = size
+				holder.Position = pos
+				holder.BackgroundTransparency = 1
+				holder.ZIndex = 12
+				holder.Parent = parent
+				local b = actionButton(holder, { color = color, strokeColor = C.BORDER_BRIGHT, text = text,
+					textSize = IS_MOBILE and 11 or 13, radius = 8, zIndex = 13 })
+				b.MouseButton1Click:Connect(fn)
+			end
+			local bw = IS_MOBILE and 84 or 110
+			-- ligne 1 : joueur
+			local bar = Instance.new("Frame")
+			bar.Size = UDim2.new(1, 0, 0, bh)
+			bar.BackgroundTransparency = 1
+			bar.LayoutOrder = 1
+			bar.ZIndex = 11
+			bar.Parent = body
+			local box = inputBox(bar, "🔎 ID ou pseudo du joueur banni", S.q, UDim2.new(1, -(bw * 2 + 12), 1, 0))
+			local function run(q)
+				q = string.gsub(string.gsub(q or "", "^%s+", ""), "%s+$", "")
+				S.q, S.found, S.foundErr, S.shown = q, nil, nil, 25
+				if q ~= "" then
+					toast("🔎 Recherche…", true)
+					local res, err = call("search", tonumber(q) or q)
+					if res then S.found = res else S.foundErr = err end
+				end
+				if currentScreen == "replays" and window.Visible then screen(false) end
+			end
+			smallButton(bar, "🔎 Chercher", RED, UDim2.new(0, bw, 1, 0), UDim2.new(1, -(bw * 2 + 6), 0, 0),
+				function() task.spawn(run, box.Text) end)
+			smallButton(bar, "✖ Effacer", C.BG_LIGHT, UDim2.new(0, bw, 1, 0), UDim2.new(1, -bw, 0, 0),
+				function() task.spawn(run, "") end)
+			box.FocusLost:Connect(function(enter) if enter then task.spawn(run, box.Text) end end)
+			-- ligne 2 : période
+			acTabBar(body, 2, {
+				{ id = "all", label = "Tout" }, { id = "1", label = "24 h" }, { id = "7", label = "7 jours" },
+				{ id = "30", label = "30 jours" }, { id = "range", label = "📅 Dates" },
+			}, S.period, RED, function(id) S.period = id ; S.shown = 25 ; screen(false) end)
+			if S.period == "range" then
+				local rb = Instance.new("Frame")
+				rb.Size = UDim2.new(1, 0, 0, bh)
+				rb.BackgroundTransparency = 1
+				rb.LayoutOrder = 3
+				rb.ZIndex = 11
+				rb.Parent = body
+				local half = UDim2.new(0.5, -(bw / 2 + 6), 1, 0)
+				local fromBox = inputBox(rb, "Du JJ/MM/AAAA", S.from, half)
+				local toBox = inputBox(rb, "Au JJ/MM/AAAA", S.to, half, UDim2.new(0.5, -(bw / 2) + 0, 0, 0))
+				smallButton(rb, "✔ OK", RED, UDim2.new(0, bw, 1, 0), UDim2.new(1, -bw, 0, 0), function()
+					S.from, S.to, S.shown = fromBox.Text, toBox.Text, 25
+					screen(false)
+				end)
+			end
+			-- filtre
+			local function day(s, endOfDay)
+				local d, m, y = string.match(s or "", "^%s*(%d%d?)[/%.%-](%d%d?)[/%.%-]?(%d*)%s*$")
+				if not d then return nil end
+				y = tonumber(y)
+				if not y then y = tonumber(os.date("%Y")) elseif y < 100 then y += 2000 end
+				local ok, t = pcall(os.time, { year = y, month = tonumber(m), day = tonumber(d),
+					hour = endOfDay and 23 or 0, min = endOfDay and 59 or 0, sec = endOfDay and 59 or 0 })
+				return ok and t or nil
+			end
+			local from, to
+			if S.period == "range" then
+				from, to = day(S.from, false), day(S.to, true)
+			elseif S.period ~= "all" then
+				from = os.time() - (tonumber(S.period) or 0) * 86400
+			end
+			local src = S.data.list or {}
+			local pool = src
+			local q = S.q or ""
+			if q ~= "" then
+				pool = {}
+				local seen, byKey = {}, {}
+				for _, e in ipairs(src) do byKey[e.k] = e end
+				local ql, qn = string.lower(q), tonumber(q)
+				for _, e in ipairs(src) do   -- liste récente : ID exact ou morceau du pseudo
+					if (qn and tonumber(e.u) == qn) or string.find(string.lower(tostring(e.n or "")), ql, 1, true)
+						or string.find(string.lower(tostring(e.d or "")), ql, 1, true) then
+						table.insert(pool, e) ; seen[e.k] = true
+					end
+				end
+				for _, f in ipairs(S.found and S.found.list or {}) do   -- + ses replays plus anciens
+					if not seen[f.k] then
+						seen[f.k] = true
+						table.insert(pool, byKey[f.k] or { k = f.k, u = f.u, at = f.at, n = S.found.name, d = S.found.name,
+							reason = "replay plus ancien (hors des 150 derniers)", frames = "?" })
+					end
+				end
+				table.sort(pool, function(x, y) return (tonumber(x.at) or 0) > (tonumber(y.at) or 0) end)
+			end
+			local list = {}
+			for _, e in ipairs(pool) do
+				local at = tonumber(e.at) or 0
+				if (not from or at >= from) and (not to or at <= to) then table.insert(list, e) end
+			end
+			local filtered = q ~= "" or S.period ~= "all"
+			if S.foundErr then note(body, 4, "⚠️ " .. tostring(S.foundErr), C.ORANGE) end
+			if S.period == "range" and (S.from or S.to) and not from and not to then
+				note(body, 5, "📅 Dates non reconnues : écris-les comme 25/11/2026 (ou 25/11).", C.ORANGE)
+			end
+			if filtered then
+				note(body, 6, string.format("%d replay(s)%s%s", #list,
+					q ~= "" and (" · joueur « " .. q .. " »" .. (S.found and (" (ID " .. tostring(S.found.uid) .. ")") or "")) or "",
+					from and (" · du " .. os.date("%d/%m/%Y", from)) or "") .. (to and (" au " .. os.date("%d/%m/%Y", to)) or ""), C.TEXT_GREY)
+			end
+			if #list == 0 and not filtered then
+				note(body, 7, "Aucun replay. Un replay est sauvegardé automatiquement quand l'anti-cheat bannit "
+					.. "(ou prive d'UGC) un joueur qu'il enregistrait, ou avec 💾 dans « En cours ».")
+			end
+			for i = 1, math.min(#list, S.shown) do
+				local e = list[i]
+				row(body, 10 + i, e.u, string.format("%s  ·  il y a %s", tostring(e.d or e.n or e.u), ago(e.at)),
+					string.format("%s · %s · %s images · ID %s", os.date("%d/%m/%Y %H:%M", tonumber(e.at) or 0),
+						tostring(e.reason), tostring(e.frames), tostring(e.u)), "▶ Voir", RED,
+					function() task.spawn(watch, e.k) end)
+			end
+			if #list > S.shown then
+				row(body, 9999, 1, "…", (#list - S.shown) .. " de plus", "Voir plus", C.BG_LIGHT,
+					function() S.shown += 25 ; screen(false) end)
+			end]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX8">
+			<Properties>
 				<string name="Name">CheckpointFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	🛡️ Correctif checkpoint (reste au spawn → progression écrasée)  —  installeur v102
@@ -3381,7 +3609,268 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX8">
+		<Item class="ModuleScript" referent="RBX9">
+			<Properties>
+				<string name="Name">GiftSubscription</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🎁 Offrir un abonnement x5 / x10 (30 jours) : section SUBSCRIPTION à côté des SPINS dans le menu cadeaux  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.GiftSubscription)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.GiftSubscription)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.GiftSubscription)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "GiftSubscription", title = "🎁 Offrir un abonnement x5 / x10 (30 jours) : section SUBSCRIPTION à côté des SPINS dans le menu cadeaux",
+	version = 1, marker = "[GiftSub v1]",
+	targets = {
+		{ path = { "ReplicatedStorage", "GIFT_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- G1
+				find = [=[
+	{ id = "spins",  order = 5, name = "SPINS",       sub = "Daily wheel spins",      icon = ICONS.spins,   layout = "list"   },]=],
+				replace = [=[
+	{ id = "spins",  order = 5, name = "SPINS",       sub = "Daily wheel spins",      icon = ICONS.spins,   layout = "list"   },
+	-- ⏳ [GiftSub v1] à côté des SPINS (en bas) : abonnement x5 / x10 de 30 jours à offrir
+	{ id = "subscription", order = 6, name = "SUBSCRIPTION", sub = "x5 / x10 points · 30 days", icon = ICONS.boost10, layout = "list" },]=],
+			},
+			{ -- G2
+				find = [=[
+	-- ────────────────────── ARMES PVP PERM ────────────────────]=],
+				replace = [=[
+	-- ─────────────────── ABONNEMENT 30 JOURS ──────────────────   [GiftSub v1]
+	--  ⚠️ CRÉE 2 NOUVEAUX Developer Products (Creator Hub ▸ Monetization ▸ Developer Products) :
+	--       « Gift Subscription x5 — 30 days »  (même prix que ton abonnement x5)
+	--       « Gift Subscription x10 — 30 days » (même prix que ton abonnement x10)
+	--     et colle leurs ID ci-dessous. N'utilise PAS 3738659058 / 3738659296 : ceux-là
+	--     créditent l'ACHETEUR (son propre abonnement), pas le receveur.
+	--     Tant qu'un ID vaut 0 → la section SUBSCRIPTION reste cachée, rien ne change.
+	--  Livraison : ServerScriptService ▸ TimedPasses (_G.TimedPassGift) — +30 jours au receveur,
+	--  ajoutés à la fin de son abonnement en cours. Grisé s'il a déjà le pass permanent.
+	{ productId = 0, price = 1280, cat = "subscription", kind = "subscription", order = 1,
+		passes = { 1893682680 },
+		name = "x5 Points — 30 days",  mult = 5,  days = 30, icon = ICONS.boost5,  announce = "global" },
+	{ productId = 0, price = 2560, cat = "subscription", kind = "subscription", order = 2,
+		passes = { 1891475116 },
+		name = "x10 Points — 30 days", mult = 10, days = 30, icon = ICONS.boost10, announce = "global" },
+
+	-- ────────────────────── ARMES PVP PERM ────────────────────]=],
+			},
+			{ -- G3
+				find = [=[
+	elseif item.kind == "vip" then
+		return "VIP"]=],
+				replace = [=[
+	elseif item.kind == "subscription" then   -- [GiftSub v1]
+		return "x" .. item.mult .. " Points — 30 days"
+	elseif item.kind == "vip" then
+		return "VIP"]=],
+			},
+			{ -- G4
+				find = [=[
+	if item.kind == "spins"      then return "Added to the daily wheel" end]=],
+				replace = [==[
+	if item.kind == "spins"      then return "Added to the daily wheel" end
+	if item.kind == "subscription" then return "1 month of x" .. item.mult .. " points · adds 30 days" end   -- [GiftSub v1]]==],
+			},
+		} },
+		{ path = { "ServerScriptService", "GIFT system" }, class = "Script", edits = {
+			{ -- S1
+				find = [=[
+	warn("⚠️ [Gift] type inconnu : " .. tostring(kind))]=],
+				replace = [=[
+	----------------------------------------------------- ABONNEMENT  [GiftSub v1]
+	--  +30 jours de x5 / x10 au receveur, via TimedPasses (même écriture atomique que l'achat,
+	--  PurchaseId mémorisé → jamais livré deux fois). Pas prêt → false (rien n'a bougé, re-file).
+	if kind == "subscription" then
+		if type(_G.TimedPassGift) ~= "function" then return false end
+		local ok, why = _G.TimedPassGift(player, item.mult, gift.pid)
+		if ok then return true, nil end
+		if why == "already" then   -- il a eu le pass PERMANENT entre-temps → compensation comme les autres doublons
+			local comp = compensationFor(item, gift.rbx)
+			if creditPoints(player, comp, "GiftDuplicate") then
+				return true, "compensated:" .. comp
+			end
+		end
+		return false
+	end
+
+	warn("⚠️ [Gift] type inconnu : " .. tostring(kind))]=],
+			},
+			{ -- S2
+				find = [=[
+	elseif item.kind == "boost_perm" then]=],
+				replace = [=[
+	elseif item.kind == "boost_perm" or item.kind == "subscription" then   -- [GiftSub v1] abonnement inutile si x5/x10 permanent offert]=],
+			},
+			{ -- S3
+				find = [=[
+	if item.kind == "vip" or item.kind == "weapon" or item.kind == "boost_perm" then]=],
+				replace = [==[
+	if item.kind == "vip" or item.kind == "weapon" or item.kind == "boost_perm" or item.kind == "subscription" then   -- [GiftSub v1]]==],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "GiftingClient" }, class = "LocalScript", edits = {
+			{ -- C1
+				find = [=[
+	if k ~= "vip" and k ~= "weapon" and k ~= "boost_perm" then return false end]=],
+				replace = [==[
+	if k ~= "vip" and k ~= "weapon" and k ~= "boost_perm" and k ~= "subscription" then return false end   -- [GiftSub v1]]==],
+			},
+			{ -- C2
+				find = [=[
+	if item.kind == "boost_perm" then
+		return type(p.permBoosts) == "table"]=],
+				replace = [=[
+	if item.kind == "boost_perm" or item.kind == "subscription" then   -- [GiftSub v1]
+		return type(p.permBoosts) == "table"]=],
+			},
+			{ -- C3
+				find = [=[
+	------------------------------------------------------------ GRILLE]=],
+				replace = [=[
+	----------------------------------------------------- ⏳ ABONNEMENT  [GiftSub v1]
+	if cat.id == "subscription" then
+		local subs = GIFT_CONFIG.GetItems(cat.id)
+		sectionTitle(body, 1, "30 DAYS OF BOOSTED POINTS")
+		local grid = makeGrid(body, 2, (IS_MOBILE and 112 or 142) + PH)
+		for i, item in ipairs(subs) do
+			local owned = ownedState(item)
+			makeBigCard(grid, {
+				order = i, icon = item.icon, disabled = owned == true,
+				priceItem = (not owned) and item or nil,
+				title = "x" .. item.mult .. " · 30 days",
+				sub = (owned and ownedReason(item)) or ("1 month of x" .. item.mult .. " points"),
+				subColor = owned and COLORS.GOLD or COLORS.TEXT_GREY,
+				onClick = function()
+					giftState.item = item
+					giftState.boostGroup = nil
+					goTo("message")
+				end,
+			})
+		end
+		sectionTitle(body, 3, "WHAT IS A SUBSCRIPTION?")
+		local function infoBox(order, title, text)
+			local f = Instance.new("Frame")
+			f.Size = UDim2.new(1, 0, 0, 0)
+			f.AutomaticSize = Enum.AutomaticSize.Y
+			f.BackgroundColor3 = COLORS.BG_DARK
+			f.BackgroundTransparency = 0.05
+			f.BorderSizePixel = 0
+			f.LayoutOrder = order
+			f.Parent = body
+			local cr = Instance.new("UICorner") ; cr.CornerRadius = UDim.new(0, 10) ; cr.Parent = f
+			local pd = Instance.new("UIPadding")
+			pd.PaddingTop, pd.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8)
+			pd.PaddingLeft, pd.PaddingRight = UDim.new(0, 12), UDim.new(0, 12)
+			pd.Parent = f
+			local ll = Instance.new("UIListLayout") ; ll.Padding = UDim.new(0, 2) ; ll.SortOrder = Enum.SortOrder.LayoutOrder ; ll.Parent = f
+			local t1 = makeLabel(f, { text = title, size = UDim2.new(1, 0, 0, 0), color = COLORS.GOLD,
+				xAlign = Enum.TextXAlignment.Left, textSize = IS_MOBILE and 13 or 16, wrapped = true })
+			t1.AutomaticSize = Enum.AutomaticSize.Y ; t1.LayoutOrder = 1
+			local t2 = makeLabel(f, { text = text, size = UDim2.new(1, 0, 0, 0), color = COLORS.TEXT_GREY,
+				xAlign = Enum.TextXAlignment.Left, textSize = IS_MOBILE and 11 or 14, wrapped = true })
+			t2.AutomaticSize = Enum.AutomaticSize.Y ; t2.LayoutOrder = 2
+		end
+		infoBox(4, "What they get",
+			"x5 or x10 points for 30 days, starting as soon as they receive it. It works in every server, even while they're AFK.")
+		infoBox(5, "Already subscribed?",
+			"No problem: your gift adds 30 more days at the end of their current month. Nothing is lost.")
+		infoBox(6, "Never charged automatically",
+			"It's a one-time gift. Nobody is ever charged again when the 30 days end.")
+		infoBox(7, "How to resubscribe",
+			"When the 30 days end, the boost simply stops. To keep it, they open the Points Shop ▸ x5 or x10 ▸ Subscription, "
+				.. "or someone sends them another one from here.")
+		infoBox(8, "Already own it forever?",
+			"A player who already owns the permanent x5 / x10 pass doesn't need it: it's greyed out, so your Robux are never wasted.")
+		return
+	end
+
+	------------------------------------------------------------ GRILLE]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "TimedPasses" }, class = "Script", edits = {
+			{ -- T1
+				find = [=[
+-- 📱 INFOS POUR LE CLIENT (fenêtre de choix du shop)]=],
+				replace = [=[
+-- 🎁 ABONNEMENT OFFERT  [GiftSub v1]
+--   Appelé par « GIFT system » quand il LIVRE un cadeau « subscription » (receveur en jeu,
+--   données chargées). Même écriture atomique que l'achat : l'identifiant d'achat du cadeau
+--   est mémorisé → un cadeau ne donne JAMAIS deux fois ses jours.
+--   Retour : true · false, "already" (pass permanent du même niveau → compensé par le
+--   système de cadeaux) · false, "<raison>" (pas prêt : le cadeau reste en file, rien n'est perdu).
+--════════════════════════════════════════════════════════════
+_G.TimedPassGift = function(player, mult, giftPid)
+	mult = tonumber(mult)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") or not player.Parent then return false, "absent" end
+	if not mult or not CONFIG.PRODUCTS[mult] then return false, "bad_mult" end
+	local uid = player.UserId
+	local function ready()
+		if not loaded[uid] then return false end                      -- abonnement pas encore lu
+		local c = permOwned[uid]
+		if not c or c[mult] == nil then return false end              -- gamepass pas encore vérifié
+		if _G.PermBoosts and _G.PermBoosts.isLoaded then
+			local okL, l = pcall(_G.PermBoosts.isLoaded, uid)
+			if not (okL and l == true) then return false end          -- x5/x10 offerts pas encore lus
+		end
+		return true
+	end
+	-- à la connexion, les cadeaux sont livrés après 5 s : on attend (2 min max) que tout soit lu
+	local t0 = os.clock()
+	while not ready() and player.Parent and os.clock() - t0 < 120 do task.wait(1) end
+	if not ready() or not player.Parent then return false, "loading" end
+	if ownsPerm(uid, mult) then return false, "already" end
+	local pid = "gift_" .. (giftPid ~= nil and tostring(giftPid) or game:GetService("HttpService"):GenerateGUID(false))
+	local days = tonumber(CONFIG.PRODUCTS[mult].days) or 30
+	local duplicate, newExp, snapshot = false, nil, nil
+	local ok = pcall(function()
+		STORE:UpdateAsync("tp_" .. uid, function(old)
+			old = type(old) == "table" and old or {}
+			old.e = type(old.e) == "table" and old.e or {}
+			old.tx = type(old.tx) == "table" and old.tx or {}
+			if old.tx[pid] then duplicate = true ; snapshot = old ; return nil end
+			local now = os.time()
+			local key = tostring(mult)
+			local base = math.max(now, tonumber(old.e[key]) or 0)
+			newExp = math.min(base + days * DAY, now + CONFIG.MAX_AHEAD)
+			old.e[key] = newExp
+			old.tx[pid] = now
+			old.cb = (tonumber(old.cb) or 0) + math.floor(mult * days * DAY * CONFIG.CAP_MARGIN)
+			local n, oldest, oldestK = 0, math.huge, nil
+			for k, t in pairs(old.tx) do
+				n += 1
+				if t < oldest then oldest, oldestK = t, k end
+			end
+			if n > 60 and oldestK then old.tx[oldestK] = nil end
+			duplicate = false
+			snapshot = old
+			return old
+		end)
+	end)
+	if not ok then return false, "save_failed" end
+	if snapshot then data[uid] = { e = snapshot.e, cb = tonumber(snapshot.cb) or 0 } end
+	announce(uid, true)
+	if not duplicate then
+		print(string.format("🎁 [TimedPass] abonnement OFFERT à %s : x%d jusqu'au %s (cadeau %s)", player.Name, mult,
+			os.date("!%Y-%m-%d %H:%M UTC", newExp or 0), pid))
+	end
+	return true
+end
+
+--════════════════════════════════════════════════════════════
+-- 📱 INFOS POUR LE CLIENT (fenêtre de choix du shop)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX10">
 			<Properties>
 				<string name="Name">LivePrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -3668,7 +4157,167 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX9">
+		<Item class="ModuleScript" referent="RBX11">
+			<Properties>
+				<string name="Name">LivePrices_MAJ2</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	💎 Prix Roblox Plus sur TOUS les boutons (exact si Roblox l'envoie, sinon -10 % / -20 % calculé) + ligne de contrôle dans la console  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.LivePrices_MAJ2)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.LivePrices_MAJ2)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.LivePrices_MAJ2)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "LivePrices_MAJ2", title = "💎 Prix Roblox Plus sur TOUS les boutons (exact si Roblox l'envoie, sinon -10 % / -20 % calculé) + ligne de contrôle dans la console",
+	version = 1, marker = "[LivePrices v2]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "LivePrices" }, class = "LocalScript", edits = {
+			{ -- 01
+				find = [=[
+			local p = ok and info and tonumber(info.PriceInRobux)]=],
+				replace = [=[
+			local p = ok and info and require(game:GetService("ReplicatedStorage"):WaitForChild("PlusPrice")).fromInfo(info, id, kind) -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "offers on screen" }, class = "LocalScript", edits = {
+			{ -- 02
+				find = [=[
+				local p = ok and info and tonumber(info.PriceInRobux)]=],
+				replace = [=[
+				local p = ok and info and (function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, id, o.passId and "GamePass" or "Product") end end return tonumber(i.PriceInRobux) end)(info) -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup" }, class = "LocalScript", edits = {
+			{ -- 03
+				find = [=[
+	local p = ok and pi and tonumber(pi.PriceInRobux) or nil]=],
+				replace = [=[
+	local p = ok and pi and (function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, id, infoType == Enum.InfoType.GamePass and "GamePass" or "Product") end end return tonumber(i.PriceInRobux) end)(pi) or nil -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "GiftingClient" }, class = "LocalScript", edits = {
+			{ -- 04
+				find = [=[
+					applyPrice(pid, math.floor(info.PriceInRobux))]=],
+				replace = [=[
+					applyPrice(pid, math.floor((function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, pid, "Product") end end return tonumber(i.PriceInRobux) end)(info))) -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "HalloweenEvent_Client" }, class = "LocalScript", edits = {
+			{ -- 05
+				find = [=[
+				robuxPrice[pid] = tonumber(info.PriceInRobux)]=],
+				replace = [=[
+				robuxPrice[pid] = (function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, pid, "Product") end end return tonumber(i.PriceInRobux) end)(info) -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "ChristmasEvent_Client" }, class = "LocalScript", edits = {
+			{ -- 05
+				find = [=[
+				robuxPrice[pid] = tonumber(info.PriceInRobux)]=],
+				replace = [=[
+				robuxPrice[pid] = (function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, pid, "Product") end end return tonumber(i.PriceInRobux) end)(info) -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "ReplicatedStorage" }, name = "PlusPrice", class = "ModuleScript",
+			source = [=[
+--════════════════════════════════════════════════════════════════════════════
+-- 💎 PLUS PRICE — le VRAI prix d'un pass / produit pour CE joueur   [LivePrices v2]
+--    📍 ModuleScript dans ReplicatedStorage (créé par l'installeur LivePrices_MAJ2)
+--
+--  Utilisé par : LivePrices (tous les boutons d'achat), SubscriptionPopup, offers on screen,
+--  GiftingClient, HalloweenEvent_Client, ChristmasEvent_Client.
+--
+--  1) Roblox envoie lui-même la réduction (UserBasePriceInRobux / PriceDiscountDetails)
+--     → on affiche SON prix, exact au Robux près.
+--  2) Roblox ne l'envoie pas (c'est le cas en Studio : le serveur ET ton client recevaient
+--     1280 pour l'abonnement x5, donc aucune réduction n'était appliquée nulle part)
+--     ET le joueur a Roblox Plus → on calcule nous-mêmes :
+--        -10 % les 2 premiers mois, -20 % à partir du 3e (règle officielle Roblox Plus).
+--     Roblox ne donne la date de début de l'abonnement Plus QUE s'il a été pris dans CE jeu.
+--     Sans cette date → -10 %, le minimum garanti : le prix affiché n'est JAMAIS plus bas
+--     que ce que Roblox va vraiment débiter.
+--  3) Pas de Roblox Plus → prix normal.
+--
+--  Affichage SEULEMENT : le montant débité est toujours celui de la fenêtre d'achat Roblox.
+--════════════════════════════════════════════════════════════════════════════
+local Players = game:GetService("Players")
+local MPS     = game:GetService("MarketplaceService")
+
+local M = {}
+local player = Players.LocalPlayer
+local subInfo        -- nil = pas encore demandé · "wait" = en cours · table / false = réponse
+local said = {}
+
+local function hasPlus()
+	if not player then return false end
+	local ok, v = pcall(function() return player.HasRobloxSubscription end)
+	if ok and v == true then return true end
+	-- ancien nom (Premium) : même abonnement, gardé au cas où la propriété ci-dessus n'existe pas encore
+	local ok2, prem = pcall(function() return player.MembershipType == Enum.MembershipType.Premium end)
+	return ok2 and prem == true
+end
+M.hasPlus = hasPlus
+
+-- pourcentage de réduction Roblox Plus du joueur : 0, 10 ou 20
+function M.plusPercent()
+	if not hasPlus() then return 0 end
+	if subInfo == nil then
+		subInfo = "wait"
+		local ok, d = pcall(function() return MPS:GetRobloxSubscriptionDetailsAsync(player) end)
+		subInfo = (ok and type(d) == "table") and d or false
+	end
+	local t0 = os.clock()
+	while subInfo == "wait" and os.clock() - t0 < 10 do task.wait(0.1) end
+	local st = type(subInfo) == "table" and subInfo.StartTime or nil
+	if typeof(st) == "DateTime" then
+		local a, b = st:ToUniversalTime(), DateTime.now():ToUniversalTime()
+		local months = (b.Year - a.Year) * 12 + (b.Month - a.Month) - ((b.Day < a.Day) and 1 or 0)
+		return months >= 2 and 20 or 10
+	end
+	return 10
+end
+
+-- info = réponse de MarketplaceService:GetProductInfoAsync → prix à afficher (nombre) ou nil
+function M.fromInfo(info, id, kind)
+	if type(info) ~= "table" then return nil end
+	local p = tonumber(info.PriceInRobux)
+	if not p then return nil end
+	local shown, how = p, nil
+	local base = tonumber(info.UserBasePriceInRobux)
+	local det = info.PriceDiscountDetails
+	if (base and p < base) or (type(det) == "table" and #det > 0) then
+		how = "réduction envoyée par Roblox (exact)"
+	else
+		local pct = M.plusPercent()
+		if pct > 0 and p > 0 and p <= 1000000 then
+			shown = p - math.floor(p * pct / 100)
+			how = "Roblox Plus -" .. pct .. " % (calculé)"
+		else
+			how = hasPlus() and "Roblox Plus, aucune réduction" or "pas de Roblox Plus"
+		end
+	end
+	local k = tostring(kind or "") .. tostring(id or info.ProductId or info.AssetId or "?")
+	if not said[k] then
+		said[k] = true
+		print(string.format("💎 [PlusPrice] %s %s : %s R$ → affiché %d R$ (%s)", tostring(kind or "Product"),
+			tostring(id or info.ProductId or info.AssetId or "?"), tostring(info.PriceInRobux), shown, how))
+	end
+	return shown
+end
+
+return M]=] },
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX12">
 			<Properties>
 				<string name="Name">LockAim</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -3941,7 +4590,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX10">
+		<Item class="ModuleScript" referent="RBX13">
 			<Properties>
 				<string name="Name">LockAimBillboards</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4041,7 +4690,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX11">
+		<Item class="ModuleScript" referent="RBX14">
 			<Properties>
 				<string name="Name">Multiplicateurs</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5189,7 +5838,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX12">
+		<Item class="ModuleScript" referent="RBX15">
 			<Properties>
 				<string name="Name">Multiplicateurs_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -7335,7 +7984,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX13">
+		<Item class="ModuleScript" referent="RBX16">
 			<Properties>
 				<string name="Name">PerfFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -7452,7 +8101,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX14">
+		<Item class="ModuleScript" referent="RBX17">
 			<Properties>
 				<string name="Name">PlusPrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -7524,7 +8173,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX15">
+		<Item class="ModuleScript" referent="RBX18">
 			<Properties>
 				<string name="Name">PointsSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -7925,7 +8574,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX16">
+		<Item class="ModuleScript" referent="RBX19">
 			<Properties>
 				<string name="Name">PvPWeaponFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8102,7 +8751,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX17">
+		<Item class="ModuleScript" referent="RBX20">
 			<Properties>
 				<string name="Name">SubscriptionPopup</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8839,7 +9488,137 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX18">
+		<Item class="ModuleScript" referent="RBX21">
+			<Properties>
+				<string name="Name">SubscriptionPopup_MAJ4</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🖼️ Fenêtre d'abonnement : icônes du jeu à la place des emojis  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup_MAJ4)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup_MAJ4)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup_MAJ4)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "SubscriptionPopup_MAJ4", title = "🖼️ Fenêtre d'abonnement : icônes du jeu à la place des emojis",
+	version = 1, marker = "[SubPopup v4]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup" }, class = "LocalScript", edits = {
+			{ -- 01
+				find = [=[
+local function infoRow(icon, main, sub, order, color)]=],
+				replace = [=[
+-- 🖼️ [SubPopup v4] icônes DU JEU (mêmes images que tes menus) à la place des emojis.
+--    Pour en changer une : remplace son rbxassetid ci-dessous.
+local GAME_ICONS = {
+	owned  = "rbxassetid://73934869622371",   -- coche verte (Daily Reward ▸ GreenCheck)
+	active = "rbxassetid://102533199783284",  -- icône Playtime Reward (Daily tool ▸ PlaytimeReward)
+	afk    = "rbxassetid://100954340388528",  -- pièce de points (PointsShop / cadeaux « points »)
+	ugc    = "rbxassetid://97856521976790",   -- icône du bouton UGC shop
+	stack  = "rbxassetid://77796745547590",   -- icône boost x2 (menu cadeaux)
+	lock   = "rbxassetid://132134277075459",  -- cadenas (Daily Reward ▸ Lock)
+	boost  = { [5] = "rbxassetid://76885721001015", [10] = "rbxassetid://111717758049355" },  -- icônes x5 / x10 (menu cadeaux)
+}
+pcall(function()   -- mêmes icônes que GIFT_CONFIG si elles y ont changé
+	local gc = require(game:GetService("ReplicatedStorage"):WaitForChild("GIFT_CONFIG", 5))
+	if gc and gc.ICONS then
+		GAME_ICONS.boost[5] = gc.ICONS.boost5 or GAME_ICONS.boost[5]
+		GAME_ICONS.boost[10] = gc.ICONS.boost10 or GAME_ICONS.boost[10]
+		GAME_ICONS.afk = gc.ICONS.points or GAME_ICONS.afk
+		GAME_ICONS.stack = gc.ICONS.boost2 or GAME_ICONS.stack
+	end
+end)
+local function boostIcon(x)
+	local m = tonumber(string.match(tostring(x), "%d+"))
+	return GAME_ICONS.boost[m] or GAME_ICONS.boost[5]
+end
+local ROBUX_GLYPH = utf8.char(0xE002)   -- l'icône Robux de la police Roblox (pas un emoji)
+local function infoRow(icon, main, sub, order, color)]=],
+			},
+			{ -- 02
+				find = [=[
+	text(f, { Text = icon, TextSize = 24, Size = UDim2.fromOffset(32, 32), TextXAlignment = Enum.TextXAlignment.Center,
+		TextWrapped = false })]=],
+				replace = [=[
+	if string.find(tostring(icon), "^rbxasset") then   -- 🖼️ [SubPopup v4] image du jeu
+		new("ImageLabel", { Image = icon, BackgroundTransparency = 1, Size = UDim2.fromOffset(32, 32),
+			ScaleType = Enum.ScaleType.Fit }, f)
+	else
+		text(f, { Text = icon, TextSize = 24, Size = UDim2.fromOffset(32, 32), TextXAlignment = Enum.TextXAlignment.Center,
+			TextWrapped = false, TextColor3 = GOLD })
+	end]=],
+			},
+			{ -- 03
+				find = [=[
+infoRow("✅", ]=],
+				replace = [=[
+infoRow(GAME_ICONS.owned, ]=],
+			},
+			{ -- 04
+				find = [=[
+infoRow("⏳", ]=],
+				replace = [=[
+infoRow(GAME_ICONS.active, ]=],
+			},
+			{ -- 05
+				find = [=[
+infoRow("⚡", ]=],
+				replace = [=[
+infoRow(boostIcon(x), ]=],
+			},
+			{ -- 06
+				find = [=[
+infoRow("💤", ]=],
+				replace = [=[
+infoRow(GAME_ICONS.afk, ]=],
+			},
+			{ -- 07
+				find = [=[
+infoRow("🎁", ]=],
+				replace = [=[
+infoRow(GAME_ICONS.ugc, ]=],
+			},
+			{ -- 08
+				find = [=[
+infoRow("➕", ]=],
+				replace = [=[
+infoRow(GAME_ICONS.stack, ]=],
+			},
+			{ -- 09
+				find = [=[
+infoRow("💸", ]=],
+				replace = [=[
+infoRow(ROBUX_GLYPH, ]=],
+			},
+			{ -- 10
+				find = [=[
+infoRow("🔒", ]=],
+				replace = [=[
+infoRow(GAME_ICONS.lock, ]=],
+			},
+			{ -- 11
+				find = [=[
+buyLbl.Text = "✅ YOU OWN " .. x .. " FOREVER"]=],
+				replace = [==[
+buyLbl.Text = "YOU OWN " .. x .. " FOREVER" -- [SubPopup v4]]==],
+			},
+			{ -- 12
+				find = [=[
+buyLbl.Text = "✅ THANK YOU! ACTIVATING…"]=],
+				replace = [==[
+buyLbl.Text = "THANK YOU! ACTIVATING…" -- [SubPopup v4]]==],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX22">
 			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9433,7 +10212,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX19">
+		<Item class="ModuleScript" referent="RBX23">
 			<Properties>
 				<string name="Name">TimedPass_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9522,7 +10301,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX20">
+		<Item class="ModuleScript" referent="RBX24">
 			<Properties>
 				<string name="Name">TimedPass_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9582,7 +10361,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX21">
+		<Item class="ModuleScript" referent="RBX25">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[
