@@ -5582,6 +5582,123 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX10">
 			<Properties>
+				<string name="Name">PerfFix</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	⚡ Optimisations : visée lock sans à-coup + registre sans pic CPU  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.PerfFix)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.PerfFix)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.PerfFix)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "PerfFix", title = "⚡ Optimisations : visée lock sans à-coup + registre sans pic CPU",
+	version = 1, marker = "[PerfFix v1]",
+	targets = {
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- W1
+				find = [=[
+		-- billboards créés côté client (dans le PlayerGui, Adornee = ta tête) : seulement au début
+		if not quick then
+			scan(Players.LocalPlayer:FindFirstChildOfClass("PlayerGui"))
+		end]=],
+				replace = [=[
+		-- ⚡ [PerfFix v1] billboards du PlayerGui adornés à ta tête : parcours LÉGER (2 niveaux)
+		--    au lieu de tout le PlayerGui (des milliers d'objets → petit à-coup au moment de viser).
+		--    Tes billboards de tête (rang, points, VIP…) sont dans le perso : déjà couverts plus haut.
+		if not quick then
+			local pg = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+			if pg then
+				for _, c in ipairs(pg:GetChildren()) do
+					if c:IsA("BillboardGui") then consider(c)
+					elseif c:IsA("Folder") then
+						for _, d in ipairs(c:GetChildren()) do if d:IsA("BillboardGui") then consider(d) end end
+					end
+				end
+			end
+		end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "MultiplierRegistry" }, class = "Script", edits = {
+			{ -- R1
+				find = [=[
+	local list = {}
+	for _, e in pairs(byUid) do table.insert(list, e) end
+	table.sort(list, function(a, b) return (tonumber(a.tl) or 0) > (tonumber(b.tl) or 0) end)
+	pageCache.list, pageCache.at = list, os.clock()]=],
+				replace = [=[
+	-- ⚡ [PerfFix v1] plus de tri géant ici (pic CPU serveur) ; pause d'une image toutes les 5000 fiches
+	local list, n = {}, 0
+	for _, e in pairs(byUid) do
+		n += 1
+		list[n] = e
+		if n % 5000 == 0 then task.wait() end
+	end
+	pageCache.list, pageCache.at = list, os.clock()]=],
+			},
+			{ -- R2
+				find = [=[
+	for _, e in ipairs(list) do
+		local m = tonumber(e.m) or 0
+		if m > 0 then
+			snap.total += 1]=],
+				replace = [=[
+	for i, e in ipairs(list) do
+		if i % 5000 == 0 then task.wait() end   -- ⚡ [PerfFix v1] réparti sur plusieurs images
+		local m = tonumber(e.m) or 0
+		if m > 0 then
+			snap.total += 1]=],
+			},
+			{ -- R3
+				find = [=[
+		local out, matched = {}, 0
+		for _, e in ipairs(list) do
+			local m = tonumber(e.m) or 0
+			local okMask = m > 0 and (bit32.band(m, need) == need) and (not exact or m == need)]=],
+				replace = [=[
+		-- ⚡ [PerfFix v1] filtrage réparti sur plusieurs images, puis tri des SEULS résultats
+		local out, matched, hits = {}, 0, {}
+		for i, e in ipairs(list) do
+			if i % 5000 == 0 then task.wait() end
+			local m = tonumber(e.m) or 0
+			local okMask = m > 0 and (bit32.band(m, need) == need) and (not exact or m == need)]=],
+			},
+			{ -- R4
+				find = [=[
+			if okMask then
+				matched += 1
+				if matched > offset and #out < 40 then
+					table.insert(out, { u = e.u, n = e.n, d = e.d, m = m, s = e.s, t = e.t, tl = e.tl })
+				end
+			end
+		end]=],
+				replace = [=[
+			if okMask then
+				matched += 1
+				hits[matched] = e
+			end
+		end
+		-- plus récents d'abord (tri seulement si la sélection est raisonnable : pas de pic CPU)
+		if matched <= 5000 then
+			table.sort(hits, function(x, y) return (tonumber(x.tl) or 0) > (tonumber(y.tl) or 0) end)
+		end
+		for i = offset + 1, math.min(matched, offset + 40) do
+			local e = hits[i]
+			table.insert(out, { u = e.u, n = e.n, d = e.d, m = tonumber(e.m) or 0, s = e.s, t = e.t, tl = e.tl })
+		end]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX11">
+			<Properties>
 				<string name="Name">PointsSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	🛡️ Anti-perte de points (sauvegardes ratées, achats Robux, fermeture serveur, fiche manquante)  —  installeur v102
@@ -5981,7 +6098,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX11">
+		<Item class="ModuleScript" referent="RBX12">
 			<Properties>
 				<string name="Name">PvPWeaponFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -6158,7 +6275,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX12">
+		<Item class="ModuleScript" referent="RBX13">
 			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -6709,7 +6826,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX13">
+		<Item class="ModuleScript" referent="RBX14">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[

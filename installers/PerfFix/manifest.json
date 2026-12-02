@@ -1,0 +1,17 @@
+{
+  "id": "PerfFix",
+  "title": "⚡ Optimisations : visée lock sans à-coup + registre sans pic CPU",
+  "version": 1,
+  "marker": "[PerfFix v1]",
+  "baseline": [
+    {"path": ["ReplicatedStorage", "WeaponSystem", "WeaponController"], "folder": "LockAim",
+     "edits": ["01","02","03","04","05","06","07","08","09","10","11","12","13","14"]},
+    {"path": ["ReplicatedStorage", "WeaponSystem", "WeaponController"], "folder": "LockAimBillboards", "edits": ["01","02","03"]}
+  ],
+  "targets": [
+    {"path": ["ReplicatedStorage", "WeaponSystem", "WeaponController"], "class": "ModuleScript", "edits": ["W1"]},
+    {"path": ["ServerScriptService", "MultiplierRegistry"], "class": "Script", "edits": ["R1","R2","R3","R4"],
+     "testsource": "Multiplicateurs_MAJ2/02.replace.lua"}
+  ],
+  "creates": []
+}

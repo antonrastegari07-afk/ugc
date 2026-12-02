@@ -18,6 +18,7 @@ require(game.ServerStorage.INSTALLERS_v102.UGCTiles)()
 require(game.ServerStorage.INSTALLERS_v102.BanReplay)()
 require(game.ServerStorage.INSTALLERS_v102.AFKPowerSaver)()
 require(game.ServerStorage.INSTALLERS_v102.TimedPass)()
+require(game.ServerStorage.INSTALLERS_v102.PerfFix)()                -- après LockAimBillboards et Multiplicateurs (v2)
 ```
 Déjà installés avec le 1er paquet : `CheckpointFix`, `LockAim`, `Multiplicateurs` (relancer = « déjà installé »).
 Pour retirer : même ligne avec `("uninstall")`, **dans l'ordre inverse** de l'installation.
@@ -31,6 +32,7 @@ Pour retirer : même ligne avec `("uninstall")`, **dans l'ordre inverse** de l'i
 | Multiplicateurs (v2) | Admin client | MultiplierRegistry |
 | Multiplicateurs_MAJ2 | Admin client + MultiplierRegistry (v1 → v2) | — |
 | AdminDataStoreGuard | AdminRobuxSpender, PLAYER UGC STATS, Admin server | — |
+| PerfFix | WeaponController (visée lock), MultiplierRegistry | — |
 | PointsSafety | time, Z New Process receip handler…, Admin server | PointsSafety (ModuleScript) |
 | PvPWeaponFix | tp1v1 new gestion | — |
 | UGCTiles | Admin client, Admin server, ugc redeems admin log | — |
