@@ -1,0 +1,11 @@
+{
+  "id": "TimedPass_MAJ3",
+  "title": "⏳ Abonnement : ID des produits x5 / x10 imposés + vérification nom/prix dans la console",
+  "version": 3,
+  "marker": "[TimedPass v3]",
+  "targets": [
+    {"path": ["ServerScriptService", "TimedPasses"], "class": "Script", "edits": ["01"],
+     "testsource": "_frozen/TimedPasses_v2/TimedPasses.server.lua"}
+  ],
+  "creates": []
+}

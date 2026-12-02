@@ -7757,7 +7757,7 @@ return function(mode) return Core.run(SPEC, mode) end
 local Core = require(script.Parent._Core)
 local SPEC = {
 	id = "SubscriptionPopup", title = "⏳ Fenêtre « Subscribe » des boutons Subsciption (x5 / x10) + prix + nettoyage des scripts copiés",
-	version = 2, marker = "[SubPopup v1]",
+	version = 3, marker = "[SubPopup v1]",
 	targets = {
 		{ path = { "StarterPlayer", "StarterPlayerScripts", "TimedPassClient" }, class = "LocalScript", edits = {
 			{ -- 01
@@ -7776,7 +7776,7 @@ _G.TimedPassChoice = function(passId)
 		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "SubscriptionPopup", class = "LocalScript",
 			source = [=[
 --════════════════════════════════════════════════════════════════════════════
--- ⏳ SUBSCRIPTION POPUP — fenêtre des boutons « Subsciption » du shop de points   [SubPopup v2]
+-- ⏳ SUBSCRIPTION POPUP — fenêtre des boutons « Subsciption » du shop de points   [SubPopup v3]
 --    📍 LocalScript dans StarterPlayer ▸ StarterPlayerScripts (créé par l'installeur)
 --
 --  • Clic sur le bouton Subsciption du x5 ou du x10 → fenêtre claire (style de ton UI Settings) :
@@ -8056,7 +8056,19 @@ local function render(mult)
 	infoRow("➕", "Stacks with your other boosts", "It adds on top of the boosts you already have.", n())
 
 	sectionTitle("WHY SUBSCRIBE?", n())
-	infoRow("💸", "Much cheaper to start", rbx(st.subPrice) .. " per month instead of " .. rbx(st.permPrice) .. " for the permanent pass.", n())
+	local save1 = st.permPrice - st.subPrice
+	if save1 > 0 then
+		local why = "Only playing for a month or two? Pay just for the time you play: 1 month costs "
+			.. rbx(st.subPrice) .. " instead of " .. rbx(st.permPrice) .. " for the permanent pass, so you keep "
+			.. gold(rbx(save1)) .. "."
+		local save2 = st.permPrice - 2 * st.subPrice
+		if save2 > 0 then
+			why ..= " Even with 2 months (" .. rbx(2 * st.subPrice) .. ") you still save " .. rbx(save2) .. "."
+		end
+		infoRow("💰", "Save up to " .. gold(rbx(save1) .. " Robux"), why, n())
+	else
+		infoRow("💸", "Pay month by month", rbx(st.subPrice) .. " per month instead of " .. rbx(st.permPrice) .. " for the permanent pass.", n())
+	end
 	infoRow("🔒", "No surprise payments", "It never renews by itself. Each month, you decide if you want to renew.", n())
 
 	sectionTitle("FREQUENTLY ASKED QUESTIONS", n())
@@ -8213,6 +8225,17 @@ local function setPrice(btn, mult)
 	local lbl = p and priceLabel(btn)
 	if lbl and lbl.Text ~= rbx(p) then lbl.Text = rbx(p) end
 end
+local said = setmetatable({}, { __mode = "k" })
+local function diag(btn, mult)
+	if said[btn] == mult then return end
+	said[btn] = mult
+	local inf = getInfo(false)
+	local prod = inf and inf.products and inf.products[tostring(mult)]
+	local forced = btn:GetAttribute("SubscriptionMult")
+	print(string.format("⏳ [SubPopup] %s → x%s (%s) · produit %s · prix %s", btn:GetFullName(), tostring(mult),
+		forced and "attribut SubscriptionMult" or "détection auto", prod and tostring(prod.id) or "aucun",
+		prod and tostring(price(prod.id, Enum.InfoType.Product)) or "?"))
+end
 local function hook(btn)
 	if hooked[btn] or not btn:IsA("GuiButton") then return end
 	if not NAMES[string.lower((string.gsub(btn.Name, "%s", "")))] then return end
@@ -8230,7 +8253,7 @@ task.spawn(function()
 		for btn in pairs(hooked) do
 			if btn.Parent and btn.AbsoluteSize.X > 1 then
 				local mult = multOf(btn)
-				if mult then pcall(setPrice, btn, mult) end
+				if mult then pcall(setPrice, btn, mult) ; pcall(diag, btn, mult) end
 			end
 		end
 	end
@@ -8373,6 +8396,17 @@ function H.prepare(reverse)
 		return { err = err }
 	end
 	local lines, installed = {}, false
+	-- deux boutons détectés au même niveau (ex. deux « x5 ») = détection impossible → on demande l'attribut
+	local seen = {}
+	for _, b in ipairs(reverse and {} or btns) do
+		local m = multOf(b)
+		if m and seen[m] and not (tonumber(b:GetAttribute("SubscriptionMult")) and tonumber(seen[m]:GetAttribute("SubscriptionMult"))) then
+			return { err = string.format("deux boutons Subsciption sont reconnus comme x%d :\n      %s\n      %s\n"
+				.. "   → sélectionne le bouton du x10 ▸ Attributs ▸ + ▸ Nombre « SubscriptionMult » = 10 "
+				.. "(et 5 sur celui du x5), puis relance. Rien n'a été modifié.", m, path(seen[m]), path(b)) }
+		end
+		if m then seen[m] = b end
+	end
 	for _, b in ipairs(btns) do
 		local m, why = multOf(b)
 		if not m then return { err = path(b) .. " : impossible de savoir si c'est le x5 ou le x10. "
@@ -8564,12 +8598,30 @@ local CONFIG = {
 local DAY = 86400
 
 local STORE = DSS:GetDataStore("TimedPasses_v1")
--- 🆔 [TimedPass v2] tes produits « Subsciption » (utilisés seulement si l'ID ci-dessus vaut encore 0)
+-- 🆔 [TimedPass v3] tes produits « Subsciption » : IMPOSÉS ici (x5 = 3738659058, x10 = 3738659296),
+--    même si d'autres ID ont été tapés plus haut (ex. le même ID copié pour les deux)
 local PRODUCT_IDS_V2 = { [5] = 3738659058, [10] = 3738659296 }
 for mult, id in pairs(PRODUCT_IDS_V2) do
 	local p = CONFIG.PRODUCTS[mult]
-	if p and (tonumber(p.id) or 0) <= 0 then p.id = id end
+	if p then
+		if (tonumber(p.id) or 0) > 0 and p.id ~= id then
+			warn(string.format("⏳ [TimedPass] x%d : ID %s remplacé par %d", mult, tostring(p.id), id))
+		end
+		p.id = id
+	end
 end
+-- 🔎 au démarrage du serveur : nom + prix de chaque produit dans la console (pour vérifier d'un coup d'œil)
+task.spawn(function()
+	for _, mult in ipairs({ 5, 10 }) do
+		local id = CONFIG.PRODUCTS[mult] and CONFIG.PRODUCTS[mult].id
+		local ok, pi = pcall(function() return MPS:GetProductInfo(id, Enum.InfoType.Product) end)
+		if ok and pi then
+			print(string.format("⏳ [TimedPass] abonnement x%d → produit %d « %s » à %s R$", mult, id, tostring(pi.Name), tostring(pi.PriceInRobux)))
+		else
+			warn(string.format("⏳ [TimedPass] abonnement x%d → produit %s introuvable chez Roblox", mult, tostring(id)))
+		end
+	end
+end)
 local BY_PRODUCT = {}
 for mult, p in pairs(CONFIG.PRODUCTS) do
 	if tonumber(p.id) and p.id > 0 then BY_PRODUCT[p.id] = mult end
@@ -9124,6 +9176,66 @@ return function(mode) return Core.run(SPEC, mode) end
 			</Properties>
 		</Item>
 		<Item class="ModuleScript" referent="RBX18">
+			<Properties>
+				<string name="Name">TimedPass_MAJ3</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	⏳ Abonnement : ID des produits x5 / x10 imposés + vérification nom/prix dans la console  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.TimedPass_MAJ3)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.TimedPass_MAJ3)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.TimedPass_MAJ3)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "TimedPass_MAJ3", title = "⏳ Abonnement : ID des produits x5 / x10 imposés + vérification nom/prix dans la console",
+	version = 3, marker = "[TimedPass v3]",
+	targets = {
+		{ path = { "ServerScriptService", "TimedPasses" }, class = "Script", edits = {
+			{ -- 01
+				find = [=[
+-- 🆔 [TimedPass v2] tes produits « Subsciption » (utilisés seulement si l'ID ci-dessus vaut encore 0)
+local PRODUCT_IDS_V2 = { [5] = 3738659058, [10] = 3738659296 }
+for mult, id in pairs(PRODUCT_IDS_V2) do
+	local p = CONFIG.PRODUCTS[mult]
+	if p and (tonumber(p.id) or 0) <= 0 then p.id = id end
+end]=],
+				replace = [=[
+-- 🆔 [TimedPass v3] tes produits « Subsciption » : IMPOSÉS ici (x5 = 3738659058, x10 = 3738659296),
+--    même si d'autres ID ont été tapés plus haut (ex. le même ID copié pour les deux)
+local PRODUCT_IDS_V2 = { [5] = 3738659058, [10] = 3738659296 }
+for mult, id in pairs(PRODUCT_IDS_V2) do
+	local p = CONFIG.PRODUCTS[mult]
+	if p then
+		if (tonumber(p.id) or 0) > 0 and p.id ~= id then
+			warn(string.format("⏳ [TimedPass] x%d : ID %s remplacé par %d", mult, tostring(p.id), id))
+		end
+		p.id = id
+	end
+end
+-- 🔎 au démarrage du serveur : nom + prix de chaque produit dans la console (pour vérifier d'un coup d'œil)
+task.spawn(function()
+	for _, mult in ipairs({ 5, 10 }) do
+		local id = CONFIG.PRODUCTS[mult] and CONFIG.PRODUCTS[mult].id
+		local ok, pi = pcall(function() return MPS:GetProductInfo(id, Enum.InfoType.Product) end)
+		if ok and pi then
+			print(string.format("⏳ [TimedPass] abonnement x%d → produit %d « %s » à %s R$", mult, id, tostring(pi.Name), tostring(pi.PriceInRobux)))
+		else
+			warn(string.format("⏳ [TimedPass] abonnement x%d → produit %s introuvable chez Roblox", mult, tostring(id)))
+		end
+	end
+end)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX19">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[

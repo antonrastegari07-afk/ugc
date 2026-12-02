@@ -1,5 +1,5 @@
 --════════════════════════════════════════════════════════════════════════════
--- ⏳ SUBSCRIPTION POPUP — fenêtre des boutons « Subsciption » du shop de points   [SubPopup v2]
+-- ⏳ SUBSCRIPTION POPUP — fenêtre des boutons « Subsciption » du shop de points   [SubPopup v3]
 --    📍 LocalScript dans StarterPlayer ▸ StarterPlayerScripts (créé par l'installeur)
 --
 --  • Clic sur le bouton Subsciption du x5 ou du x10 → fenêtre claire (style de ton UI Settings) :
@@ -279,7 +279,19 @@ local function render(mult)
 	infoRow("➕", "Stacks with your other boosts", "It adds on top of the boosts you already have.", n())
 
 	sectionTitle("WHY SUBSCRIBE?", n())
-	infoRow("💸", "Much cheaper to start", rbx(st.subPrice) .. " per month instead of " .. rbx(st.permPrice) .. " for the permanent pass.", n())
+	local save1 = st.permPrice - st.subPrice
+	if save1 > 0 then
+		local why = "Only playing for a month or two? Pay just for the time you play: 1 month costs "
+			.. rbx(st.subPrice) .. " instead of " .. rbx(st.permPrice) .. " for the permanent pass, so you keep "
+			.. gold(rbx(save1)) .. "."
+		local save2 = st.permPrice - 2 * st.subPrice
+		if save2 > 0 then
+			why ..= " Even with 2 months (" .. rbx(2 * st.subPrice) .. ") you still save " .. rbx(save2) .. "."
+		end
+		infoRow("💰", "Save up to " .. gold(rbx(save1) .. " Robux"), why, n())
+	else
+		infoRow("💸", "Pay month by month", rbx(st.subPrice) .. " per month instead of " .. rbx(st.permPrice) .. " for the permanent pass.", n())
+	end
 	infoRow("🔒", "No surprise payments", "It never renews by itself. Each month, you decide if you want to renew.", n())
 
 	sectionTitle("FREQUENTLY ASKED QUESTIONS", n())
@@ -436,6 +448,17 @@ local function setPrice(btn, mult)
 	local lbl = p and priceLabel(btn)
 	if lbl and lbl.Text ~= rbx(p) then lbl.Text = rbx(p) end
 end
+local said = setmetatable({}, { __mode = "k" })
+local function diag(btn, mult)
+	if said[btn] == mult then return end
+	said[btn] = mult
+	local inf = getInfo(false)
+	local prod = inf and inf.products and inf.products[tostring(mult)]
+	local forced = btn:GetAttribute("SubscriptionMult")
+	print(string.format("⏳ [SubPopup] %s → x%s (%s) · produit %s · prix %s", btn:GetFullName(), tostring(mult),
+		forced and "attribut SubscriptionMult" or "détection auto", prod and tostring(prod.id) or "aucun",
+		prod and tostring(price(prod.id, Enum.InfoType.Product)) or "?"))
+end
 local function hook(btn)
 	if hooked[btn] or not btn:IsA("GuiButton") then return end
 	if not NAMES[string.lower((string.gsub(btn.Name, "%s", "")))] then return end
@@ -453,7 +476,7 @@ task.spawn(function()
 		for btn in pairs(hooked) do
 			if btn.Parent and btn.AbsoluteSize.X > 1 then
 				local mult = multOf(btn)
-				if mult then pcall(setPrice, btn, mult) end
+				if mult then pcall(setPrice, btn, mult) ; pcall(diag, btn, mult) end
 			end
 		end
 	end

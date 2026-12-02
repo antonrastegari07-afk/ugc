@@ -124,6 +124,17 @@ function H.prepare(reverse)
 		return { err = err }
 	end
 	local lines, installed = {}, false
+	-- deux boutons détectés au même niveau (ex. deux « x5 ») = détection impossible → on demande l'attribut
+	local seen = {}
+	for _, b in ipairs(reverse and {} or btns) do
+		local m = multOf(b)
+		if m and seen[m] and not (tonumber(b:GetAttribute("SubscriptionMult")) and tonumber(seen[m]:GetAttribute("SubscriptionMult"))) then
+			return { err = string.format("deux boutons Subsciption sont reconnus comme x%d :\n      %s\n      %s\n"
+				.. "   → sélectionne le bouton du x10 ▸ Attributs ▸ + ▸ Nombre « SubscriptionMult » = 10 "
+				.. "(et 5 sur celui du x5), puis relance. Rien n'a été modifié.", m, path(seen[m]), path(b)) }
+		end
+		if m then seen[m] = b end
+	end
 	for _, b in ipairs(btns) do
 		local m, why = multOf(b)
 		if not m then return { err = path(b) .. " : impossible de savoir si c'est le x5 ou le x10. "
