@@ -1,0 +1,1 @@
+	-- ADS tactile à bascule : pas besoin de tenir un deuxième doigt pendant le tir.

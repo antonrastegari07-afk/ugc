@@ -1,0 +1,12 @@
+{
+  "id": "CheckpointFix",
+  "title": "🛡️ Correctif checkpoint (reste au spawn → progression écrasée)",
+  "version": 1,
+  "marker": "[CPFix v1]",
+  "targets": [
+    {"path": ["ServerScriptService", "checkpoints system"], "class": "Script",
+     "edits": ["01","02","03","04","05","06","07","08","09","10","11"]},
+    {"path": ["ServerScriptService", "Admin server"], "class": "Script", "edits": ["A1"]}
+  ],
+  "creates": []
+}

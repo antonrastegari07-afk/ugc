@@ -1,0 +1,12 @@
+{
+  "id": "Multiplicateurs",
+  "title": "⚡ Registre + section admin « Multiplicateurs »",
+  "version": 1,
+  "marker": "[MultiReg v1]",
+  "targets": [
+    {"path": ["ServerStorage", "AdminClientScripts.", "Admin client"], "class": "LocalScript", "edits": ["01"]}
+  ],
+  "creates": [
+    {"parent": ["ServerScriptService"], "name": "MultiplierRegistry", "class": "Script", "file": "MultiplierRegistry.server.lua"}
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "id": "LockAim",
+  "title": "🎯 Visée épaule en mode lock (style GTA)",
+  "version": 1,
+  "marker": "[LockAim v1]",
+  "targets": [
+    {"path": ["ReplicatedStorage", "WeaponSystem", "WeaponController"], "class": "ModuleScript",
+     "edits": ["01","02","03","04","05","06","07","08","09","10","11","12","13","14"]}
+  ],
+  "creates": []
+}

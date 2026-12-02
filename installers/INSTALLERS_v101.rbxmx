@@ -1,0 +1,1879 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v101</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err = resolve(t.path)
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">CheckpointFix</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛡️ Correctif checkpoint (reste au spawn → progression écrasée)  —  installeur v101
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v101.CheckpointFix)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v101.CheckpointFix)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v101.CheckpointFix)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "CheckpointFix", title = "🛡️ Correctif checkpoint (reste au spawn → progression écrasée)",
+	version = 1, marker = "[CPFix v1]",
+	targets = {
+		{ path = { "ServerScriptService", "checkpoints system" }, class = "Script", edits = {
+			{ -- 01
+				find = [=[
+local checkpointsLoaded = false
+
+-- ✅ EXPOSER LES TABLES POUR LE SYSTÈME DE NAVIGATION]=],
+				replace = [=[
+local checkpointsLoaded = false
+
+-- 🛡️ [CPFix v1] POSITION CONFIRMÉE
+--   Bug corrigé : la progression était bien lue (ex. Checkpoint45) mais la téléportation
+--   pouvait rater (checkpoint introuvable, perso remplacé, map pas prête…). Le joueur restait
+--   au spawn, touchait le Checkpoint1 et sa sauvegarde était ÉCRASÉE par Checkpoint1.
+--   Maintenant : tant que le serveur n'a pas VÉRIFIÉ que le joueur est bien sur sa
+--   progression, un checkpoint plus BAS touché est ignoré (un plus haut compte toujours).
+local CPFix = { confirmed = {}, refusedLog = {}, rescueAt = {}, MARGIN = 20 }
+_G.CheckpointPositionConfirmed = CPFix.confirmed
+
+-- ✅ EXPOSER LES TABLES POUR LE SYSTÈME DE NAVIGATION]=],
+			},
+			{ -- 02
+				find = [=[
+	local current = sessionCheckpoints[userId]
+	-- Éviter sauvegardes redondantes (sauf si c'est un skip)]=],
+				replace = [=[
+	-- 🛡️ [CPFix v1] progression chargée mais joueur pas encore replacé dessus
+	if progressLoaded[userId] and not CPFix.confirmed[userId] and not skipNotify then
+		local num = tonumber(string.match(checkpointName, "%d+"))
+		local cur = playerCheckpoints[userId]
+		if num and cur then
+			if num < cur then
+				local t = os.clock()
+				if t - (CPFix.refusedLog[userId] or 0) > 30 then
+					CPFix.refusedLog[userId] = t
+					warn(string.format("🛡️ [CPFix] %s a touché Checkpoint%d mais sa progression est %d "
+						.. "(position pas encore confirmée) → ignoré, sauvegarde protégée", player.Name, num, cur))
+				end
+				-- 🚑 on le ramène sur sa vraie progression (au plus 1 fois / 8 s)
+				if t - (CPFix.rescueAt[userId] or 0) > 8 then
+					CPFix.rescueAt[userId] = t
+					local char = player.Character
+					local target = CPFix.resolve and CPFix.resolve(sessionCheckpoints[userId])
+					if char and target then
+						task.spawn(CPFix.moveAndConfirm, player, char, target)
+					end
+				end
+				return
+			elseif not far then
+				CPFix.confirmed[userId] = true   -- il est physiquement sur (ou après) sa progression
+			end
+		end
+	end
+	local current = sessionCheckpoints[userId]
+	-- Éviter sauvegardes redondantes (sauf si c'est un skip)]=],
+			},
+			{ -- 03
+				find = [=[
+local function handleCharacterSpawn(player, character)]=],
+				replace = [=[
+-- 🛡️ [CPFix v1] checkpoint à utiliser pour un nom sauvegardé : le bon, sinon le plus proche
+--    EXISTANT en dessous (checkpoint renommé / supprimé / autre map) au lieu de rien du tout.
+function CPFix.resolve(name)
+	if not name then return nil end
+	local part = checkpointMap[name]
+	if part and part.Parent then return part end
+	local num = getCheckpointNumber(name)
+	if not num then return nil end
+	for n = num, 1, -1 do
+		local p = checkpointCache[n]
+		if p and p.Parent then return p end
+	end
+	return nil
+end
+
+-- Le joueur est-il VRAIMENT sur ce checkpoint (ou à cette position) ?
+function CPFix.isNear(character, target)
+	local hrp = character and character:FindFirstChild("HumanoidRootPart")
+	if not hrp or not target then return false end
+	local M = CPFix.MARGIN
+	if typeof(target) == "CFrame" then
+		return (hrp.Position - target.Position).Magnitude <= M
+	end
+	if not target.Parent then return false end
+	local rel = target.CFrame:PointToObjectSpace(hrp.Position)
+	return math.abs(rel.X) <= target.Size.X / 2 + M and math.abs(rel.Y) <= target.Size.Y / 2 + M
+		and math.abs(rel.Z) <= target.Size.Z / 2 + M
+end
+
+-- Téléporte puis VÉRIFIE (3 essais max). Confirme la position seulement si c'est bon.
+-- Appelée depuis un thread de spawn : annulée automatiquement si le perso change.
+function CPFix.moveAndConfirm(player, character, target)
+	local userId = player.UserId
+	for attempt = 1, 3 do
+		if not player.Parent or player.Character ~= character or _G.PlayersInArena[userId] then return false end
+		if typeof(target) == "CFrame" then
+			teleportAfterReload(player, character, target)
+		else
+			if not target.Parent then return false end
+			moveCharacter(character, target)
+		end
+		task.wait(attempt == 1 and 0.4 or 1)
+		if player.Parent and player.Character == character and CPFix.isNear(character, target) then
+			CPFix.confirmed[userId] = true
+			return true
+		end
+	end
+	warn(string.format("⚠️ [CPFix] %s : téléportation vers sa progression non confirmée après 3 essais "
+		.. "(nouvel essai au prochain respawn, sauvegarde protégée)", player.Name))
+	return false
+end
+
+local function handleCharacterSpawn(player, character)]=],
+			},
+			{ -- 04
+				find = [=[
+	if loaded and directReady then
+		moveCharacter(character, directCp)
+		local directNum = getCheckpointNumber(savedName)
+		if directNum then
+			updateLeaderboard(player, directNum)
+		end
+		return
+	end]=],
+				replace = [=[
+	if loaded and directReady then
+		moveCharacter(character, directCp)
+		local directNum = getCheckpointNumber(savedName)
+		if directNum then
+			updateLeaderboard(player, directNum)
+		end
+		-- 🛡️ [CPFix v1] position pas encore confirmée → on vérifie ce TP (et on le retente)
+		if not CPFix.confirmed[userId] then
+			spawnThreads[userId] = task.spawn(function()
+				task.wait(0.4)
+				if CPFix.isNear(character, directCp) then
+					if player.Character == character then CPFix.confirmed[userId] = true end
+				else
+					CPFix.moveAndConfirm(player, character, directCp)
+				end
+				spawnThreads[userId] = nil
+			end)
+		end
+		return
+	end]=],
+			},
+			{ -- 05
+				find = [=[
+			-- Téléporter
+			local checkpoint = checkpointMap[savedName]
+			if checkpoint then
+				moveCharacter(character, checkpoint)]=],
+				replace = [=[
+			-- Téléporter (🛡️ [CPFix v1] checkpoint introuvable → le plus proche en dessous ; TP vérifié)
+			local checkpoint = CPFix.resolve(savedName)
+			if checkpoint then
+				CPFix.moveAndConfirm(player, character, checkpoint)]=],
+			},
+			{ -- 06
+				find = [=[
+		-- ✅ Lecture réussie : les écritures sont maintenant autorisées pour ce joueur
+		progressLoaded[userId] = true]=],
+				replace = [=[
+		-- ✅ Lecture réussie : les écritures sont maintenant autorisées pour ce joueur
+		progressLoaded[userId] = true
+		-- 🛡️ [CPFix v1] aucune progression en base → rien à protéger
+		if loadedName == nil then CPFix.confirmed[userId] = true end]=],
+			},
+			{ -- 07
+				find = [=[
+			if player.Parent and player.Character == character and not _G.PlayersInArena[userId] then
+				if reloadCF then
+					teleportAfterReload(player, character, reloadCF)
+				else
+					local checkpoint = checkpointMap[loadedName]
+					if checkpoint then
+						moveCharacter(character, checkpoint)
+					end
+				end
+			end]=],
+				replace = [=[
+			if player.Parent and player.Character == character and not _G.PlayersInArena[userId] then
+				-- 🛡️ [CPFix v1] TP VÉRIFIÉ : la position n'est confirmée que si le joueur y est vraiment.
+				--    Position AFK ratée → on retombe sur son checkpoint (au lieu de rester au spawn).
+				local done = false
+				if reloadCF then
+					done = CPFix.moveAndConfirm(player, character, reloadCF)
+				end
+				if not done then
+					if not checkpointsLoaded then waitForCheckpointsLoaded(player, 20) end
+					local checkpoint = CPFix.resolve(loadedName)
+					if checkpoint then
+						CPFix.moveAndConfirm(player, character, checkpoint)
+					else
+						warn(string.format("⚠️ [CPFix] %s : %s introuvable dans la map (progression protégée)",
+							player.Name, tostring(loadedName)))
+					end
+				end
+			end]=],
+			},
+			{ -- 08
+				find = [=[
+	progressLoaded[userId]  = true
+	savedCheckpoint[userId] = nil
+	requestCheckpointWrite(userId, FIRST_CP)]=],
+				replace = [=[
+	progressLoaded[userId]  = true
+	CPFix.confirmed[userId] = true   -- 🛡️ [CPFix v1] rebirth = retour voulu au Checkpoint 1
+	savedCheckpoint[userId] = nil
+	requestCheckpointWrite(userId, FIRST_CP)]=],
+			},
+			{ -- 09
+				find = [=[
+		saveCheckpoint(player, "Checkpoint" .. nextNumber, true)]=],
+				replace = [=[
+		saveCheckpoint(player, "Checkpoint" .. nextNumber, true)
+		CPFix.confirmed[userId] = true   -- 🛡️ [CPFix v1] il vient d'être placé sur sa nouvelle progression]=],
+			},
+			{ -- 10
+				find = [=[
+	progressLoaded[player.UserId] = nil
+	leavingPlayers[player.UserId] = nil]=],
+				replace = [=[
+	progressLoaded[player.UserId] = nil
+	CPFix.confirmed[player.UserId] = nil   -- 🛡️ [CPFix v1]
+	leavingPlayers[player.UserId] = nil]=],
+			},
+			{ -- 11
+				find = [=[
+	stageMax[userId] = nil
+	_G.PlayersInArena[userId] = nil
+end)]=],
+				replace = [=[
+	stageMax[userId] = nil
+	CPFix.confirmed[userId] = nil    -- 🛡️ [CPFix v1]
+	CPFix.refusedLog[userId] = nil
+	CPFix.rescueAt[userId] = nil
+	_G.PlayersInArena[userId] = nil
+end)]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "Admin server" }, class = "Script", edits = {
+			{ -- A1
+				find = [=[
+				if hrp then hrp.CFrame = checkpoint.CFrame * CFrame.new(0, 3, 0) end]=],
+				replace = [=[
+				if hrp then hrp.CFrame = checkpoint.CFrame * CFrame.new(0, 3, 0) end
+				-- 🛡️ [CPFix v1] TP fait par un admin = position voulue → le checkpoint touché compte
+				if hrp and _G.CheckpointPositionConfirmed then _G.CheckpointPositionConfirmed[target.UserId] = true end]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX3">
+			<Properties>
+				<string name="Name">LockAim</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🎯 Visée épaule en mode lock (style GTA)  —  installeur v101
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v101.LockAim)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v101.LockAim)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v101.LockAim)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "LockAim", title = "🎯 Visée épaule en mode lock (style GTA)",
+	version = 1, marker = "[LockAim v1]",
+	targets = {
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- 01
+				find = [=[
+		if IsMobile and not IsActuallyFirstPerson() then held.mobile = false end]=],
+				replace = [=[
+		-- 🎯 [LockAim v1] en mode lock, le bouton ADS mobile sert à la visée épaule
+		if IsMobile and not IsActuallyFirstPerson() and not WeaponSharedState.IsThirdPersonLock() then held.mobile = false end]=],
+			},
+			{ -- 02
+				find = [=[
+		local busy = Extra.aimBusy()]=],
+				replace = [=[
+		local busy = Extra.aimBusy()
+		-- 🎯 [LockAim v1] intention de viser (la caméra lock décide à chaque image si c'est permis)
+		Extra.lockAimWant = (held.mouse or held.key or held.mobile or held.pad) and true or false]=],
+			},
+			{ -- 03
+				find = [=[
+	Extra.clearAimInput = function()]=],
+				replace = [==[
+	Extra.clearAimInput = function()
+		if Extra.lockAimReset then Extra.lockAimReset() end   -- 🎯 [LockAim v1]]==],
+			},
+			{ -- 04
+				find = [=[
+	-- ADS tactile à bascule : pas besoin de tenir un deuxième doigt pendant le tir.]=],
+				replace = [=[
+	-- ════════════════════════════════════════════════════════════════════
+	-- 🎯 [LockAim v1] VISÉE ÉPAULE EN MODE LOCK (style GTA)
+	--   Même vue que le mode lock, la caméra se rapproche de l'épaule + léger zoom.
+	--   • même direction de visée : le viseur reste sur la même cible pendant le zoom
+	--   • sensibilité = ta « Aim Sensitivity » (exactement comme la visée 1re personne)
+	--   • dispersion = mêmes règles que la visée des autres vues
+	--   • accessoires de TON perso qui gênent la vue → semi-transparents (chez toi seulement)
+	--   Réglages par arme possibles : cfg.ADS.LockAim = { Distance=…, FOV=… } ou attribut
+	--   « LockAimFOV » sur le Tool. Coupure en direct : workspace:SetAttribute("WeaponLockAim", false)
+	-- ════════════════════════════════════════════════════════════════════
+	Extra.LA = {
+		Enabled  = true,
+		Distance = 6.5,    -- distance caméra en visée (11 au repos)
+		Side     = 2.6,    -- décalage épaule en visée (3.5 au repos)
+		Lift     = nil,    -- nil = proportionnel → l'angle de vue ne bouge pas pendant le zoom
+		FOV      = 55,     -- FOV en visée (70 au repos)
+		ScopeFOV = 40,     -- armes à lunette (sniper)
+		Speed    = 12,     -- vitesse d'entrée / sortie (comme l'ADS)
+		Fade     = 0.6,    -- transparence des accessoires dans le chemin (0 = désactivé)
+		FadeDist = 14,     -- studs devant la caméra où on cherche ce qui gêne
+	}
+	Extra.lockAimOn, Extra.lockAimAlpha, Extra.lockAimWant = false, 0, false
+	Extra.lockAimCfg = function()
+		local o = cfg.ADS and cfg.ADS.LockAim
+		if type(o) ~= "table" then return Extra.LA end
+		if not Extra.LAmerged then
+			local m = table.clone(Extra.LA)
+			for k, v in pairs(o) do m[k] = v end
+			Extra.LAmerged = m
+		end
+		return Extra.LAmerged
+	end
+	Extra.lockAimAllowed = function()
+		local LA = Extra.lockAimCfg()
+		if LA.Enabled == false or not cfg.ADS.Enabled then return false end
+		if workspace:GetAttribute("WeaponLockAim") == false then return false end
+		if not WeaponSharedState.IsThirdPersonLock() or IsActuallyFirstPerson() then return false end
+		if not MyCharacter or MyCharacter ~= Players.LocalPlayer.Character or tool.Parent ~= MyCharacter then return false end
+		if not MyHumanoid or MyHumanoid.Health <= 0 then return false end
+		if Extra.aimBusy() or WeaponSharedState.AreActionsBlocked() then return false end
+		return true
+	end
+	-- Appelée à chaque image par la caméra lock. Renvoie 0 (repos) → 1 (visée).
+	Extra.lockAimStep = function(dt)
+		local want = Extra.lockAimWant and Extra.lockAimAllowed() or false
+		if want ~= Extra.lockAimOn then
+			Extra.lockAimOn = want
+			if not Aiming then WeaponSharedState.SetAiming(want) end   -- pause du sprint, comme l'ADS
+			if Extra.refreshMobileAim then Extra.refreshMobileAim() end
+		end
+		local target = want and 1 or 0
+		local speed = Extra.lockAimCfg().Speed or 12
+		local a = Extra.lockAimAlpha + (target - Extra.lockAimAlpha) * math.clamp(dt * speed, 0, 1)
+		if math.abs(a - target) < 0.002 then a = target end
+		Extra.lockAimAlpha = a
+		return a
+	end
+	-- PC : exactement la même valeur que la visée 1re personne
+	Extra.lockAimSens = function()
+		local aimSens = GetSetting("SettingAimSensitivity", nil)
+		return aimSens and math.clamp(aimSens / 100, 0.1, 1) or cfg.ADS.SensitivityScale
+	end
+	-- Accessoires / tête de MON perso entre la caméra et le viseur → semi-transparents.
+	-- LocalTransparencyModifier = local : les autres joueurs ne voient aucun changement.
+	Extra.lockAimFade = function(camPos, alpha)
+		local faded = Extra.lockAimFaded
+		local amount = (Extra.lockAimCfg().Fade or 0) * (alpha or 0)
+		if amount <= 0.01 or not camPos or not MyCharacter then
+			if faded then
+				for p, v in pairs(faded) do
+					-- on ne remet à 0 que si personne d'autre n'a changé la valeur entre-temps
+					if p.Parent and math.abs(p.LocalTransparencyModifier - v) < 0.01 then
+						p.LocalTransparencyModifier = 0
+					end
+				end
+				Extra.lockAimFaded = nil
+			end
+			return
+		end
+		local now = os.clock()
+		local list = Extra.lockAimParts
+		if not list or Extra.lockAimPartsOf ~= MyCharacter or now - (Extra.lockAimPartsAt or 0) > 2 then
+			list = {}
+			for _, d in ipairs(MyCharacter:GetDescendants()) do
+				if d:IsA("BasePart") and (d.Name == "Head" or d:FindFirstAncestorOfClass("Accessory")) then
+					table.insert(list, d)
+				end
+			end
+			Extra.lockAimParts, Extra.lockAimPartsOf, Extra.lockAimPartsAt = list, MyCharacter, now
+		end
+		faded = faded or {}
+		Extra.lockAimFaded = faded
+		local look = camera.CFrame.LookVector
+		local reach = Extra.lockAimCfg().FadeDist or 14
+		for _, p in ipairs(list) do
+			if p.Parent then
+				local rel = p.Position - camPos
+				local along = rel:Dot(look)
+				local inPath = false
+				if along > -1 and along < reach then
+					local perp = (rel - look * along).Magnitude
+					inPath = perp < (p.Size.Magnitude * 0.5 + 0.4 + math.max(along, 0) * 0.1)
+				end
+				if inPath then
+					p.LocalTransparencyModifier = amount
+					faded[p] = amount
+				elseif faded[p] then
+					if math.abs(p.LocalTransparencyModifier - faded[p]) < 0.01 then
+						p.LocalTransparencyModifier = 0
+					end
+					faded[p] = nil
+				end
+			end
+		end
+	end
+	Extra.lockAimReset = function()
+		Extra.lockAimWant = false
+		if Extra.lockAimOn then
+			Extra.lockAimOn = false
+			if not Aiming then WeaponSharedState.SetAiming(false) end
+		end
+		Extra.lockAimAlpha = 0
+		Extra.lockAimFade(nil, 0)
+	end
+	-- ADS tactile à bascule : pas besoin de tenir un deuxième doigt pendant le tir.]=],
+			},
+			{ -- 05
+				find = [=[
+		b.Visible = IsActuallyFirstPerson() -- uniquement en FP, comme sur PC
+		local state = Aiming and "active" or (Extra.aimInput.mobile and "pending" or "off")]=],
+				replace = [=[
+		-- 🎯 [LockAim v1] visible aussi en mode lock (visée épaule)
+		b.Visible = IsActuallyFirstPerson() or WeaponSharedState.IsThirdPersonLock()
+		local state = (Aiming or Extra.lockAimOn) and "active" or (Extra.aimInput.mobile and "pending" or "off")]=],
+			},
+			{ -- 06
+				find = [=[
+		if not IsActuallyFirstPerson() then
+			Extra.requestAim("mobile", false)]=],
+				replace = [=[
+		if not IsActuallyFirstPerson() and not WeaponSharedState.IsThirdPersonLock() then   -- 🎯 [LockAim v1]
+			Extra.requestAim("mobile", false)]=],
+			},
+			{ -- 07
+				find = [=[
+				local charPos = rp.Position + Vector3.new(0, CameraHeight, 0)
+				local lookAt = charPos + rot.RightVector * CameraSideOffset
+				local desired = lookAt - rot.LookVector * CameraDistance + Vector3.new(0, CameraVerticalLift, 0)]=],
+				replace = [=[
+				-- 🎯 [LockAim v1] visée épaule : même vue, la caméra se rapproche (angle conservé)
+				local la = Extra.lockAimStep and Extra.lockAimStep(dt) or 0
+				local camDist, camSide, camLift = CameraDistance, CameraSideOffset, CameraVerticalLift
+				if la > 0 then
+					local LA = Extra.lockAimCfg()
+					camDist = CameraDistance + ((LA.Distance or CameraDistance) - CameraDistance) * la
+					camSide = CameraSideOffset + ((LA.Side or CameraSideOffset) - CameraSideOffset) * la
+					camLift = LA.Lift and (CameraVerticalLift + (LA.Lift - CameraVerticalLift) * la)
+						or CameraVerticalLift * (camDist / CameraDistance)
+				end
+				local charPos = rp.Position + Vector3.new(0, CameraHeight, 0)
+				local lookAt = charPos + rot.RightVector * camSide
+				local desired = lookAt - rot.LookVector * camDist + Vector3.new(0, camLift, 0)]=],
+			},
+			{ -- 08
+				find = [=[
+				camera.CFrame = CFrame.new(camPos, lookAt) * CFrame.Angles(0, 0, WeaponSharedState.GetCameraRoll())]=],
+				replace = [==[
+				camera.CFrame = CFrame.new(camPos, lookAt) * CFrame.Angles(0, 0, WeaponSharedState.GetCameraRoll())
+				if Extra.lockAimFade then Extra.lockAimFade(camPos, la) end   -- 🎯 [LockAim v1]]==],
+			},
+			{ -- 09
+				find = [=[
+	local function RestoreShiftLock(deferRestore, preserveTouches)]=],
+				replace = [=[
+	local function RestoreShiftLock(deferRestore, preserveTouches)
+		if Extra and Extra.lockAimReset then Extra.lockAimReset() end   -- 🎯 [LockAim v1] on sort du lock = fin de visée]=],
+			},
+			{ -- 10
+				find = [=[
+				local targetFOV = Aiming and aimFOV or cfg.ADS.HipFOV]=],
+				replace = [=[
+				local targetFOV = Aiming and aimFOV or cfg.ADS.HipFOV
+				-- 🎯 [LockAim v1] zoom de la visée épaule (attribut d'arme « LockAimFOV » prioritaire)
+				if not Aiming and Extra.lockAimOn then
+					local LA = Extra.lockAimCfg()
+					targetFOV = tool:GetAttribute("LockAimFOV") or (scope and LA.ScopeFOV) or LA.FOV or targetFOV
+					fovSpeed = LA.Speed or fovSpeed
+				end]=],
+			},
+			{ -- 11
+				find = [=[
+				if AimAlpha > 0.001 then
+					total = total * (1 - AimAlpha) + (DS.ADS or 0) * AimAlpha]=],
+				replace = [=[
+				-- 🎯 [LockAim v1] la visée épaule suit la MÊME règle que la visée des autres vues
+				local aimA = math.max(AimAlpha, Extra.lockAimAlpha or 0)
+				if aimA > 0.001 then
+					total = total * (1 - aimA) + (DS.ADS or 0) * aimA]=],
+			},
+			{ -- 12
+				find = [=[
+			local hipMult = GetHipSensMult()   -- 🆕 réglage "sensibilité arme en main"]=],
+				replace = [=[
+			local hipMult = GetHipSensMult()   -- 🆕 réglage "sensibilité arme en main"
+			-- 🎯 [LockAim v1] PC en visée épaule : ta sensibilité de visée (comme en 1re personne)
+			if Extra.lockAimOn and not IsMobile then hipMult = Extra.lockAimSens() end]=],
+			},
+			{ -- 13
+				find = [=[
+			if Aiming then
+				local aimSens = GetSetting("SettingAimSensitivity", nil)]=],
+				replace = [=[
+			if Aiming or Extra.lockAimOn then   -- 🎯 [LockAim v1] mobile : même règle qu'en visée 1re personne
+				local aimSens = GetSetting("SettingAimSensitivity", nil)]=],
+			},
+			{ -- 14
+				find = [=[
+					local slow = CI.AimSlowdownFactor(Aiming)]=],
+				replace = [==[
+					local slow = CI.AimSlowdownFactor(Aiming or Extra.lockAimOn)   -- 🎯 [LockAim v1]]==],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX4">
+			<Properties>
+				<string name="Name">Multiplicateurs</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	⚡ Registre + section admin « Multiplicateurs »  —  installeur v101
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v101.Multiplicateurs)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v101.Multiplicateurs)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v101.Multiplicateurs)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Multiplicateurs", title = "⚡ Registre + section admin « Multiplicateurs »",
+	version = 1, marker = "[MultiReg v1]",
+	targets = {
+		{ path = { "ServerStorage", "AdminClientScripts.", "Admin client" }, class = "LocalScript", edits = {
+			{ -- 01
+				find = [=[
+end)()
+
+
+print("✅ ADMIN PANEL CLIENT chargé (Mobile: " .. tostring(IS_MOBILE) .. ")")]=],
+				replace = [=[
+end)()
+
+--════════════════════════════════════════════════════════════════════════════
+-- ⚡ BLOC 18 — MULTIPLICATEURS   [MultiReg v1]
+--   L'entrée « 👑 VIP » de l'accueil devient « ⚡ MULTIPLICATEURS ».
+--   📊 Résumé  : total par pass (VIP · x2 · x5 · x10), combinaisons, d'où ils viennent
+--   📋 Liste   : filtre par pass (un ou plusieurs), « exactement », source, nom / ID
+--   🕒 Récents : derniers achats / cadeaux / retraits
+--   👑 VIP     : ta gestion VIP habituelle (inchangée)
+--   Chiffres PRÉCALCULÉS par le serveur (MultiplierRegistry) : ouverture instantanée.
+--   IIFE : aucune variable locale ajoutée au script principal.
+--════════════════════════════════════════════════════════════════════════════
+;(function()
+	local GOLD = Color3.fromRGB(255, 205, 60)
+	local PASS = {
+		{ key = "vip", bit = 1, label = "👑 VIP", short = "VIP", color = Color3.fromRGB(255, 205, 60) },
+		{ key = "x2",  bit = 2, label = "⚡ x2",  short = "x2",  color = Color3.fromRGB(120, 205, 255) },
+		{ key = "x5",  bit = 4, label = "⚡ x5",  short = "x5",  color = Color3.fromRGB(190, 130, 255) },
+		{ key = "x10", bit = 8, label = "⚡ x10", short = "x10", color = Color3.fromRGB(255, 120, 120) },
+	}
+	local SRC = { buy = "🛒 Achat", site = "🌐 Hors jeu", gift = "🎁 Cadeau", admin = "🛠️ Admin",
+		sub = "🔁 Abonnement", before = "📦 Avant", gone = "❌ Retiré", ["?"] = "❔" }
+	local SRC_ORDER = { "buy", "site", "gift", "admin", "sub", "before" }
+	local S = { tab = "sum", data = nil, loading = false, err = nil,
+		mask = 0, exact = false, src = nil, q = "", rows = nil, matched = 0, offset = 0, listLoading = false, listErr = nil }
+	local screen
+
+	local function call(action, arg)
+		local f = ReplicatedStorage:FindFirstChild("AdminMultiplierRegistry")
+		if not f then return nil, "Le script serveur MultiplierRegistry est absent (relance l'installeur)." end
+		local ok, res = pcall(function() return f:InvokeServer(action, arg) end)
+		if not ok then return nil, tostring(res) end
+		if type(res) ~= "table" or not res.ok then return nil, (type(res) == "table" and res.msg) or "réponse invalide" end
+		return res
+	end
+	local function ago(t)
+		t = tonumber(t)
+		if not t or t <= 0 then return "?" end
+		local a = os.time() - t
+		if a < 60 then return a .. " s" end
+		if a < 3600 then return math.floor(a / 60) .. " min" end
+		if a < 86400 then return math.floor(a / 3600) .. " h" end
+		return math.floor(a / 86400) .. " j"
+	end
+	local function maskText(m)
+		local t = {}
+		for _, P in ipairs(PASS) do if bit32.band(m, P.bit) ~= 0 then table.insert(t, P.short) end end
+		return #t > 0 and table.concat(t, " + ") or "—"
+	end
+	local function fmt(n)
+		n = tonumber(n) or 0
+		local s = tostring(math.floor(n))
+		return (s:reverse():gsub("(%d%d%d)", "%1 "):reverse():gsub("^ ", ""))
+	end
+	local function box(parent, order, h, col)
+		local f = Instance.new("Frame")
+		f.Size = UDim2.new(1, 0, 0, h)
+		f.BackgroundColor3 = C.BG_DARK
+		f.BorderSizePixel = 0
+		f.LayoutOrder = order
+		f.ZIndex = 11
+		f.Parent = parent
+		corner(f, 10) ; stroke(f, col or C.BORDER_SUBTLE, 1)
+		return f
+	end
+	local function note(parent, order, text, col)
+		local f = box(parent, order, IS_MOBILE and 56 or 64, col)
+		label(f, { text = text, size = UDim2.new(1, -16, 1, 0), position = UDim2.new(0, 8, 0, 0),
+			color = col or C.TEXT_GREY, textSize = IS_MOBILE and 11 or 13, wrapped = true, zIndex = 12 })
+	end
+	local function chip(parent, text, on, col, onClick)
+		local b = Instance.new("TextButton")
+		b.AutoButtonColor = false
+		b.BorderSizePixel = 0
+		b.BackgroundColor3 = on and col or C.BG_DARK
+		b.Font = FONT
+		b.Text = text
+		b.TextColor3 = on and Color3.new(0, 0, 0) or C.TEXT_WHITE
+		b.TextSize = IS_MOBILE and 10 or 12
+		b.ZIndex = 12
+		b.Parent = parent
+		corner(b, 7) ; stroke(b, on and col or C.BORDER_SUBTLE, 1)
+		b.MouseButton1Click:Connect(onClick)
+		return b
+	end
+	local function chipRow(parent, order, n)
+		local f = Instance.new("Frame")
+		f.Size = UDim2.new(1, 0, 0, 0)
+		f.AutomaticSize = Enum.AutomaticSize.Y
+		f.BackgroundTransparency = 1
+		f.LayoutOrder = order
+		f.ZIndex = 11
+		f.Parent = parent
+		local g = Instance.new("UIGridLayout")
+		local inner = panelSize().X.Offset - PAD * 2
+		local gap = 4
+		g.CellSize = UDim2.new(0, math.floor((inner - gap * (n - 1)) / n), 0, IS_MOBILE and 24 or 28)
+		g.CellPadding = UDim2.new(0, gap, 0, gap)
+		g.SortOrder = Enum.SortOrder.LayoutOrder
+		g.Parent = f
+		return f
+	end
+	local function openPlayer(uid)
+		if uid then openProfileDetail(tostring(uid), function() screen(false) end) end
+	end
+
+	local function loadSummary(force)
+		if S.loading then return end
+		S.loading = true
+		task.spawn(function()
+			local res, err = call(force and "recount" or "summary")
+			if res and force then
+				local r2 = call("summary")
+				if r2 then r2.snap = res.snap ; res = r2 end
+			end
+			S.loading = false
+			if res then S.data, S.err = res, nil else S.err = err end
+			if force then toast(res and "✅ Recompté" or ("⚠️ " .. tostring(err)), res ~= nil) end
+			if currentScreen == "multi" and window.Visible then screen(false) end
+		end)
+	end
+	local function loadList(more)
+		if S.listLoading then return end
+		S.listLoading = true
+		local offset = more and (S.offset + #(S.rows or {})) or 0
+		task.spawn(function()
+			local res, err = call("list", { mask = S.mask, exact = S.exact, src = S.src, q = S.q, offset = offset })
+			S.listLoading = false
+			if res then
+				if more and S.rows then
+					for _, r in ipairs(res.rows) do table.insert(S.rows, r) end
+				else
+					S.rows, S.offset = res.rows, 0
+				end
+				S.matched, S.listErr = res.matched, nil
+			else
+				S.listErr = err
+			end
+			if currentScreen == "multi" and window.Visible and S.tab == "list" then screen(false) end
+		end)
+	end
+
+	------------------------------------------------------------------ 📊 RÉSUMÉ
+	local function renderSummary(body)
+		local d = S.data
+		local snap = d and d.snap
+		if type(snap) ~= "table" then
+			note(body, 2, "Aucun total encore calculé. Le serveur les calcule automatiquement "
+				.. "(premier calcul ~2 min après le démarrage d'un serveur), ou appuie sur « 🔄 Recompter ».", C.TEXT_GREY)
+		else
+			local grid = Instance.new("Frame")
+			grid.Size = UDim2.new(1, 0, 0, 0)
+			grid.AutomaticSize = Enum.AutomaticSize.Y
+			grid.BackgroundTransparency = 1
+			grid.LayoutOrder = 2
+			grid.ZIndex = 11
+			grid.Parent = body
+			local g = Instance.new("UIGridLayout")
+			local inner = panelSize().X.Offset - PAD * 2
+			local per = IS_MOBILE and 2 or 4
+			g.CellSize = UDim2.new(0, math.floor((inner - 6 * (per - 1)) / per), 0, IS_MOBILE and 78 or 92)
+			g.CellPadding = UDim2.new(0, 6, 0, 6)
+			g.SortOrder = Enum.SortOrder.LayoutOrder
+			g.Parent = grid
+			for i, P in ipairs(PASS) do
+				local t = Instance.new("TextButton")
+				t.AutoButtonColor = false
+				t.BackgroundColor3 = C.BG_DARK
+				t.BorderSizePixel = 0
+				t.Text = ""
+				t.LayoutOrder = i
+				t.ZIndex = 12
+				t.Parent = grid
+				corner(t, 10) ; stroke(t, P.color, 2)
+				label(t, { text = P.label, size = UDim2.new(1, 0, 0, 18), position = UDim2.new(0, 0, 0, 6),
+					color = P.color, textSize = IS_MOBILE and 12 or 14, zIndex = 13 })
+				label(t, { text = fmt(snap.p and snap.p[P.key] or 0), size = UDim2.new(1, 0, 0, 30),
+					position = UDim2.new(0, 0, 0, IS_MOBILE and 22 or 26), color = C.TEXT_WHITE,
+					textSize = IS_MOBILE and 22 or 28, zIndex = 13 })
+				local parts = {}
+				local s = snap.s and snap.s[P.key] or {}
+				for _, k in ipairs(SRC_ORDER) do
+					if (tonumber(s[k]) or 0) > 0 then table.insert(parts, string.split(SRC[k], " ")[1] .. " " .. fmt(s[k])) end
+				end
+				label(t, { text = table.concat(parts, "  "), size = UDim2.new(1, -8, 0, 14),
+					position = UDim2.new(0, 4, 1, IS_MOBILE and -18 or -22), color = C.TEXT_GREY,
+					textSize = IS_MOBILE and 9 or 11, truncate = true, zIndex = 13 })
+				t.MouseButton1Click:Connect(function()
+					S.tab, S.mask, S.exact, S.src, S.q, S.rows = "list", P.bit, false, nil, "", nil
+					screen(false)
+				end)
+			end
+			sectionLabel(body, 3, string.format("👥 %s joueurs ont au moins un multiplicateur  ·  calculé il y a %s",
+				fmt(snap.total), ago(snap.at)))
+			-- combinaisons (2 pass ou plus)
+			local combos = {}
+			for k, n in pairs(snap.c or {}) do
+				local m = tonumber(k) or 0
+				local bits = 0
+				for _, P in ipairs(PASS) do if bit32.band(m, P.bit) ~= 0 then bits += 1 end end
+				if bits >= 2 and (tonumber(n) or 0) > 0 then table.insert(combos, { m = m, n = tonumber(n) }) end
+			end
+			table.sort(combos, function(a, b) return a.n > b.n end)
+			sectionLabel(body, 4, "🔀 PLUSIEURS PASS (tap = la liste exacte)")
+			if #combos == 0 then
+				note(body, 5, "Personne n'a encore plusieurs pass.", C.TEXT_DIM)
+			end
+			for i, cb in ipairs(combos) do
+				local r = Instance.new("TextButton")
+				r.Size = UDim2.new(1, 0, 0, IS_MOBILE and 30 or 36)
+				r.BackgroundColor3 = C.BG_DARK
+				r.AutoButtonColor = false
+				r.BorderSizePixel = 0
+				r.Text = ""
+				r.LayoutOrder = 5 + i
+				r.ZIndex = 11
+				r.Parent = body
+				corner(r, 8) ; stroke(r, C.BORDER_SUBTLE, 1)
+				label(r, { text = maskText(cb.m), size = UDim2.new(0.7, -10, 1, 0), position = UDim2.new(0, 10, 0, 0),
+					xAlign = Enum.TextXAlignment.Left, color = C.TEXT_WHITE, textSize = IS_MOBILE and 12 or 14, zIndex = 12 })
+				label(r, { text = fmt(cb.n) .. " joueurs", size = UDim2.new(0.3, -10, 1, 0), position = UDim2.new(0.7, 0, 0, 0),
+					xAlign = Enum.TextXAlignment.Right, color = GOLD, textSize = IS_MOBILE and 12 or 14, zIndex = 12 })
+				r.MouseButton1Click:Connect(function()
+					S.tab, S.mask, S.exact, S.src, S.q, S.rows = "list", cb.m, true, nil, "", nil
+					screen(false)
+				end)
+			end
+		end
+		-- état du rattrapage
+		local bf = d and d.bf
+		local bfText
+		if type(bf) == "table" and bf.done then
+			bfText = "✅ Anciens joueurs : rattrapage terminé (" .. fmt(bf.n) .. " vérifiés)"
+		elseif type(bf) == "table" then
+			bfText = "⏳ Anciens joueurs : rattrapage en cours, " .. fmt(bf.n) .. " vérifiés (en arrière-plan, sans lag)"
+		else
+			bfText = "⏳ Rattrapage des anciens joueurs : démarre tout seul ~2 min après le lancement d'un serveur"
+		end
+		sectionLabel(body, 900, bfText)
+		local wrap = Instance.new("Frame")
+		wrap.Size = UDim2.new(1, 0, 0, IS_MOBILE and 36 or 44)
+		wrap.BackgroundTransparency = 1
+		wrap.LayoutOrder = 901
+		wrap.ZIndex = 11
+		wrap.Parent = body
+		local b = actionButton(wrap, { color = C.TURQUOISE_DARK, strokeColor = C.TURQUOISE,
+			text = S.loading and "⏳ ..." or "🔄 Recompter maintenant", textSize = IS_MOBILE and 12 or 15, zIndex = 12 })
+		b.MouseButton1Click:Connect(function() loadSummary(true) ; screen(false) end)
+		if d and d.studio then
+			sectionLabel(body, 902, "🧪 Studio : lecture seule (rien n'est enregistré ici)")
+		end
+	end
+
+	------------------------------------------------------------------ 📋 LISTE
+	local function renderList(body)
+		sectionLabel(body, 2, "PASS POSSÉDÉS (tous ceux cochés)")
+		local r1 = chipRow(body, 3, 5)
+		for i, P in ipairs(PASS) do
+			local on = bit32.band(S.mask, P.bit) ~= 0
+			chip(r1, P.label, on, P.color, function()
+				S.mask = on and bit32.band(S.mask, bit32.bnot(P.bit)) or bit32.bor(S.mask, P.bit)
+				S.rows = nil ; screen(false)
+			end).LayoutOrder = i
+		end
+		chip(r1, S.exact and "🎯 Exact" or "➕ Au moins", S.exact, GOLD, function()
+			S.exact = not S.exact ; S.rows = nil ; screen(false)
+		end).LayoutOrder = 9
+		sectionLabel(body, 4, "SOURCE")
+		local r2 = chipRow(body, 5, 4)
+		chip(r2, "Toutes", S.src == nil, C.TURQUOISE, function() S.src = nil ; S.rows = nil ; screen(false) end).LayoutOrder = 0
+		for i, k in ipairs(SRC_ORDER) do
+			chip(r2, SRC[k], S.src == k, C.TURQUOISE, function()
+				S.src = (S.src == k) and nil or k ; S.rows = nil ; screen(false)
+			end).LayoutOrder = i
+		end
+		-- recherche
+		local sw = Instance.new("Frame")
+		sw.Size = UDim2.new(1, 0, 0, IS_MOBILE and 32 or 40)
+		sw.BackgroundTransparency = 1
+		sw.LayoutOrder = 6
+		sw.ZIndex = 11
+		sw.Parent = body
+		local tb = Instance.new("TextBox")
+		tb.Size = UDim2.new(1, 0, 1, 0)
+		tb.BackgroundColor3 = C.BG_DARK
+		tb.BorderSizePixel = 0
+		tb.Font = FONT
+		tb.PlaceholderText = "🔎 Nom ou ID (Entrée)…"
+		tb.PlaceholderColor3 = C.TEXT_DIM
+		tb.Text = S.q
+		tb.TextColor3 = C.TEXT_WHITE
+		tb.TextSize = IS_MOBILE and 12 or 14
+		tb.TextXAlignment = Enum.TextXAlignment.Left
+		tb.ClearTextOnFocus = false
+		tb.ZIndex = 12
+		tb.Parent = sw
+		corner(tb, 8) ; stroke(tb, C.BORDER_SUBTLE, 1)
+		local tp = Instance.new("UIPadding") ; tp.PaddingLeft = UDim.new(0, 10) ; tp.Parent = tb
+		tb.FocusLost:Connect(function(enter)
+			if enter then S.q = tb.Text:gsub("^%s+", ""):gsub("%s+$", "") ; S.rows = nil ; screen(false) end
+		end)
+
+		if not S.rows then
+			if not S.listLoading and not S.listErr then loadList(false) end
+			note(body, 7, S.listErr and ("⚠️ " .. S.listErr) or "Chargement…", S.listErr and C.ORANGE or C.TEXT_GREY)
+			if S.listErr then S.listErr = nil end
+			return
+		end
+		sectionLabel(body, 7, string.format("%s joueur(s)%s", fmt(S.matched),
+			S.mask == 0 and " avec au moins un multiplicateur" or (" · " .. (S.exact and "exactement " or "") .. maskText(S.mask))))
+		for i, r in ipairs(S.rows) do
+			local src = ""
+			if type(r.s) == "table" then
+				for _, P in ipairs(PASS) do
+					if bit32.band(r.m or 0, P.bit) ~= 0 and r.s[P.key] then
+						src = string.split(SRC[r.s[P.key]] or "?", " ")[1]
+						if bit32.band(S.mask, P.bit) ~= 0 then break end
+					end
+				end
+			end
+			playerRow(body, { userId = r.u, displayName = r.d or r.n, username = r.n or tostring(r.u) }, {
+				order = 10 + i, accent = GOLD,
+				tag = src .. " " .. maskText(r.m or 0):gsub(" %+ ", "+"),
+				tagColor = C.BG_LIGHT,
+				onClick = function() openPlayer(r.u) end,
+			})
+		end
+		if S.matched > #S.rows then
+			local wrap = Instance.new("Frame")
+			wrap.Size = UDim2.new(1, 0, 0, IS_MOBILE and 34 or 42)
+			wrap.BackgroundTransparency = 1
+			wrap.LayoutOrder = 100000
+			wrap.ZIndex = 11
+			wrap.Parent = body
+			local b = actionButton(wrap, { color = C.BG_LIGHT, strokeColor = C.BORDER_BRIGHT,
+				text = S.listLoading and "⏳ ..." or ("⬇️ Charger plus (" .. fmt(S.matched - #S.rows) .. " restants)"),
+				textSize = IS_MOBILE and 12 or 14, zIndex = 12 })
+			b.MouseButton1Click:Connect(function() loadList(true) end)
+		end
+	end
+
+	------------------------------------------------------------------ 🕒 RÉCENTS
+	local function renderRecent(body)
+		local list = S.data and S.data.recent or {}
+		if #list == 0 then
+			note(body, 2, "Rien pour l'instant. Les achats en jeu, achats hors jeu détectés, cadeaux, "
+				.. "octrois admin et retraits apparaîtront ici.", C.TEXT_DIM)
+			return
+		end
+		for i, ev in ipairs(list) do
+			local P
+			for _, x in ipairs(PASS) do if x.key == ev.k then P = x end end
+			playerRow(body, { userId = ev.u, displayName = ev.d or ev.n, username = ev.n or tostring(ev.u) }, {
+				order = 1 + i, accent = P and P.color or GOLD,
+				tag = (P and P.short or "?") .. " " .. string.split(SRC[ev.s] or "?", " ")[1] .. " " .. ago(ev.t),
+				tagColor = ev.s == "gone" and C.RED_DARK or C.BG_LIGHT,
+				onClick = function() openPlayer(ev.u) end,
+			})
+		end
+	end
+
+	------------------------------------------------------------------ 🖥️ ÉCRAN
+	local previousOpenAction = openAction
+	screen = function(reset)
+		currentScreen = "multi"
+		if reset then S.tab = "sum" ; S.rows = nil end
+		local body = buildScreen("⚡ MULTIPLICATEURS", true, GOLD, nil, function()
+			S.rows = nil
+			loadSummary(false)
+			screen(false)
+		end)
+		acTabBar(body, 0, {
+			{ id = "sum",    label = "📊 Résumé" },
+			{ id = "list",   label = "📋 Liste" },
+			{ id = "recent", label = "🕒 Récents" },
+			{ id = "vip",    label = "👑 Gérer VIP" },
+		}, S.tab, GOLD, function(id)
+			if id == "vip" then
+				previousOpenAction({ id = "vip", name = "👑 VIP", color = GOLD })
+				return
+			end
+			S.tab = id
+			screen(false)
+		end)
+		if not S.data and not S.loading then
+			if S.err then
+				note(body, 1, "⚠️ " .. tostring(S.err) .. "\nAppuie sur 🔄 pour réessayer.", C.ORANGE)
+				S.err = nil
+				return
+			end
+			loadSummary(false)
+		end
+		if S.tab == "list" then
+			renderList(body)
+		elseif not S.data then
+			note(body, 1, "Chargement…", C.TEXT_GREY)
+		elseif S.tab == "recent" then
+			renderRecent(body)
+		else
+			renderSummary(body)
+		end
+	end
+
+	-- 🔗 L'entrée VIP de l'accueil ouvre maintenant ce hub (même place, nouveau nom)
+	for _, a in ipairs(ACTIONS) do
+		if a.id == "vip" then a.name = "⚡ MULTIPLICATEURS" end
+	end
+	openAction = function(a)
+		if a and a.id == "vip" then screen(true) return end
+		return previousOpenAction(a)
+	end
+	print("✅ Bloc 18 chargé — ⚡ Multiplicateurs")
+end)()
+
+print("✅ ADMIN PANEL CLIENT chargé (Mobile: " .. tostring(IS_MOBILE) .. ")")]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "ServerScriptService" }, name = "MultiplierRegistry", class = "Script",
+			source = [=[
+--════════════════════════════════════════════════════════════════════════════
+-- ⚡ MULTIPLIER REGISTRY — qui possède quels multiplicateurs   [MultiReg v1]
+--    📍 Script (serveur) dans ServerScriptService. Créé par l'installeur.
+--
+--  POURQUOI : Roblox ne donne AUCUNE liste des propriétaires d'un gamepass.
+--  Ce script tient donc son propre registre, et l'admin panel ne fait que LIRE
+--  des chiffres déjà calculés (ouverture instantanée).
+--
+--  CE QUI EST ENREGISTRÉ (👑 VIP · ⚡ x2 · ⚡ x5 · ⚡ x10) :
+--   • 🛒 achat en jeu ............ au moment de l'achat (PromptGamePassPurchaseFinished)
+--   • 🌐 achat hors jeu (site) .... détecté au join suivant du joueur
+--   • 🎁 cadeau / 🛠️ admin ........ au moment de l'octroi (PermBoosts.grant)
+--   • 📦 déjà possédé avant ....... au join, ou par le RATTRAPAGE des anciens joueurs
+--   • ❌ retiré ................... pass qui n'est plus possédé (vérifié 2 fois)
+--
+--  FIABILITÉ
+--   • 1 fiche par joueur, écrite par UpdateAsync : un joueur n'est JAMAIS compté
+--     deux fois, même s'il est sur 2 serveurs en même temps.
+--   • Les TOTAUX sont recalculés depuis l'index complet (pas d'additions qui
+--     pourraient dériver), toutes les 30 min par UN seul serveur, ou tout de
+--     suite avec le bouton 🔄 du panel.
+--
+--  COÛT (aucun lag) : 1 lecture/écriture DataStore par joueur et par session,
+--  jamais au même moment (file d'attente espacée). Le rattrapage n'utilise que
+--  le budget DataStore LIBRE (les sauvegardes des joueurs passent toujours avant).
+--  🧪 STUDIO : lecture seule.
+--════════════════════════════════════════════════════════════════════════════
+
+local Players     = game:GetService("Players")
+local RS          = game:GetService("ReplicatedStorage")
+local DSS         = game:GetService("DataStoreService")
+local MPS         = game:GetService("MarketplaceService")
+local RunService  = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+
+local ADMIN = {
+	[3203521470] = true, [11017023724] = true, [8456613930] = true,
+	[8142402169] = true, [10420404767] = true,
+}
+
+local READ_ONLY = RunService:IsStudio()
+local JOB = (game.JobId ~= "" and game.JobId) or "studio"
+
+local PASSES = {
+	{ key = "vip", bit = 1, id = 1891589121, mult = nil },
+	{ key = "x2",  bit = 2, id = 1891007119, mult = 2 },
+	{ key = "x5",  bit = 4, id = 1893682680, mult = 5 },
+	{ key = "x10", bit = 8, id = 1891475116, mult = 10 },
+}
+local BY_KEY, BY_ID, BY_MULT = {}, {}, {}
+for _, p in ipairs(PASSES) do BY_KEY[p.key] = p ; BY_ID[p.id] = p ; if p.mult then BY_MULT[p.mult] = p end end
+
+local REG         = DSS:GetDataStore("MultiplierRegistry_v1")
+local ENGAGE      = DSS:GetDataStore("EngageUsers_v1")   -- LU seulement (liste des joueurs connus, script STATS)
+local PAGE_MAX    = 1000      -- joueurs par page d'index
+local RECENT_MAX  = 200
+local RECOUNT_EVERY = 1800
+local CHECK_DELAY = 20        -- s après le join avant de vérifier (le jeu charge d'abord)
+local CHECK_SPACING = 0.6     -- s entre 2 vérifications (tous joueurs confondus)
+local CONFIDENT = { buy = true, site = true, gift = true, admin = true, sub = true, gone = true }
+
+local function now() return os.time() end
+
+local function budget()
+	local ok, b = pcall(function()
+		return math.min(DSS:GetRequestBudgetForRequestType(Enum.DataStoreRequestType.UpdateAsync),
+			DSS:GetRequestBudgetForRequestType(Enum.DataStoreRequestType.GetAsync))
+	end)
+	return ok and b or 0
+end
+
+local function ownsPass(uid, id)
+	for attempt = 1, 2 do
+		local ok, r = pcall(function() return MPS:UserOwnsGamePassAsync(uid, id) end)
+		if ok then return r == true end
+		task.wait(attempt)
+	end
+	return nil   -- nil = « je ne sais pas » (jamais pris pour un « non »)
+end
+
+--════════════════════════════════════════════════════════════
+-- 📇 INDEX (pages de 1000 joueurs) : source de vérité des listes ET des totaux
+--════════════════════════════════════════════════════════════
+local function entryOf(uid, rec)
+	local src = {}
+	for k, e in pairs(rec.p or {}) do
+		if e.gp or e.pb or e.vg then src[k] = e.s end
+	end
+	return { m = rec.m or 0, t = rec.fs, tl = rec.tl, n = rec.n, d = rec.d, s = src }
+end
+
+local function writeIndex(uid, rec)
+	if READ_ONLY then return end
+	local key = tostring(uid)
+	local page = tonumber(rec.ix)
+	if not page then
+		-- réserve une place dans la page courante
+		pcall(function()
+			REG:UpdateAsync("ix_meta", function(old)
+				old = type(old) == "table" and old or { cur = 1, cnt = 0 }
+				old.cur, old.cnt = tonumber(old.cur) or 1, (tonumber(old.cnt) or 0) + 1
+				if old.cnt > PAGE_MAX then old.cur += 1 ; old.cnt = 1 end
+				page = old.cur
+				return old
+			end)
+		end)
+		if not page then return end
+		-- mémorise la page dans la fiche (pour les mises à jour suivantes)
+		pcall(function()
+			REG:UpdateAsync("u_" .. uid, function(old)
+				if type(old) ~= "table" then return nil end
+				if tonumber(old.ix) then page = tonumber(old.ix) ; return nil end   -- un autre serveur l'a déjà rangé
+				old.ix = page
+				return old
+			end)
+		end)
+	end
+	local entry = entryOf(uid, rec)
+	pcall(function()
+		REG:UpdateAsync("ix_" .. page, function(old)
+			old = type(old) == "table" and old or { e = {} }
+			old.e = type(old.e) == "table" and old.e or {}
+			local prev = old.e[key]
+			if type(prev) == "table" and (tonumber(prev.tl) or 0) > (tonumber(entry.tl) or 0) then
+				return nil   -- une version plus récente est déjà là
+			end
+			old.e[key] = entry
+			return old
+		end)
+	end)
+end
+
+local function pushRecent(ev)
+	if READ_ONLY then return end
+	pcall(function()
+		REG:UpdateAsync("recent", function(old)
+			old = type(old) == "table" and old or { l = {} }
+			old.l = type(old.l) == "table" and old.l or {}
+			table.insert(old.l, 1, ev)
+			while #old.l > RECENT_MAX do table.remove(old.l) end
+			return old
+		end)
+	end)
+end
+
+--════════════════════════════════════════════════════════════
+-- ✍️ ENREGISTRER UNE OBSERVATION
+--   obs = { [passKey] = { gp = bool?, pb = bool?, vg = bool? }, src = "buy"|"site"|…, name, dname }
+--   Champ absent = « pas vérifié » → la valeur en base est gardée.
+--════════════════════════════════════════════════════════════
+local function commit(uid, obs)
+	if READ_ONLY or type(uid) ~= "number" then return end
+	local changed, oldMask, newMask, gained, rec, recheck = false, 0, 0, {}, nil, {}
+	local ok = pcall(function()
+		REG:UpdateAsync("u_" .. uid, function(old)
+			changed, gained, recheck = false, {}, {}
+			local fresh = type(old) ~= "table"
+			local r = fresh and { m = 0, p = {}, fs = now() } or old
+			r.p = type(r.p) == "table" and r.p or {}
+			oldMask = tonumber(r.m) or 0
+			local mask = 0
+			for _, P in ipairs(PASSES) do
+				local o = obs[P.key]
+				local e = r.p[P.key]
+				local had = bit32.band(oldMask, P.bit) ~= 0
+				if type(o) == "table" then
+					e = e or {}
+					for _, f in ipairs({ "gp", "pb", "vg", "sb" }) do
+						local v = o[f]
+						-- ❌ un gamepass qui disparaît doit être CONFIRMÉ par une 2e vérification
+						if f == "gp" and v == false and e.gp == true and not obs.confirmed then
+							recheck[P.key] = true
+							v = nil
+						end
+						if v ~= nil and (e[f] == true) ~= (v == true) then e[f] = v ; changed = true end
+					end
+					r.p[P.key] = e
+				end
+				local has = e ~= nil and (e.gp == true or e.pb == true or e.vg == true or e.sb == true)
+				if has then mask = bit32.bor(mask, P.bit) end
+				if has and not had then
+					local s = obs.src or "site"
+					if s == "site" or s == "before" then
+						-- d'où vient-il ? gamepass = acheté ; PermBoosts = offert ; liste VIP = accordé
+						if e.gp ~= true and e.pb == true then s = (s == "before" or fresh) and "before" or "gift"
+						elseif e.gp ~= true and e.vg == true then s = (s == "before" or fresh) and "before" or "admin"
+						elseif fresh then s = "before" end   -- 1re fois qu'on voit ce joueur
+					end
+					e.t, e.s, e.gone = now(), s, nil
+					table.insert(gained, { k = P.key, s = s })
+				elseif had and not has and e then
+					e.gone = now()
+				end
+			end
+			if obs.name and r.n ~= obs.name then r.n = obs.name ; changed = changed or fresh end
+			if obs.dname and r.d ~= obs.dname then r.d = obs.dname end
+			if mask ~= oldMask then changed = true end
+			if fresh and mask == 0 then return nil end      -- rien à enregistrer pour ce joueur
+			if not changed then return nil end              -- rien n'a changé : AUCUNE écriture
+			r.m = mask
+			r.tl = now()
+			newMask = mask
+			rec = r
+			return r
+		end)
+	end)
+	if ok and next(recheck) then
+		task.delay(15, function()
+			local o2 = { confirmed = true, src = "gone" }
+			for k in pairs(recheck) do o2[k] = { gp = ownsPass(uid, BY_KEY[k].id) } end
+			commit(uid, o2)
+		end)
+	end
+	if not ok or not rec then return end
+	task.spawn(writeIndex, uid, rec)
+	for _, g in ipairs(gained) do
+		if CONFIDENT[g.s] then
+			task.spawn(pushRecent, { u = uid, n = rec.n, d = rec.d, k = g.k, s = g.s, t = now(), by = obs.by })
+		end
+	end
+	if oldMask ~= newMask and bit32.band(oldMask, bit32.bnot(newMask)) ~= 0 then
+		for _, P in ipairs(PASSES) do
+			if bit32.band(oldMask, P.bit) ~= 0 and bit32.band(newMask, P.bit) == 0 then
+				task.spawn(pushRecent, { u = uid, n = rec.n, d = rec.d, k = P.key, s = "gone", t = now() })
+			end
+		end
+	end
+end
+
+--════════════════════════════════════════════════════════════
+-- 🔎 VÉRIFICATION COMPLÈTE D'UN JOUEUR (en ligne ou non)
+--════════════════════════════════════════════════════════════
+local function observeFull(uid, src, name, dname)
+	local obs = { src = src, name = name, dname = dname }
+	for _, P in ipairs(PASSES) do
+		local gp = ownsPass(uid, P.id)
+		obs[P.key] = { gp = gp }      -- gp = nil si l'appel a échoué → valeur en base gardée
+		task.wait(0.15)
+	end
+	-- 🎁 boosts permanents offerts (PermBoosts) — nil = lecture ratée → on ne touche pas
+	if _G.PermBoosts and _G.PermBoosts.peek then
+		local ok, list = pcall(_G.PermBoosts.peek, uid)
+		if ok and type(list) == "table" then
+			local set = {}
+			for _, m in ipairs(list) do set[tonumber(m) or -1] = true end
+			for mult, P in pairs(BY_MULT) do obs[P.key].pb = set[mult] == true end
+		end
+	end
+	-- 👑 VIP accordé par un admin / offert (liste du VIP Manager)
+	if _G.IsVIP then
+		local ok, v = pcall(_G.IsVIP, uid)
+		if ok and type(v) == "boolean" then obs.vip.vg = v end
+	end
+	return obs
+end
+
+--════════════════════════════════════════════════════════════
+-- 👥 JOUEURS EN LIGNE : file espacée (jamais tout le monde en même temps)
+--════════════════════════════════════════════════════════════
+local queue, queued, running = {}, {}, false
+local function runQueue()
+	if running then return end
+	running = true
+	while #queue > 0 do
+		local uid = table.remove(queue, 1)
+		queued[uid] = nil
+		local p = Players:GetPlayerByUserId(uid)
+		if p then
+			while budget() < 10 do task.wait(2) end
+			local obs = observeFull(uid, "site", p.Name, p.DisplayName)
+			commit(uid, obs)
+		end
+		task.wait(CHECK_SPACING)
+	end
+	running = false
+end
+local function enqueue(uid)
+	if READ_ONLY or queued[uid] then return end
+	queued[uid] = true
+	table.insert(queue, uid)
+	task.spawn(runQueue)
+end
+
+Players.PlayerAdded:Connect(function(p)
+	task.delay(CHECK_DELAY, function()
+		if p.Parent then enqueue(p.UserId) end
+	end)
+end)
+Players.PlayerRemoving:Connect(function(p) queued[p.UserId] = nil end)
+
+-- 🛒 achat en jeu : enregistré tout de suite, avec la vraie date
+MPS.PromptGamePassPurchaseFinished:Connect(function(player, passId, purchased)
+	local P = BY_ID[passId]
+	if not purchased or not P or not player then return end
+	task.spawn(commit, player.UserId, { [P.key] = { gp = true }, src = "buy", name = player.Name, dname = player.DisplayName })
+end)
+
+-- 🎁🛠️ boosts permanents offerts / donnés par un admin : on écoute PermBoosts
+--    (sans le modifier : on enveloppe ses fonctions, un échec ici ne gêne jamais l'octroi)
+task.spawn(function()
+	local t0 = os.clock()
+	while not (_G.PermBoosts and _G.PermBoosts.grant) and os.clock() - t0 < 120 do task.wait(1) end
+	local PB = _G.PermBoosts
+	if not PB or PB.__multiRegWrapped then return end
+	PB.__multiRegWrapped = true
+	local origGrant, origRevoke = PB.grant, PB.revoke
+	PB.grant = function(userId, mult, source, txId, ...)
+		local r = table.pack(origGrant(userId, mult, source, txId, ...))
+		pcall(function()
+			local P = BY_MULT[tonumber(mult) or -1]
+			local info = r[3]
+			if r[1] == true and P and not (type(info) == "table" and info.duplicate) then
+				local s = tostring(source or ""):lower()
+				local src = s:find("gift") and "gift" or (s:find("admin") and "admin" or (s:find("sub") and "sub" or "gift"))
+				local pl = Players:GetPlayerByUserId(tonumber(userId) or 0)
+				task.spawn(commit, tonumber(userId), { [P.key] = { pb = true }, src = src,
+					name = pl and pl.Name, dname = pl and pl.DisplayName })
+			end
+		end)
+		return table.unpack(r, 1, r.n)
+	end
+	if origRevoke then
+		PB.revoke = function(userId, mult, why, ...)
+			local r = table.pack(origRevoke(userId, mult, why, ...))
+			pcall(function()
+				local P = BY_MULT[tonumber(mult) or -1]
+				if r[1] == true and P then
+					task.spawn(commit, tonumber(userId), { [P.key] = { pb = false }, src = "admin" })
+				end
+			end)
+			return table.unpack(r, 1, r.n)
+		end
+	end
+end)
+
+--════════════════════════════════════════════════════════════
+-- 🧮 TOTAUX : recalculés depuis l'index complet (1 seul serveur à la fois)
+--════════════════════════════════════════════════════════════
+local pageCache = { at = -1e9, list = nil }
+
+local function readAllEntries(force)
+	if not force and pageCache.list and os.clock() - pageCache.at < 120 then return pageCache.list end
+	local okM, meta = pcall(function() return REG:GetAsync("ix_meta") end)
+	if not okM then return pageCache.list end
+	local cur = (type(meta) == "table" and tonumber(meta.cur)) or 0
+	local byUid = {}
+	for i = 1, cur do
+		local okP, page
+		for attempt = 1, 3 do
+			okP, page = pcall(function() return REG:GetAsync("ix_" .. i) end)
+			if okP then break end
+			task.wait(attempt)
+		end
+		if not okP then return pageCache.list end   -- lecture incomplète : on garde l'ancien résultat
+		if type(page) == "table" and type(page.e) == "table" then
+			for k, e in pairs(page.e) do
+				local prev = byUid[k]
+				if not prev or (tonumber(e.tl) or 0) >= (tonumber(prev.tl) or 0) then
+					e.u = tonumber(k)
+					byUid[k] = e
+				end
+			end
+		end
+		task.wait(0.2)   -- étalé : aucun pic de charge sur le serveur
+	end
+	local list = {}
+	for _, e in pairs(byUid) do table.insert(list, e) end
+	table.sort(list, function(a, b) return (tonumber(a.tl) or 0) > (tonumber(b.tl) or 0) end)
+	pageCache.list, pageCache.at = list, os.clock()
+	return list
+end
+
+local function computeSnapshot(list)
+	local snap = { p = {}, c = {}, s = {}, total = 0, at = now() }
+	for _, P in ipairs(PASSES) do snap.p[P.key] = 0 ; snap.s[P.key] = {} end
+	for _, e in ipairs(list) do
+		local m = tonumber(e.m) or 0
+		if m > 0 then
+			snap.total += 1
+			snap.c[tostring(m)] = (snap.c[tostring(m)] or 0) + 1
+			for _, P in ipairs(PASSES) do
+				if bit32.band(m, P.bit) ~= 0 then
+					snap.p[P.key] += 1
+					local s = (type(e.s) == "table" and e.s[P.key]) or "?"
+					snap.s[P.key][s] = (snap.s[P.key][s] or 0) + 1
+				end
+			end
+		end
+	end
+	return snap
+end
+
+local function recount(force)
+	local list = readAllEntries(true)
+	if not list then return nil end
+	local snap = computeSnapshot(list)
+	if not READ_ONLY then
+		pcall(function() REG:SetAsync("snap", snap) end)
+	end
+	return snap
+end
+
+local function takeLease(name, secs)
+	if READ_ONLY then return false end
+	local got = false
+	pcall(function()
+		REG:UpdateAsync(name, function(old)
+			old = type(old) == "table" and old or {}
+			if old.owner and old.owner ~= JOB and (tonumber(old.exp) or 0) > now() then got = false ; return nil end
+			old.owner, old.exp = JOB, now() + secs
+			got = true
+			return old
+		end)
+	end)
+	return got
+end
+
+task.spawn(function()
+	task.wait(120)
+	while true do
+		if takeLease("lease_rc", RECOUNT_EVERY + 300) then pcall(recount) end
+		task.wait(RECOUNT_EVERY)
+	end
+end)
+
+--════════════════════════════════════════════════════════════
+-- 📥 RATTRAPAGE : les anciens joueurs (même hors ligne), un seul serveur à la fois
+--════════════════════════════════════════════════════════════
+local function backfillOne(key)
+	local uid = tonumber(key)
+	if not uid or uid <= 0 then return end
+	if Players:GetPlayerByUserId(uid) then return end         -- en ligne : déjà vérifié au join
+	local okR, rec = pcall(function() return REG:GetAsync("u_" .. uid) end)
+	if not okR or type(rec) == "table" then return end        -- déjà dans le registre
+	local obs = observeFull(uid, "before")
+	commit(uid, obs)
+end
+
+local function runBackfill()
+	if READ_ONLY then return end
+	local okS, st = pcall(function() return REG:GetAsync("bf") end)
+	if okS and type(st) == "table" and st.done then return end
+	if not takeLease("lease_bf", 300) then return end
+	local cursor = okS and type(st) == "table" and st.cursor or nil
+	local seen = okS and type(st) == "table" and tonumber(st.n) or 0
+	while true do
+		local okP, pages = pcall(function() return ENGAGE:ListKeysAsync(nil, 50, cursor) end)
+		if not okP or not pages then return end
+		local okC, page = pcall(function() return pages:GetCurrentPage() end)
+		if not okC then return end
+		for _, k in ipairs(page) do
+			while budget() < 25 do task.wait(3) end
+			pcall(backfillOne, k.KeyName)
+			seen += 1
+			task.wait(2.5)
+		end
+		if pages.IsFinished then
+			pcall(function() REG:SetAsync("bf", { done = true, n = seen, at = now() }) end)
+			pcall(recount)
+			print("⚡ [MultiReg] Rattrapage terminé (" .. seen .. " joueurs vérifiés)")
+			return
+		end
+		local okA = pcall(function() pages:AdvanceToNextPageAsync() end)
+		if not okA then return end
+		local nc = pages.Cursor
+		if type(nc) ~= "string" or nc == "" or nc == cursor then return end
+		cursor = nc
+		pcall(function() REG:SetAsync("bf", { cursor = cursor, n = seen, at = now() }) end)
+		if not takeLease("lease_bf", 300) then return end
+	end
+end
+task.spawn(function()
+	task.wait(150)
+	while true do
+		pcall(runBackfill)
+		task.wait(900)
+	end
+end)
+
+--════════════════════════════════════════════════════════════
+-- 🖥️ ADMIN PANEL (lecture seulement, admins uniquement)
+--════════════════════════════════════════════════════════════
+local fn = RS:FindFirstChild("AdminMultiplierRegistry")
+if not fn then
+	fn = Instance.new("RemoteFunction")
+	fn.Name = "AdminMultiplierRegistry"
+	fn.Parent = RS
+end
+
+local SOURCES = { buy = true, site = true, gift = true, admin = true, sub = true, before = true }
+local lastCall = {}
+local function rl(uid, tag, sec)
+	local k = uid .. tag
+	local t = os.clock()
+	if lastCall[k] and t - lastCall[k] < sec then return false end
+	lastCall[k] = t
+	return true
+end
+Players.PlayerRemoving:Connect(function(p)
+	for k in pairs(lastCall) do
+		if string.sub(k, 1, #tostring(p.UserId)) == tostring(p.UserId) then lastCall[k] = nil end
+	end
+end)
+
+local snapCache = { at = -1e9, v = nil }
+local recentCache = { at = -1e9, v = nil }
+
+fn.OnServerInvoke = function(player, action, a)
+	if not player or not ADMIN[player.UserId] then return { ok = false, msg = "non admin" } end
+	if type(action) ~= "string" then return { ok = false, msg = "action invalide" } end
+
+	if action == "summary" then
+		if not rl(player.UserId, "s", 1) then return { ok = false, msg = "trop rapide" } end
+		if not snapCache.v or os.clock() - snapCache.at > 30 then
+			local okS, s = pcall(function() return REG:GetAsync("snap") end)
+			if okS then snapCache.v, snapCache.at = s, os.clock() end
+		end
+		if not recentCache.v or os.clock() - recentCache.at > 20 then
+			local okR, r = pcall(function() return REG:GetAsync("recent") end)
+			if okR then recentCache.v, recentCache.at = r, os.clock() end
+		end
+		local okB, bf = pcall(function() return REG:GetAsync("bf") end)
+		return { ok = true, snap = snapCache.v, recent = recentCache.v and recentCache.v.l or {},
+			bf = okB and bf or nil, studio = READ_ONLY }
+
+	elseif action == "recount" then
+		if not rl(player.UserId, "r", 60) then return { ok = false, msg = "1 recomptage par minute maximum" } end
+		local snap = recount(true)
+		if not snap then return { ok = false, msg = "lecture de l'index impossible, réessaie" } end
+		snapCache.v, snapCache.at = snap, os.clock()
+		return { ok = true, snap = snap }
+
+	elseif action == "list" then
+		if not rl(player.UserId, "l", 0.5) then return { ok = false, msg = "trop rapide" } end
+		a = type(a) == "table" and a or {}
+		local need = math.clamp(math.floor(tonumber(a.mask) or 0), 0, 15)
+		local exact = a.exact == true
+		local src = SOURCES[a.src] and a.src or nil
+		local q = type(a.q) == "string" and string.lower(string.sub(a.q, 1, 40)) or ""
+		local offset = math.clamp(math.floor(tonumber(a.offset) or 0), 0, 1000000)
+		local list = readAllEntries(a.fresh == true)
+		if not list then return { ok = false, msg = "lecture de l'index impossible, réessaie" } end
+		local out, matched = {}, 0
+		for _, e in ipairs(list) do
+			local m = tonumber(e.m) or 0
+			local okMask = m > 0 and (bit32.band(m, need) == need) and (not exact or m == need)
+			if okMask and src then
+				okMask = false
+				for _, P in ipairs(PASSES) do
+					if bit32.band(need == 0 and m or need, P.bit) ~= 0 and type(e.s) == "table" and e.s[P.key] == src then
+						okMask = true
+					end
+				end
+			end
+			if okMask and q ~= "" then
+				okMask = (tostring(e.u) == q) or (type(e.n) == "string" and string.find(string.lower(e.n), q, 1, true) ~= nil)
+					or (type(e.d) == "string" and string.find(string.lower(e.d), q, 1, true) ~= nil)
+			end
+			if okMask then
+				matched += 1
+				if matched > offset and #out < 40 then
+					table.insert(out, { u = e.u, n = e.n, d = e.d, m = m, s = e.s, t = e.t, tl = e.tl })
+				end
+			end
+		end
+		return { ok = true, rows = out, matched = matched, offset = offset, at = pageCache.at and (os.clock() - pageCache.at) }
+
+	elseif action == "player" then
+		if not rl(player.UserId, "p", 0.5) then return { ok = false, msg = "trop rapide" } end
+		local uid = tonumber(a)
+		if not uid or uid <= 0 or uid ~= math.floor(uid) then return { ok = false, msg = "ID invalide" } end
+		local okU, rec = pcall(function() return REG:GetAsync("u_" .. uid) end)
+		if not okU then return { ok = false, msg = "lecture impossible" } end
+		return { ok = true, rec = rec }
+	end
+	return { ok = false, msg = "action inconnue" }
+end
+
+_G.MultiplierRegistry = {
+	-- pour les autres scripts serveur (ex. futur abonnement) : enregistre un changement
+	Note = function(userId, passKey, field, value, src)
+		if not BY_KEY[passKey] or (field ~= "gp" and field ~= "pb" and field ~= "vg" and field ~= "sb") then return end
+		task.spawn(commit, tonumber(userId), { [passKey] = { [field] = value }, src = src })
+	end,
+}
+
+print("⚡ [MultiReg] Registre des multiplicateurs chargé" .. (READ_ONLY and " (Studio : lecture seule)" or ""))]=] },
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>
