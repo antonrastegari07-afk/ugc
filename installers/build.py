@@ -72,7 +72,8 @@ def load(folder):
 def test(m, extracted, outdir):
     print(f"== {m['id']}")
     for t in m["targets"]:
-        p = os.path.join(extracted, *[re.sub(r'[^A-Za-z0-9_./ -]', '_', x) for x in (t.get("testfile") or t["path"])]) + ".lua"
+        base = m.get("testroot") or extracted   # version du jeu à utiliser pour ce test
+        p = os.path.join(base, *[re.sub(r'[^A-Za-z0-9_./ -]', '_', x) for x in (t.get("testfile") or t["path"])]) + ".lua"
         if t.get("testsource"):   # script créé par un installeur précédent (pas dans le .rbxl)
             p = os.path.join(HERE, t["testsource"])
         orig = rd(p)

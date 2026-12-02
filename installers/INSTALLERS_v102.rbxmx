@@ -7454,6 +7454,78 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX14">
 			<Properties>
+				<string name="Name">PlusPrices</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	💎 Prix réduits Roblox Plus (-10 % / -20 %) sur tous les boutons, offres, cadeaux et fenêtre d'abonnement  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.PlusPrices)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.PlusPrices)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.PlusPrices)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "PlusPrices", title = "💎 Prix réduits Roblox Plus (-10 % / -20 %) sur tous les boutons, offres, cadeaux et fenêtre d'abonnement",
+	version = 1, marker = "[PlusPrices v1]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "LivePrices" }, class = "LocalScript", edits = {
+			{ -- 01
+				find = [=[
+				return MPS:GetProductInfo(id, kind == "GamePass" and Enum.InfoType.GamePass or Enum.InfoType.Product)]=],
+				replace = [=[
+				return MPS:GetProductInfoAsync(id, kind == "GamePass" and Enum.InfoType.GamePass or Enum.InfoType.Product) -- 💎 [PlusPrices v1] version Async = prix RÉDUIT du joueur (Roblox Plus)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup" }, class = "LocalScript", edits = {
+			{ -- 02
+				find = [=[
+	local ok, pi = pcall(function() return MPS:GetProductInfo(id, infoType) end)]=],
+				replace = [=[
+	local ok, pi = pcall(function() return MPS:GetProductInfoAsync(id, infoType) end) -- 💎 [PlusPrices v1] version Async = prix RÉDUIT du joueur (Roblox Plus)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "offers on screen" }, class = "LocalScript", edits = {
+			{ -- 03
+				find = [=[
+					return MPS:GetProductInfo(id, o.passId and Enum.InfoType.GamePass or Enum.InfoType.Product)]=],
+				replace = [=[
+					return MPS:GetProductInfoAsync(id, o.passId and Enum.InfoType.GamePass or Enum.InfoType.Product) -- 💎 [PlusPrices v1] version Async = prix RÉDUIT du joueur (Roblox Plus)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "GiftingClient" }, class = "LocalScript", edits = {
+			{ -- 04
+				find = [=[
+					return MarketplaceService:GetProductInfo(pid, Enum.InfoType.Product)]=],
+				replace = [=[
+					return MarketplaceService:GetProductInfoAsync(pid, Enum.InfoType.Product) -- 💎 [PlusPrices v1] version Async = prix RÉDUIT du joueur (Roblox Plus)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "HalloweenEvent_Client" }, class = "LocalScript", edits = {
+			{ -- 05
+				find = [=[
+				return game:GetService("MarketplaceService"):GetProductInfo(pid, Enum.InfoType.Product)]=],
+				replace = [=[
+				return game:GetService("MarketplaceService"):GetProductInfoAsync(pid, Enum.InfoType.Product) -- 💎 [PlusPrices v1] version Async = prix RÉDUIT du joueur (Roblox Plus)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "ChristmasEvent_Client" }, class = "LocalScript", edits = {
+			{ -- 06
+				find = [=[
+				return game:GetService("MarketplaceService"):GetProductInfo(pid, Enum.InfoType.Product)]=],
+				replace = [=[
+				return game:GetService("MarketplaceService"):GetProductInfoAsync(pid, Enum.InfoType.Product) -- 💎 [PlusPrices v1] version Async = prix RÉDUIT du joueur (Roblox Plus)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX15">
+			<Properties>
 				<string name="Name">PointsSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	🛡️ Anti-perte de points (sauvegardes ratées, achats Robux, fermeture serveur, fiche manquante)  —  installeur v102
@@ -7853,7 +7925,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX15">
+		<Item class="ModuleScript" referent="RBX16">
 			<Properties>
 				<string name="Name">PvPWeaponFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8030,7 +8102,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX16">
+		<Item class="ModuleScript" referent="RBX17">
 			<Properties>
 				<string name="Name">SubscriptionPopup</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8767,7 +8839,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX17">
+		<Item class="ModuleScript" referent="RBX18">
 			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9361,7 +9433,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX18">
+		<Item class="ModuleScript" referent="RBX19">
 			<Properties>
 				<string name="Name">TimedPass_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9450,7 +9522,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX19">
+		<Item class="ModuleScript" referent="RBX20">
 			<Properties>
 				<string name="Name">TimedPass_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9510,7 +9582,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX20">
+		<Item class="ModuleScript" referent="RBX21">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[
