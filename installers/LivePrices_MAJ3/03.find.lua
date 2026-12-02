@@ -1,0 +1,2 @@
+playerGui.DescendantAdded:Connect(register)
+

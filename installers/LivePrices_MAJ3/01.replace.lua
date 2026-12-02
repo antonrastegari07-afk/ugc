@@ -1,0 +1,1 @@
+		-- ⚡ [LivePrices v3] plus de re-scan de tout le PlayerGui : DescendantAdded voit déjà chaque bouton créé

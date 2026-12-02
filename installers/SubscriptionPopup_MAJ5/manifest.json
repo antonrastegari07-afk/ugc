@@ -1,0 +1,12 @@
+{
+  "id": "SubscriptionPopup_MAJ5",
+  "title": "⏳ Fenêtre d'abonnement : carte verte cliquable quand l'abonnement est actif, lignes repliables, AFK en texte, « + »",
+  "version": 1,
+  "marker": "[SubPopup v5]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted15",
+  "targets": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup"], "class": "LocalScript",
+     "edits": ["01","02","03","04","05"]}
+  ],
+  "creates": []
+}

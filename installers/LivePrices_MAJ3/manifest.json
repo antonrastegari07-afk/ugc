@@ -1,0 +1,11 @@
+{
+  "id": "LivePrices_MAJ3",
+  "title": "⚡ LivePrices allégé : un seul écouteur, plus de re-scan du PlayerGui, 1 ligne console par produit",
+  "version": 1,
+  "marker": "[LivePrices v3]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted15",
+  "targets": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "LivePrices"], "class": "LocalScript", "edits": ["01","02","03"]}
+  ],
+  "creates": []
+}

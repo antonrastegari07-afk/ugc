@@ -28,6 +28,8 @@ require(game.ServerStorage.INSTALLERS_v102.LivePrices_MAJ2)()        -- après P
 require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup_MAJ4)() -- icônes du jeu à la place des emojis
 require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ2)()         -- après BanReplay : recherche par joueur / période
 require(game.ServerStorage.INSTALLERS_v102.GiftSubscription)()       -- après TimedPass : offrir un abonnement (section SUBSCRIPTION)
+require(game.ServerStorage.INSTALLERS_v102.LivePrices_MAJ3)()        -- après LivePrices_MAJ2 : version allégée
+require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup_MAJ5)() -- après MAJ4 : carte verte « active », lignes repliables, AFK / +
 require(game.ServerStorage.INSTALLERS_v102.TimedPass)()
 require(game.ServerStorage.INSTALLERS_v102.PerfFix)()                -- après LockAimBillboards et Multiplicateurs (v2)
 ```
@@ -58,6 +60,8 @@ Pour retirer : même ligne avec `("uninstall")`, **dans l'ordre inverse** de l'i
 | TimedPass_MAJ3 | TimedPasses (ID 3738659058 / 3738659296 imposés, nom + prix affichés au démarrage) | — |
 | LivePrices_MAJ2 | LivePrices (table « faible » qui perdait les boutons → corrigée, prix ré-appliqué toutes les 2 s, ligne console par bouton) ; offers on screen, SubscriptionPopup, GiftingClient, HalloweenEvent_Client, ChristmasEvent_Client : prix via PlusPrice | PlusPrice (ModuleScript, ReplicatedStorage) |
 | SubscriptionPopup_MAJ4 | SubscriptionPopup (icônes du jeu au lieu des emojis) | — |
+| LivePrices_MAJ3 | LivePrices (1 seul écouteur, plus de re-scan du PlayerGui, 1 ligne console par produit) | — |
+| SubscriptionPopup_MAJ5 | SubscriptionPopup (carte verte cliquable si actif, lignes repliables, AFK en texte, « + ») | — |
 | BanReplay_MAJ2 | BanReplay (action « search »), Admin client (barre de recherche + périodes) | — |
 | GiftSubscription | GIFT_CONFIG (catégorie + 2 items à ID 0), GIFT system (livraison + contrôles), GiftingClient (écran SUBSCRIPTION), TimedPasses (_G.TimedPassGift) | — |
 | TimedPass | Z New Process receip handler…, les 2 boutons x5/x10 du shop | TimedPasses, TimedPassClient |

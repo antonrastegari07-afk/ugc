@@ -4332,6 +4332,58 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX12">
 			<Properties>
+				<string name="Name">LivePrices_MAJ3</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	⚡ LivePrices allégé : un seul écouteur, plus de re-scan du PlayerGui, 1 ligne console par produit  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.LivePrices_MAJ3)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.LivePrices_MAJ3)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.LivePrices_MAJ3)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "LivePrices_MAJ3", title = "⚡ LivePrices allégé : un seul écouteur, plus de re-scan du PlayerGui, 1 ligne console par produit",
+	version = 1, marker = "[LivePrices v3]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "LivePrices" }, class = "LocalScript", edits = {
+			{ -- 01
+				find = [=[
+		if n % 8 == 0 then   -- toutes les 16 s : on revérifie qu'aucun bouton n'a été oublié
+			for _, d in ipairs(playerGui:GetDescendants()) do
+				if not known[d] then track(d) end
+			end
+		end]=],
+				replace = [=[
+		-- ⚡ [LivePrices v3] plus de re-scan de tout le PlayerGui : DescendantAdded voit déjà chaque bouton créé]=],
+			},
+			{ -- 02
+				find = [=[
+					if not shownOnce[label] then
+						shownOnce[label] = true]=],
+				replace = [=[
+					if not shownOnce[key] then   -- ⚡ [LivePrices v3] 1 ligne par produit (pas à chaque respawn)
+						shownOnce[key] = true]=],
+			},
+			{ -- 03
+				find = [=[
+playerGui.DescendantAdded:Connect(register)
+]=],
+				replace = [=[
+-- ⚡ [LivePrices v3] (la ligne DescendantAdded → register est remplacée par « track » plus bas : 1 seul écouteur)
+]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX13">
+			<Properties>
 				<string name="Name">LockAim</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	🎯 Visée épaule en mode lock (style GTA)  —  installeur v102
@@ -4603,7 +4655,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX13">
+		<Item class="ModuleScript" referent="RBX14">
 			<Properties>
 				<string name="Name">LockAimBillboards</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4703,7 +4755,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX14">
+		<Item class="ModuleScript" referent="RBX15">
 			<Properties>
 				<string name="Name">Multiplicateurs</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5851,7 +5903,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX15">
+		<Item class="ModuleScript" referent="RBX16">
 			<Properties>
 				<string name="Name">Multiplicateurs_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -7997,7 +8049,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX16">
+		<Item class="ModuleScript" referent="RBX17">
 			<Properties>
 				<string name="Name">PerfFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8114,7 +8166,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX17">
+		<Item class="ModuleScript" referent="RBX18">
 			<Properties>
 				<string name="Name">PlusPrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8186,7 +8238,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX18">
+		<Item class="ModuleScript" referent="RBX19">
 			<Properties>
 				<string name="Name">PointsSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8587,7 +8639,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX19">
+		<Item class="ModuleScript" referent="RBX20">
 			<Properties>
 				<string name="Name">PvPWeaponFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8764,7 +8816,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX20">
+		<Item class="ModuleScript" referent="RBX21">
 			<Properties>
 				<string name="Name">SubscriptionPopup</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9501,7 +9553,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX21">
+		<Item class="ModuleScript" referent="RBX22">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ4</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9631,7 +9683,138 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX22">
+		<Item class="ModuleScript" referent="RBX23">
+			<Properties>
+				<string name="Name">SubscriptionPopup_MAJ5</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	⏳ Fenêtre d'abonnement : carte verte cliquable quand l'abonnement est actif, lignes repliables, AFK en texte, « + »  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup_MAJ5)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup_MAJ5)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup_MAJ5)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "SubscriptionPopup_MAJ5", title = "⏳ Fenêtre d'abonnement : carte verte cliquable quand l'abonnement est actif, lignes repliables, AFK en texte, « + »",
+	version = 1, marker = "[SubPopup v5]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup" }, class = "LocalScript", edits = {
+			{ -- 01
+				find = [=[
+	afk    = "rbxassetid://100954340388528",  -- pièce de points (PointsShop / cadeaux « points »)]=],
+				replace = [=[
+	afk    = "AFK",                            -- 🅰 [SubPopup v5] le mot AFK (avec contour) au lieu d'une image]=],
+			},
+			{ -- 02
+				find = [=[
+	stack  = "rbxassetid://77796745547590",   -- icône boost x2 (menu cadeaux)]=],
+				replace = [=[
+	stack  = "+",                              -- [SubPopup v5] un « + » (avec contour)]=],
+			},
+			{ -- 03
+				find = [=[
+		GAME_ICONS.afk = gc.ICONS.points or GAME_ICONS.afk
+		GAME_ICONS.stack = gc.ICONS.boost2 or GAME_ICONS.stack
+]=],
+				replace = [=[
+		-- [SubPopup v5] AFK et « + » restent en texte
+]=],
+			},
+			{ -- 04
+				find = [=[
+local function infoRow(icon, main, sub, order, color)
+	local f = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.94, LayoutOrder = order }, list)
+	corner(f, 10)
+	new("UIPadding", { PaddingTop = UDim.new(0, 9), PaddingBottom = UDim.new(0, 9),
+		PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12) }, f)
+	if string.find(tostring(icon), "^rbxasset") then   -- 🖼️ [SubPopup v4] image du jeu
+		new("ImageLabel", { Image = icon, BackgroundTransparency = 1, Size = UDim2.fromOffset(32, 32),
+			ScaleType = Enum.ScaleType.Fit }, f)
+	else
+		text(f, { Text = icon, TextSize = 24, Size = UDim2.fromOffset(32, 32), TextXAlignment = Enum.TextXAlignment.Center,
+			TextWrapped = false, TextColor3 = GOLD })
+	end
+	local col = new("Frame", { Position = UDim2.fromOffset(42, 0), Size = UDim2.new(1, -42, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 }, f)
+	new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, col)
+	text(col, { Text = main, RichText = true, FontFace = F.Bold, TextSize = 17, TextColor3 = color or T.White,
+		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 1 })
+	if sub then
+		text(col, { Text = sub, RichText = true, TextSize = 14, TextColor3 = T.Sub, Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2 })
+	end
+	return f
+end]=],
+				replace = [=[
+-- [SubPopup v5] ligne repliable : on voit le TITRE, un clic montre le petit texte (moins chargé)
+--   opts.accent = couleur de la carte (ex. abonnement ACTIF en vert) · opts.open = ouverte au départ
+local function infoRow(icon, main, sub, order, color, opts)
+	opts = opts or {}
+	local accent = opts.accent
+	local f = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = accent or Color3.new(1, 1, 1), BackgroundTransparency = accent and 0.2 or 0.94,
+		LayoutOrder = order }, list)
+	corner(f, 10)
+	if accent then new("UIStroke", { Color = accent, Thickness = 2, Transparency = 0.1 }, f) end
+	new("UIPadding", { PaddingTop = UDim.new(0, 9), PaddingBottom = UDim.new(0, 9),
+		PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12) }, f)
+	if string.find(tostring(icon), "^rbxasset") then   -- image du jeu
+		new("ImageLabel", { Image = icon, BackgroundTransparency = 1, Size = UDim2.fromOffset(32, 32),
+			ScaleType = Enum.ScaleType.Fit }, f)
+	else   -- texte (AFK, +, Robux) avec un petit contour noir
+		local ic = text(f, { Text = icon, Size = UDim2.fromOffset(32, 32), TextXAlignment = Enum.TextXAlignment.Center,
+			TextWrapped = false, TextScaled = true, FontFace = F.Heavy, TextColor3 = GOLD })
+		new("UIStroke", { Color = Color3.new(0, 0, 0), Thickness = 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual }, ic)
+	end
+	local col = new("Frame", { Position = UDim2.fromOffset(42, 0), Size = UDim2.new(1, -(sub and 72 or 42), 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 }, f)
+	new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, col)
+	text(col, { Text = main, RichText = true, FontFace = F.Bold, TextSize = 17, TextColor3 = color or T.White,
+		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 1 })
+	if sub then
+		local sl = text(col, { Text = sub, RichText = true, TextSize = 14, TextColor3 = accent and T.White or T.Sub,
+			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2 })
+		local open = opts.open == true
+		sl.Visible = open
+		local sign = title(f, { Text = open and "-" or "+", TextSize = 24, AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(28, 32), TextXAlignment = Enum.TextXAlignment.Right })
+		local hit = new("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "",
+			AutoButtonColor = false, ZIndex = 5 }, f)
+		local baseT = f.BackgroundTransparency
+		hit.Activated:Connect(function()
+			open = not open
+			sl.Visible = open
+			sign.Text = open and "-" or "+"
+			if open then sl.TextTransparency = 1 ; tween(sl, 0.25, { TextTransparency = 0 }) end
+		end)
+		hit.MouseEnter:Connect(function() f.BackgroundTransparency = math.max(0, baseT - 0.04) end)
+		hit.MouseLeave:Connect(function() f.BackgroundTransparency = baseT end)
+	end
+	return f
+end]=],
+			},
+			{ -- 05
+				find = [=[
+		infoRow(GAME_ICONS.active, "Your monthly " .. x .. " is " .. gold("active"), left(st.active, st.now) .. " left. Buy again to add 1 more month (" .. st.days .. " days).", n())]=],
+				replace = [=[
+		-- ✅ [SubPopup v5] abonnement ACTIF : carte verte bien visible, un clic pour les détails
+		infoRow(GAME_ICONS.owned, "Your " .. x .. " subscription is ACTIVE  •  " .. gold(left(st.active, st.now) .. " left"),
+			"Ends on " .. os.date("%d/%m/%Y at %H:%M", st.active) .. ".\nBuy again to add 1 more month (" .. st.days
+				.. " days) at the end.\nIt never renews by itself: nothing is charged automatically.",
+			n(), T.White, { accent = Color3.fromRGB(30, 150, 70) })]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX24">
 			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10225,7 +10408,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX23">
+		<Item class="ModuleScript" referent="RBX25">
 			<Properties>
 				<string name="Name">TimedPass_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10314,7 +10497,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX24">
+		<Item class="ModuleScript" referent="RBX26">
 			<Properties>
 				<string name="Name">TimedPass_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10374,7 +10557,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX25">
+		<Item class="ModuleScript" referent="RBX27">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[
