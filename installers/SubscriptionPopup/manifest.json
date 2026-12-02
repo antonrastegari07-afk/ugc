@@ -1,7 +1,7 @@
 {
   "id": "SubscriptionPopup",
   "title": "⏳ Fenêtre « Subscribe » des boutons Subsciption (x5 / x10) + prix + nettoyage des scripts copiés",
-  "version": 1,
+  "version": 2,
   "marker": "[SubPopup v1]",
   "targets": [
     {"path": ["StarterPlayer", "StarterPlayerScripts", "TimedPassClient"], "class": "LocalScript", "edits": ["01"],

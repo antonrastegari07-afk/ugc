@@ -1,0 +1,11 @@
+{
+  "id": "TimedPass_MAJ2",
+  "title": "⏳ Abonnement x5/x10 : tes ID de produits + jamais cumulé avec le pass (acheté ou offert)",
+  "version": 2,
+  "marker": "[TimedPass v2]",
+  "targets": [
+    {"path": ["ServerScriptService", "TimedPasses"], "class": "Script", "edits": ["01", "02", "03", "04"],
+     "testsource": "_frozen/TimedPasses_v1/TimedPasses.server.lua"}
+  ],
+  "creates": []
+}

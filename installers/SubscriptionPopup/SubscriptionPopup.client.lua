@@ -1,5 +1,5 @@
 --════════════════════════════════════════════════════════════════════════════
--- ⏳ SUBSCRIPTION POPUP — fenêtre des boutons « Subsciption » du shop de points   [SubPopup v1]
+-- ⏳ SUBSCRIPTION POPUP — fenêtre des boutons « Subsciption » du shop de points   [SubPopup v2]
 --    📍 LocalScript dans StarterPlayer ▸ StarterPlayerScripts (créé par l'installeur)
 --
 --  • Clic sur le bouton Subsciption du x5 ou du x10 → fenêtre claire (style de ton UI Settings) :
@@ -7,6 +7,8 @@
 --  • Prix lus chez Roblox (jamais un faux prix) ; achat = produit « 30 days » de TimedPasses.
 --  • Les boutons x5 / x10 « permanents » achètent de nouveau DIRECTEMENT le pass permanent.
 --  • Aucun envoi au serveur à part la lecture d'infos déjà existante (TimedPassInfo, limitée).
+--  • x5 ou x10 ? 1) attribut « SubscriptionMult » du bouton (si tu l'ajoutes), 2) le cadre du shop
+--    dans lequel le bouton est VISIBLE à l'écran, 3) le cadre parent (x5button / x10button).
 --════════════════════════════════════════════════════════════════════════════
 local Players           = game:GetService("Players")
 local RS                = game:GetService("ReplicatedStorage")
@@ -132,6 +134,7 @@ local function state(mult)
 	local st = {
 		prod = prod, days = (prod and prod.days) or 30,
 		perm = inf and inf.perm and inf.perm[k] == true,
+		known = not (inf and inf.known) or inf.known[k] == true,   -- ancien serveur sans « known » → considéré connu
 		active = tonumber(player:GetAttribute("TimedPassX" .. mult)) or (inf and inf.active and tonumber(inf.active[k])),
 		now = os.time(),
 	}
@@ -149,7 +152,7 @@ local gui = new("ScreenGui", { Name = "SubscriptionPopup", ResetOnSpawn = false,
 local dim = new("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0),
 	BackgroundTransparency = 0.5, Text = "", AutoButtonColor = false, Selectable = false }, gui)
 local root = new("Frame", { Name = "Panel", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(W, H),
-	BackgroundColor3 = T.Dark, BackgroundTransparency = T.PanelT, Active = true, ZIndex = 2 }, gui)
+	BackgroundColor3 = T.Dark, BackgroundTransparency = 0, Active = true, ZIndex = 2 }, gui)
 corner(root, 12)
 local uiScale = new("UIScale", {}, root)
 
@@ -258,55 +261,63 @@ local function render(mult)
 	end
 	local st = state(mult)
 	local x = "x" .. mult
-	head.Text = "SUBSCRIBE TO " .. gold(x .. " POINTS") .. "?"
-	subHead.Text = st.days .. " days of " .. x .. " points  •  one payment  •  never renews by itself"
+	head.Text = "SUBSCRIBE TO " .. gold(x .. " POINTS") .. " MONTHLY?"
+	subHead.Text = "Monthly subscription  •  1 month = " .. st.days .. " days  •  never renews by itself"
 
 	local o = 0
 	local function n() o += 1 return o end
 	if st.perm then
 		infoRow("✅", "You already own " .. gold(x .. " forever") .. "!", "No need to subscribe: your permanent pass never ends.", n(), GOLD)
 	elseif st.active then
-		infoRow("⏳", "Your " .. x .. " subscription is " .. gold("active"), left(st.active, st.now) .. " left. Buy again to add " .. st.days .. " more days.", n())
+		infoRow("⏳", "Your monthly " .. x .. " is " .. gold("active"), left(st.active, st.now) .. " left. Buy again to add 1 more month (" .. st.days .. " days).", n())
 	end
 
 	sectionTitle("WHAT IT DOES", n())
-	infoRow("⚡", gold(x .. " points") .. " for " .. st.days .. " days", "The same boost as the permanent " .. x .. " pass, starting right away.", n())
+	infoRow("⚡", gold(x .. " points") .. " for 1 month (" .. st.days .. " days)", "The same boost as the permanent " .. x .. " pass, starting right away.", n())
 	infoRow("💤", "Works while you're AFK", "Every second you stay in the game earns boosted points.", n())
 	infoRow("🎁", "Get your " .. gold("free UGC") .. " way faster", "Reach the points you need for UGC items in a fraction of the time.", n())
 	infoRow("➕", "Stacks with your other boosts", "It adds on top of the boosts you already have.", n())
 
 	sectionTitle("WHY SUBSCRIBE?", n())
-	infoRow("💸", "Much cheaper to start", rbx(st.subPrice) .. " for " .. st.days .. " days instead of " .. rbx(st.permPrice) .. " for the permanent pass.", n())
-	infoRow("🔒", "No surprise payments", "It never renews by itself. You decide if you want more days.", n())
+	infoRow("💸", "Much cheaper to start", rbx(st.subPrice) .. " per month instead of " .. rbx(st.permPrice) .. " for the permanent pass.", n())
+	infoRow("🔒", "No surprise payments", "It never renews by itself. Each month, you decide if you want to renew.", n())
 
 	sectionTitle("FREQUENTLY ASKED QUESTIONS", n())
+	faq("Is it a monthly subscription?",
+		"Yes: one purchase = " .. gold("1 month") .. " (" .. st.days .. " days) of " .. x .. " points. To keep it the next month, just buy it again.", n())
 	faq("Will I be charged every month?",
-		"No. You pay " .. rbx(st.subPrice) .. " once and get " .. st.days .. " days. Nothing is ever charged automatically. When it ends, you can buy it again if you want.", n())
+		"No. You pay " .. rbx(st.subPrice) .. " once for 1 month. Nothing is ever charged automatically. When the month ends, you can renew it if you want.", n())
 	faq("When does it start and end?",
 		"It starts as soon as you buy it and lasts " .. st.days .. " real days (" .. (st.days * 24) .. " hours), even when you're offline.", n())
 	faq("What happens when it ends?",
 		"The " .. x .. " boost stops. " .. gold("All the points you earned stay yours forever.") , n())
 	faq("Can I buy it again before it ends?",
-		"Yes! Each purchase adds " .. st.days .. " more days on top of the time you have left. You never lose days.", n())
+		"Yes! Each purchase adds 1 more month (" .. st.days .. " days) on top of the time you have left. You never lose days.", n())
 	faq("Subscription or permanent pass?",
 		"The permanent pass (" .. rbx(st.permPrice) .. ") never ends. If you plan to play for " .. gold("3 months or more") .. ", the permanent pass is the better deal. To try the boost first, take the subscription.", n())
 	faq("Can I have x5 and x10 at the same time?",
 		"Yes. Boosts add up, like the permanent passes.", n())
 	faq("I already own the permanent " .. x .. " pass.",
-		"Then you don't need it: your " .. x .. " boost is already active forever.", n())
+		"Then you can't subscribe to it: your " .. x .. " boost is already active forever (bought or gifted).", n())
 
 	-- bouton d'achat
 	buyAction = nil
-	if st.perm then
+	if not st.known then
+		buyColor(COL.grey) ; buyLbl.Text = "CHECKING YOUR PASSES…"
+		note.Text = "One moment…"
+		task.delay(2, function()
+			if isOpen and current == mult then getInfo(true) ; render(mult) end
+		end)
+	elseif st.perm then
 		buyColor(COL.grey) ; buyLbl.Text = "✅ YOU OWN " .. x .. " FOREVER"
-		note.Text = ""
+		note.Text = "You already have this boost forever (bought or gifted)."
 	elseif not st.prod then
 		buyColor(COL.grey) ; buyLbl.Text = "COMING SOON"
 		note.Text = "This subscription is not available yet."
 	else
 		buyColor(COL.green)
-		buyLbl.Text = (st.active and ("EXTEND +" .. st.days .. " DAYS   ") or "SUBSCRIBE   ") .. rbx(st.subPrice)
-		note.Text = "One payment  •  " .. st.days .. " days  •  never renews by itself"
+		buyLbl.Text = (st.active and "+1 MONTH   " or "SUBSCRIBE   ") .. rbx(st.subPrice) .. " / month"
+		note.Text = "Monthly  •  1 payment = 1 month (" .. st.days .. " days)  •  never renews by itself"
 		local id = st.prod.id
 		buyAction = function()
 			pcall(function() Prompt:PromptProductPurchase(player, id) end)
@@ -360,15 +371,53 @@ end)
 --──────────────────────────────────────────────────────────────────────────
 local NAMES = { subsciption = true, subscription = true, subscribtion = true, subcription = true, subsription = true }
 local hooked = setmetatable({}, { __mode = "k" })
-local function multOf(btn)
+local function bySubtree(btn)
+	-- le plus proche cadre qui contient UN SEUL des deux boutons d'achat
 	local f = btn.Parent
-	for _ = 1, 3 do
-		if not f then break end
-		if f:FindFirstChild("x10button") then return 10 end
-		if f:FindFirstChild("x5button") then return 5 end
+	for _ = 1, 4 do
+		if not f or f:IsA("ScreenGui") then break end
+		local has10 = f:FindFirstChild("x10button", true) ~= nil
+		local has5 = f:FindFirstChild("x5button", true) ~= nil
+		if has10 and has5 then break end
+		if has10 then return 10 end
+		if has5 then return 5 end
 		f = f.Parent
 	end
 	return nil
+end
+local function inside(g, pt)
+	local p, s = g.AbsolutePosition, g.AbsoluteSize
+	return s.X > 1 and s.Y > 1 and pt.X >= p.X and pt.X <= p.X + s.X and pt.Y >= p.Y and pt.Y <= p.Y + s.Y
+end
+local buyButtons = setmetatable({}, { __mode = "k" })
+local function byScreen(btn)
+	-- le cadre du shop dans lequel le bouton est réellement affiché
+	local sg = btn:FindFirstAncestorWhichIsA("ScreenGui")
+	if not sg or btn.AbsoluteSize.X < 1 then return nil end
+	local c = btn.AbsolutePosition + btn.AbsoluteSize / 2
+	local list = buyButtons[sg]
+	if not list or (list[1] and not list[1].Parent) then
+		list = {}
+		for _, d in ipairs(sg:GetDescendants()) do
+			if (d.Name == "x5button" or d.Name == "x10button") and d:IsA("GuiObject") then table.insert(list, d) end
+		end
+		buyButtons[sg] = list
+	end
+	local hits = {}
+	for _, d in ipairs(list) do
+		if d.Parent and d.Parent:IsA("GuiObject") and inside(d.Parent, c) then
+			table.insert(hits, { m = (d.Name == "x10button") and 10 or 5, area = d.Parent.AbsoluteSize.X * d.Parent.AbsoluteSize.Y })
+		end
+	end
+	if #hits == 0 then return nil end
+	table.sort(hits, function(a, b) return a.area < b.area end)
+	if #hits > 1 and hits[1].m ~= hits[2].m and hits[1].area == hits[2].area then return nil end
+	return hits[1].m
+end
+local function multOf(btn)
+	local forced = tonumber(btn:GetAttribute("SubscriptionMult"))
+	if forced == 5 or forced == 10 then return forced end
+	return byScreen(btn) or bySubtree(btn)
 end
 local function priceLabel(btn)
 	local best
@@ -380,22 +429,35 @@ local function priceLabel(btn)
 	end
 	return best
 end
+local function setPrice(btn, mult)
+	local inf = getInfo(false)
+	local prod = inf and inf.products and inf.products[tostring(mult)]
+	local p = prod and price(prod.id, Enum.InfoType.Product)
+	local lbl = p and priceLabel(btn)
+	if lbl and lbl.Text ~= rbx(p) then lbl.Text = rbx(p) end
+end
 local function hook(btn)
 	if hooked[btn] or not btn:IsA("GuiButton") then return end
 	if not NAMES[string.lower((string.gsub(btn.Name, "%s", "")))] then return end
-	local mult = multOf(btn)
-	if not mult then return end
 	hooked[btn] = true
-	btn.Activated:Connect(function() open(mult) end)
-	-- prix affiché = vrai prix Roblox du produit (si configuré)
-	task.spawn(function()
-		local inf = getInfo(false)
-		local prod = inf and inf.products and inf.products[tostring(mult)]
-		local p = prod and price(prod.id, Enum.InfoType.Product)
-		local lbl = p and priceLabel(btn)
-		if lbl then lbl.Text = rbx(p) end
+	btn.Activated:Connect(function()
+		local mult = multOf(btn)
+		if mult then open(mult) ; setPrice(btn, mult)
+		else warn("⏳ [SubPopup] bouton " .. btn:GetFullName() .. " : x5 ou x10 ? Ajoute-lui l'attribut SubscriptionMult (5 ou 10).") end
 	end)
 end
+-- prix affiché sur tes boutons = vrai prix Roblox du bon produit (2 boutons, vérifié toutes les 2 s : coût nul)
+task.spawn(function()
+	while true do
+		task.wait(2)
+		for btn in pairs(hooked) do
+			if btn.Parent and btn.AbsoluteSize.X > 1 then
+				local mult = multOf(btn)
+				if mult then pcall(setPrice, btn, mult) end
+			end
+		end
+	end
+end)
 local function watchShop(shop)
 	for _, d in ipairs(shop:GetDescendants()) do hook(d) end
 	shop.DescendantAdded:Connect(hook)

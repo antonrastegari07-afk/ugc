@@ -10,21 +10,65 @@ local NAMES = { subsciption = true, subscription = true, subscribtion = true, su
 -- un script copié est désactivé s'il achète, offre ou réécrit un texte
 local RISKY = { "Prompt", "Purchase", "Gift", "GAMEPASS", "GamePass", "ProductId", "%.Text%s*=", "gsub", "MarketplaceService" }
 
+local isSubButtonRef
 local function isSubButton(o)
 	if not o:IsA("GuiButton") then return false end
 	local n = string.lower((string.gsub(o.Name, "%s", "")))
 	return NAMES[n] == true
 end
+local PASS_ID = { ["1893682680"] = 5, ["1891475116"] = 10 }   -- gamepass permanents x5 / x10
+local function underSub(o)
+	local a = o.Parent
+	while a do
+		if isSubButtonRef(a) then return true end
+		a = a.Parent
+	end
+	return false
+end
+-- x5 ou x10 ? (dans l'ordre) 1) attribut SubscriptionMult déjà mis à la main, 2) le script d'achat du
+-- cadre (son ID de gamepass), 3) le titre du cadre (« X10 Points BOOST »), 4) le nom du bouton d'achat voisin.
+-- Les scripts COPIÉS dans les boutons Subsciption sont ignorés (ils peuvent contenir l'ID d'un autre pass).
 local function multOf(btn)
+	local forced = tonumber(btn:GetAttribute("SubscriptionMult"))
+	if forced == 5 or forced == 10 then return forced, "attribut SubscriptionMult" end
 	local f = btn.Parent
-	for _ = 1, 3 do
-		if not f then break end
-		if f:FindFirstChild("x10button") then return 10 end
-		if f:FindFirstChild("x5button") then return 5 end
+	for _ = 1, 4 do
+		if not f or f:IsA("ScreenGui") then break end
+		local found = {}
+		for _, d in ipairs(f:GetDescendants()) do
+			if (d:IsA("Script") or d:IsA("LocalScript")) and not underSub(d) then
+				local ok, src = pcall(function() return d.Source end)
+				if ok then
+					for id, m in pairs(PASS_ID) do
+						if string.find(src, id, 1, true) then found[m] = d end
+					end
+				end
+			end
+		end
+		if found[5] and found[10] then break end
+		if found[10] then return 10, "script d'achat du cadre : " .. found[10]:GetFullName() end
+		if found[5] then return 5, "script d'achat du cadre : " .. found[5]:GetFullName() end
+		f = f.Parent
+	end
+	f = btn.Parent
+	for _ = 1, 4 do
+		if not f or f:IsA("ScreenGui") then break end
+		local t10, t5 = false, false
+		for _, c in ipairs(f:GetChildren()) do
+			if c:IsA("TextLabel") then
+				local t = string.upper(c.Text)
+				if string.find(t, "X10") then t10 = true end
+				if string.find(t, "X5") then t5 = true end
+			end
+		end
+		if t10 ~= t5 then return t10 and 10 or 5, "titre du cadre" end
+		local b10, b5 = f:FindFirstChild("x10button") ~= nil, f:FindFirstChild("x5button") ~= nil
+		if b10 ~= b5 then return b10 and 10 or 5, "bouton d'achat voisin" end
 		f = f.Parent
 	end
 	return nil
 end
+isSubButtonRef = isSubButton
 local function find()
 	local shop = StarterGui:FindFirstChild("PointsShop")
 	if not shop then return nil, "StarterGui ▸ PointsShop introuvable." end
@@ -81,10 +125,11 @@ function H.prepare(reverse)
 	end
 	local lines, installed = {}, false
 	for _, b in ipairs(btns) do
-		local m = multOf(b)
-		if not m then return { err = path(b) .. " : impossible de savoir si c'est le x5 ou le x10 (pas de x5button / x10button à côté)." } end
+		local m, why = multOf(b)
+		if not m then return { err = path(b) .. " : impossible de savoir si c'est le x5 ou le x10. "
+			.. "Sélectionne ce bouton ▸ Attributs ▸ + ▸ Nombre « SubscriptionMult » = 5 ou 10, puis relance." } end
 		if b:GetAttribute("SubUI_Installed") then installed = true end
-		table.insert(lines, string.format("🔘 bouton x%d : %s", m, path(b)))
+		table.insert(lines, string.format("🔘 bouton x%d : %s   (trouvé grâce au %s)", m, path(b), why))
 		for _, d in ipairs(b:GetDescendants()) do
 			if isScript(d) then
 				local act = (enabled(d) and risky(d)) and "sera DÉSACTIVÉ (copie d'un script d'achat/prix)"
@@ -117,6 +162,11 @@ function H.apply()
 				pl:SetAttribute("SubUI_OrigText", pl.Text)
 				pl.Text = ROBUX .. tostring(PRICE[m])
 			end
+			-- le jeu lit cet attribut pour ouvrir la bonne fenêtre (x5 / x10)
+			if b:GetAttribute("SubscriptionMult") == nil then
+				b:SetAttribute("SubscriptionMult", m)
+				b:SetAttribute("SubUI_SetMult", true)
+			end
 			b:SetAttribute("SubUI_Installed", true)
 			table.insert(lines, string.format("🔘 x%d : %d script(s) copié(s) désactivé(s), prix → %s%d   (%s)", m, n, ROBUX, PRICE[m], path(b)))
 		end
@@ -141,6 +191,10 @@ function H.revert()
 			if b:GetAttribute("SubUI_OrigText") ~= nil then
 				b.Text = b:GetAttribute("SubUI_OrigText")
 				b:SetAttribute("SubUI_OrigText", nil)
+			end
+			if b:GetAttribute("SubUI_SetMult") then
+				b:SetAttribute("SubscriptionMult", nil)
+				b:SetAttribute("SubUI_SetMult", nil)
 			end
 			b:SetAttribute("SubUI_Installed", nil)
 			table.insert(lines, "↩️ bouton remis comme avant : " .. path(b))

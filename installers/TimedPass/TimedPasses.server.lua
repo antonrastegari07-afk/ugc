@@ -42,6 +42,12 @@ local CONFIG = {
 local DAY = 86400
 
 local STORE = DSS:GetDataStore("TimedPasses_v1")
+-- 🆔 [TimedPass v2] tes produits « Subsciption » (utilisés seulement si l'ID ci-dessus vaut encore 0)
+local PRODUCT_IDS_V2 = { [5] = 3738659058, [10] = 3738659296 }
+for mult, id in pairs(PRODUCT_IDS_V2) do
+	local p = CONFIG.PRODUCTS[mult]
+	if p and (tonumber(p.id) or 0) <= 0 then p.id = id end
+end
 local BY_PRODUCT = {}
 for mult, p in pairs(CONFIG.PRODUCTS) do
 	if tonumber(p.id) and p.id > 0 then BY_PRODUCT[p.id] = mult end
@@ -59,7 +65,10 @@ end
 
 local function ownsPerm(uid, mult)
 	local c = permOwned[uid]
-	if c and c[mult] then return true end
+	-- 🛡️ [TimedPass v2] tant qu'on ne SAIT PAS s'il a le gamepass, on le considère possédé :
+	--    l'abonnement de ce niveau compte 0 → jamais cumulé avec le pass (pas de points en trop)
+	if not c or c[mult] == nil then return true end
+	if c[mult] then return true end
 	if _G.PermBoosts and _G.PermBoosts.has then
 		local ok, has = pcall(_G.PermBoosts.has, uid, mult)
 		if ok and has then return true end
@@ -138,11 +147,18 @@ local function load(p)
 	local uid = p.UserId
 	task.spawn(function()   -- gamepass permanents (pour ne pas cumuler)
 		local c = {}
-		for mult, passId in pairs(CONFIG.PERM_PASS) do
-			local ok, own = pcall(function() return MPS:UserOwnsGamePassAsync(uid, passId) end)
-			c[mult] = ok and own == true
-		end
 		permOwned[uid] = c
+		for mult, passId in pairs(CONFIG.PERM_PASS) do
+			-- [TimedPass v2] échec Roblox = « inconnu » (abonnement de ce niveau à 0) et on réessaie
+			local attempt = 0
+			while p.Parent and permOwned[uid] == c do
+				local ok, own = pcall(function() return MPS:UserOwnsGamePassAsync(uid, passId) end)
+				if ok then c[mult] = (own == true) break end
+				attempt += 1
+				task.wait(math.min(60, 5 * attempt))
+			end
+		end
+		if permOwned[uid] ~= c then return end
 		if loaded[uid] then announce(uid, true) end
 	end)
 	-- 🛡️ au join, des dizaines de scripts lisent leurs données : on attend qu'il reste de la
@@ -304,7 +320,16 @@ infoFn.OnServerInvoke = function(player)
 		out.products[k] = (tonumber(p.id) or 0) > 0 and { id = p.id, days = p.days } or nil
 		local d = data[uid]
 		out.active[k] = d and d.e and tonumber(d.e[k]) or nil
-		out.perm[k] = ownsPerm(uid, mult)
+		-- [TimedPass v2] « connu » = gamepass vérifié ET cadeaux (PermBoosts) chargés
+		local c = permOwned[uid]
+		local giftsKnown = true
+		if _G.PermBoosts and _G.PermBoosts.isLoaded then
+			local okL, l = pcall(_G.PermBoosts.isLoaded, uid)
+			giftsKnown = okL and l == true
+		end
+		out.known = out.known or {}
+		out.known[k] = c ~= nil and c[mult] ~= nil and giftsKnown
+		out.perm[k] = out.known[k] and ownsPerm(uid, mult) or false
 	end
 	return out
 end
