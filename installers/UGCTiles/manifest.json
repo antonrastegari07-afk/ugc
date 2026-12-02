@@ -1,0 +1,12 @@
+{
+  "id": "UGCTiles",
+  "title": "🎽 Profil admin : UGC en tuiles (look fiche joueur) + infos par UGC",
+  "version": 1,
+  "marker": "[UGCTiles v1]",
+  "targets": [
+    {"path": ["ServerStorage", "AdminClientScripts.", "Admin client"], "class": "LocalScript", "edits": ["C01"]},
+    {"path": ["ServerScriptService", "Admin server"], "class": "Script", "edits": ["S01"]},
+    {"path": ["ServerScriptService", "ugc redeems admin log"], "class": "Script", "edits": ["L01"]}
+  ],
+  "creates": []
+}

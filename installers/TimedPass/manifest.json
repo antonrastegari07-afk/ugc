@@ -1,0 +1,21 @@
+{
+  "id": "TimedPass",
+  "title": "⏳ Pass x5 / x10 pour 30 jours (inactif tant que les ID des produits ne sont pas mis)",
+  "version": 1,
+  "marker": "[TimedPass v1]",
+  "targets": [
+    {"path": ["ServerScriptService", "Z New Process receip handler time et dono (suite time )"], "class": "Script", "edits": ["R1"]},
+    {"path": ["StarterGui", "PointsShop", "x5button", "Purshase"], "class": "LocalScript",
+     "search": {"root": ["StarterGui", "PointsShop"], "name": "Purshase", "class": "LocalScript", "contains": "local GAMEPASS_ID = 1893682680"},
+     "testfile": ["StarterGui", "PointsShop", "PointFrame", "ScrollingFrame", "Frame", "x5button", "Purshase"],
+     "edits": ["B5"]},
+    {"path": ["StarterGui", "PointsShop", "x10button", "LocalScript"], "class": "LocalScript",
+     "search": {"root": ["StarterGui", "PointsShop"], "name": "LocalScript", "class": "LocalScript", "contains": "local GAMEPASS_ID = 1891475116"},
+     "testfile": ["StarterGui", "PointsShop", "PointFrame", "ScrollingFrame", "Frame", "x10button", "LocalScript"],
+     "edits": ["B10"]}
+  ],
+  "creates": [
+    {"parent": ["ServerScriptService"], "name": "TimedPasses", "class": "Script", "file": "TimedPasses.server.lua"},
+    {"parent": ["StarterPlayer", "StarterPlayerScripts"], "name": "TimedPassClient", "class": "LocalScript", "file": "TimedPassClient.client.lua"}
+  ]
+}

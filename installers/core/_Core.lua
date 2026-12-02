@@ -79,11 +79,31 @@ end
 
 local function pathText(path) return table.concat(path, " ▸ ") end
 
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
 -- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
 local function prepare(spec, reverse)
 	local plan, installed, missing = {}, 0, 0
 	for _, t in ipairs(spec.targets or {}) do
-		local inst, err = resolve(t.path)
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
 		if not inst then return nil, err end
 		if t.class and not inst:IsA(t.class) then
 			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)

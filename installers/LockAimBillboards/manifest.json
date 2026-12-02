@@ -1,0 +1,14 @@
+{
+  "id": "LockAimBillboards",
+  "title": "🪧 Visée lock : cacher les billboards au-dessus de la tête (nécessite LockAim)",
+  "version": 1,
+  "marker": "[LockAimBB v1]",
+  "baseline": [
+    {"path": ["ReplicatedStorage", "WeaponSystem", "WeaponController"], "folder": "LockAim",
+     "edits": ["01","02","03","04","05","06","07","08","09","10","11","12","13","14"]}
+  ],
+  "targets": [
+    {"path": ["ReplicatedStorage", "WeaponSystem", "WeaponController"], "class": "ModuleScript", "edits": ["01","02","03"]}
+  ],
+  "creates": []
+}

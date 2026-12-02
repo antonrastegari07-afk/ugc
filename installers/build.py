@@ -13,7 +13,7 @@ import json, os, re, subprocess, sys, html
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHECKER = os.environ.get("LUAU_CHECK")  # node check.js
-VERSION = "v101"
+VERSION = "v102"
 
 def rd(p):
     s = open(p, encoding="utf-8").read().replace("\r\n", "\n")
@@ -70,14 +70,22 @@ def load(folder):
 def test(m, extracted, outdir):
     print(f"== {m['id']}")
     for t in m["targets"]:
-        p = os.path.join(extracted, *t["path"]) + ".lua"
+        p = os.path.join(extracted, *[re.sub(r'[^A-Za-z0-9_./ -]', '_', x) for x in (t.get("testfile") or t["path"])]) + ".lua"
         orig = rd(p)
+        # état de départ attendu = script d'origine + installeurs précédents (ex. v1 → v2)
+        for bl in m.get("baseline", []):
+            if bl["path"] == t["path"]:
+                eds = [{"name": n, "find": rd(os.path.join(HERE, bl["folder"], n + ".find.lua")),
+                        "replace": rd(os.path.join(HERE, bl["folder"], n + ".replace.lua"))} for n in bl["edits"]]
+                orig = apply(orig, eds)
+                p = os.path.join(outdir, m["id"] + "__baseline.lua")
+                open(p, "w", encoding="utf-8").write(orig)
         assert m["marker"] not in orig
         new = apply(orig, t["edits"])
         back = apply(new, t["edits"], reverse=True)
         assert back == orig, "uninstall does not restore original"
         assert m["marker"] in new
-        op = os.path.join(outdir, m["id"] + "__" + "_".join(t["path"]) + ".lua")
+        op = os.path.join(outdir, m["id"] + "__" + "_".join(t["path"]).replace("/", "_") + ".lua")
         open(op, "w", encoding="utf-8").write(new)
         ok = syntax_ok(op) and globals_ok(p, op)
         print(f"   {'✅' if ok else '❌'} {' > '.join(t['path'])}: {len(t['edits'])} edits, syntax {'OK' if ok else 'FAIL'}, uninstall OK")
@@ -109,7 +117,12 @@ def module_source(m):
     o.append(f"\tversion = {m['version']}, marker = {json.dumps(m['marker'], ensure_ascii=False)},")
     o.append("\ttargets = {")
     for t in m["targets"]:
-        o.append(f"\t\t{{ path = {lua_list(t['path'])}, class = {json.dumps(t['class'])}, edits = {{")
+        srch = ""
+        if t.get("search"):
+            sp = t["search"]
+            srch = (f" search = {{ root = {lua_list(sp['root'])}, name = {json.dumps(sp['name'], ensure_ascii=False)},"
+                    f" class = {json.dumps(sp.get('class', 'LuaSourceContainer'))}, contains = {json.dumps(sp['contains'], ensure_ascii=False)} }},")
+        o.append(f"\t\t{{ path = {lua_list(t['path'])}, class = {json.dumps(t['class'])},{srch} edits = {{")
         for e in t["edits"]:
             o.append(f"\t\t\t{{ -- {e['name']}")
             o.append("\t\t\t\tfind = " + long_str(e["find"]) + ",")

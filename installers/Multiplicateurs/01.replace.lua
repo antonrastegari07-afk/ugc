@@ -1,7 +1,7 @@
 end)()
 
 --════════════════════════════════════════════════════════════════════════════
--- ⚡ BLOC 18 — MULTIPLICATEURS   [MultiReg v1]
+-- ⚡ BLOC 18 — MULTIPLICATEURS   [MultiReg v2]
 --   L'entrée « 👑 VIP » de l'accueil devient « ⚡ MULTIPLICATEURS ».
 --   📊 Résumé  : total par pass (VIP · x2 · x5 · x10), combinaisons, d'où ils viennent
 --   📋 Liste   : filtre par pass (un ou plusieurs), « exactement », source, nom / ID
@@ -9,6 +9,10 @@ end)()
 --   👑 VIP     : ta gestion VIP habituelle (inchangée)
 --   Chiffres PRÉCALCULÉS par le serveur (MultiplierRegistry) : ouverture instantanée.
 --   IIFE : aucune variable locale ajoutée au script principal.
+--   v2 : lignes LÉGÈRES (image Roblox directe) → ZÉRO requête DataStore par ligne.
+--        (v1 utilisait les lignes du panel qui lisent points / Robux / ban / dernière
+--         connexion de CHAQUE joueur affiché → trop de requêtes d'un coup.)
+--        Récents affichés par 25.
 --════════════════════════════════════════════════════════════════════════════
 ;(function()
 	local GOLD = Color3.fromRGB(255, 205, 60)
@@ -22,7 +26,8 @@ end)()
 		sub = "🔁 Abonnement", before = "📦 Avant", gone = "❌ Retiré", ["?"] = "❔" }
 	local SRC_ORDER = { "buy", "site", "gift", "admin", "sub", "before" }
 	local S = { tab = "sum", data = nil, loading = false, err = nil,
-		mask = 0, exact = false, src = nil, q = "", rows = nil, matched = 0, offset = 0, listLoading = false, listErr = nil }
+		mask = 0, exact = false, src = nil, q = "", rows = nil, matched = 0, offset = 0, listLoading = false, listErr = nil,
+		recentShown = 25 }
 	local screen
 
 	local function call(action, arg)
@@ -102,6 +107,59 @@ end)()
 	end
 	local function openPlayer(uid)
 		if uid then openProfileDetail(tostring(uid), function() screen(false) end) end
+	end
+	-- 🪶 Ligne LÉGÈRE : miniature servie directement par Roblox (rbxthumb), aucun appel
+	--    serveur, aucune lecture DataStore. Le détail complet s'ouvre au tap.
+	local function lightRow(parent, order, uid, title, sub, tag, tagColor, accent, onClick)
+		local h = IS_MOBILE and 44 or 52
+		local row = Instance.new("TextButton")
+		row.Size = UDim2.new(1, 0, 0, h)
+		row.BackgroundColor3 = C.BG_DARK
+		row.AutoButtonColor = false
+		row.BorderSizePixel = 0
+		row.Text = ""
+		row.LayoutOrder = order
+		row.ZIndex = 11
+		row.Parent = parent
+		corner(row, 9)
+		local rs = stroke(row, C.BORDER_SUBTLE, 1)
+		local av = Instance.new("ImageLabel")
+		local a = h - 10
+		av.Size = UDim2.new(0, a, 0, a)
+		av.Position = UDim2.new(0, 6, 0.5, 0)
+		av.AnchorPoint = Vector2.new(0, 0.5)
+		av.BackgroundColor3 = C.BG_ITEM
+		av.BorderSizePixel = 0
+		av.Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(tonumber(uid) or 1) .. "&w=60&h=60"
+		av.ZIndex = 12
+		av.Parent = row
+		corner(av, a)
+		local x = 6 + a + 8
+		local tagW = IS_MOBILE and 92 or 130
+		label(row, { text = title, size = UDim2.new(1, -x - tagW - 10, 0, IS_MOBILE and 18 or 22),
+			position = UDim2.new(0, x, 0, IS_MOBILE and 4 or 5), xAlign = Enum.TextXAlignment.Left,
+			color = C.TEXT_WHITE, textSize = IS_MOBILE and 12 or 15, truncate = true, zIndex = 12 })
+		label(row, { text = sub, size = UDim2.new(1, -x - tagW - 10, 0, 14),
+			position = UDim2.new(0, x, 0, IS_MOBILE and 24 or 29), xAlign = Enum.TextXAlignment.Left,
+			color = C.TEXT_GREY, textSize = IS_MOBILE and 9 or 11, truncate = true, zIndex = 12 })
+		local tg = Instance.new("TextLabel")
+		tg.AnchorPoint = Vector2.new(1, 0.5)
+		tg.Position = UDim2.new(1, -8, 0.5, 0)
+		tg.Size = UDim2.new(0, tagW, 0, IS_MOBILE and 20 or 24)
+		tg.BackgroundColor3 = tagColor or C.BG_LIGHT
+		tg.BorderSizePixel = 0
+		tg.Font = FONT
+		tg.Text = tag or ""
+		tg.TextColor3 = C.TEXT_WHITE
+		tg.TextSize = IS_MOBILE and 9 or 11
+		tg.TextTruncate = Enum.TextTruncate.AtEnd
+		tg.ZIndex = 12
+		tg.Parent = row
+		corner(tg, 6)
+		row.MouseEnter:Connect(function() row.BackgroundColor3 = C.BG_MEDIUM ; rs.Color = accent or GOLD end)
+		row.MouseLeave:Connect(function() row.BackgroundColor3 = C.BG_DARK ; rs.Color = C.BORDER_SUBTLE end)
+		row.MouseButton1Click:Connect(onClick)
+		return row
 	end
 
 	local function loadSummary(force)
@@ -318,12 +376,10 @@ end)()
 					end
 				end
 			end
-			playerRow(body, { userId = r.u, displayName = r.d or r.n, username = r.n or tostring(r.u) }, {
-				order = 10 + i, accent = GOLD,
-				tag = src .. " " .. maskText(r.m or 0):gsub(" %+ ", "+"),
-				tagColor = C.BG_LIGHT,
-				onClick = function() openPlayer(r.u) end,
-			})
+			lightRow(body, 10 + i, r.u, tostring(r.d or r.n or r.u),
+				"@" .. tostring(r.n or r.u) .. "  ·  depuis " .. ago(r.t),
+				src .. " " .. maskText(r.m or 0):gsub(" %+ ", "+"), C.BG_LIGHT, GOLD,
+				function() openPlayer(r.u) end)
 		end
 		if S.matched > #S.rows then
 			local wrap = Instance.new("Frame")
@@ -347,15 +403,27 @@ end)()
 				.. "octrois admin et retraits apparaîtront ici.", C.TEXT_DIM)
 			return
 		end
-		for i, ev in ipairs(list) do
+		local shown = math.min(#list, S.recentShown)
+		for i = 1, shown do
+			local ev = list[i]
 			local P
 			for _, x in ipairs(PASS) do if x.key == ev.k then P = x end end
-			playerRow(body, { userId = ev.u, displayName = ev.d or ev.n, username = ev.n or tostring(ev.u) }, {
-				order = 1 + i, accent = P and P.color or GOLD,
-				tag = (P and P.short or "?") .. " " .. string.split(SRC[ev.s] or "?", " ")[1] .. " " .. ago(ev.t),
-				tagColor = ev.s == "gone" and C.RED_DARK or C.BG_LIGHT,
-				onClick = function() openPlayer(ev.u) end,
-			})
+			lightRow(body, 1 + i, ev.u, tostring(ev.d or ev.n or ev.u),
+				"@" .. tostring(ev.n or ev.u) .. "  ·  il y a " .. ago(ev.t),
+				(P and P.short or "?") .. " · " .. (SRC[ev.s] or "?"),
+				ev.s == "gone" and C.RED_DARK or C.BG_LIGHT, P and P.color or GOLD,
+				function() openPlayer(ev.u) end)
+		end
+		if #list > shown then
+			local wrap = Instance.new("Frame")
+			wrap.Size = UDim2.new(1, 0, 0, IS_MOBILE and 34 or 42)
+			wrap.BackgroundTransparency = 1
+			wrap.LayoutOrder = 100000
+			wrap.ZIndex = 11
+			wrap.Parent = body
+			local b = actionButton(wrap, { color = C.BG_LIGHT, strokeColor = C.BORDER_BRIGHT,
+				text = "⬇️ Voir plus (" .. (#list - shown) .. ")", textSize = IS_MOBILE and 12 or 14, zIndex = 12 })
+			b.MouseButton1Click:Connect(function() S.recentShown += 25 ; screen(false) end)
 		end
 	end
 
@@ -363,7 +431,7 @@ end)()
 	local previousOpenAction = openAction
 	screen = function(reset)
 		currentScreen = "multi"
-		if reset then S.tab = "sum" ; S.rows = nil end
+		if reset then S.tab = "sum" ; S.rows = nil ; S.recentShown = 25 end
 		local body = buildScreen("⚡ MULTIPLICATEURS", true, GOLD, nil, function()
 			S.rows = nil
 			loadSummary(false)

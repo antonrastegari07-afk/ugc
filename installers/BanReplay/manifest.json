@@ -1,0 +1,14 @@
+{
+  "id": "BanReplay",
+  "title": "🎬 Replay anti-triche (preuve avant ban) + lecteur admin",
+  "version": 1,
+  "marker": "[BanReplay v1]",
+  "targets": [
+    {"path": ["ServerScriptService", "anti fly/tp server"], "class": "Script", "edits": ["AC1","AC2","AC3","AC4"]},
+    {"path": ["ServerStorage", "AdminClientScripts.", "Admin client"], "class": "LocalScript", "edits": ["AD1"]}
+  ],
+  "creates": [
+    {"parent": ["ServerScriptService"], "name": "BanReplay", "class": "Script", "file": "BanReplay.server.lua"},
+    {"parent": ["StarterPlayer", "StarterPlayerScripts"], "name": "ReplayCamStream", "class": "LocalScript", "file": "ReplayCamStream.client.lua"}
+  ]
+}

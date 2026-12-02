@@ -1,42 +1,58 @@
-# 🛠️ Installeurs v101 (base : actual_version100.rbxl)
+# 🛠️ Installeurs v102 (base : actual_version100.rbxl)
 
-## Installation (2 minutes)
-1. Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v101.rbxmx`
-   → crée `ServerStorage ▸ INSTALLERS_v101` (des ModuleScripts qui ne tournent JAMAIS en jeu).
-2. Affichage ▸ **Barre de commande**. Pour chaque correctif : d'abord `"check"` (ne change rien), puis l'installation.
+## Mise en place
+1. Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v102.rbxmx`
+   (dossier `INSTALLERS_v102` : des ModuleScripts qui ne tournent JAMAIS en jeu).
+2. Arrête le test (Stop). Affichage ▸ **Barre de commande**.
+3. Pour chaque ligne : d'abord avec `("check")` (ne change rien), puis sans.
+4. Teste en Play, puis en serveur privé, **puis publie**.
 
+## ⚠️ Ordre conseillé (copie-colle une ligne à la fois)
 ```lua
-require(game.ServerStorage.INSTALLERS_v101.CheckpointFix)("check")
-require(game.ServerStorage.INSTALLERS_v101.CheckpointFix)()
-require(game.ServerStorage.INSTALLERS_v101.LockAim)("check")
-require(game.ServerStorage.INSTALLERS_v101.LockAim)()
-require(game.ServerStorage.INSTALLERS_v101.Multiplicateurs)("check")
-require(game.ServerStorage.INSTALLERS_v101.Multiplicateurs)()
+require(game.ServerStorage.INSTALLERS_v102.Multiplicateurs_MAJ2)()   -- SEULEMENT si tu as installé Multiplicateurs v1 (le 1er paquet)
+require(game.ServerStorage.INSTALLERS_v102.PointsSafety)()
+require(game.ServerStorage.INSTALLERS_v102.PvPWeaponFix)()
+require(game.ServerStorage.INSTALLERS_v102.LockAimBillboards)()      -- nécessite LockAim
+require(game.ServerStorage.INSTALLERS_v102.UGCTiles)()
+require(game.ServerStorage.INSTALLERS_v102.BanReplay)()
+require(game.ServerStorage.INSTALLERS_v102.AFKPowerSaver)()
+require(game.ServerStorage.INSTALLERS_v102.TimedPass)()
 ```
-Pour retirer : même ligne avec `("uninstall")`.
-
-3. Teste en Play, puis **publie**. Tu peux supprimer `INSTALLERS_v101` après (les copies d'origine restent dans `ServerStorage ▸ BACKUP_…`).
-
-## Garanties du moteur (`_Core`)
-- **Tout ou rien** : chaque changement est cherché à un endroit exact du script. Si un seul repère est introuvable ou en double (ton script a changé depuis la v100), rien n'est modifié et le message dit lequel.
-- **Copie d'origine** de chaque script modifié dans `ServerStorage ▸ BACKUP_<nom>_v1` (ne s'exécute pas).
-- **Relançable** (déjà installé → ne fait rien) et **désinstallable** (retire uniquement ce qui a été ajouté, tes autres modifs sont gardées).
-- Refuse de tourner pendant un test Play.
+Déjà installés avec le 1er paquet : `CheckpointFix`, `LockAim`, `Multiplicateurs` (relancer = « déjà installé »).
+Pour retirer : même ligne avec `("uninstall")`, **dans l'ordre inverse** de l'installation.
 
 ## Ce que chaque installeur modifie
-
-| Installeur | Scripts touchés | Nouveau |
+| Installeur | Scripts modifiés | Créés |
 |---|---|---|
-| `CheckpointFix` | `ServerScriptService ▸ checkpoints system` (11 changements), `ServerScriptService ▸ Admin server` (1 ligne) | — |
-| `LockAim` | `ReplicatedStorage ▸ WeaponSystem ▸ WeaponController` (14 changements) | — |
-| `Multiplicateurs` | `ServerStorage ▸ AdminClientScripts. ▸ Admin client` (1 bloc ajouté à la fin) | `ServerScriptService ▸ MultiplierRegistry` |
+| CheckpointFix | checkpoints system, Admin server | — |
+| LockAim | WeaponController | — |
+| LockAimBillboards | WeaponController | — |
+| Multiplicateurs (v2) | Admin client | MultiplierRegistry |
+| Multiplicateurs_MAJ2 | Admin client (v1 → v2) | — |
+| PointsSafety | time, Z New Process receip handler…, Admin server | PointsSafety (ModuleScript) |
+| PvPWeaponFix | tp1v1 new gestion | — |
+| UGCTiles | Admin client, Admin server, ugc redeems admin log | — |
+| BanReplay | anti fly/tp server, Admin client | BanReplay, ReplayCamStream |
+| AFKPowerSaver | — | AFKPowerSaver (LocalScript) |
+| TimedPass | Z New Process receip handler…, les 2 boutons x5/x10 du shop | TimedPasses, TimedPassClient |
 
-Chaque ajout est marqué dans le code : `[CPFix v1]`, `[LockAim v1]`, `[MultiReg v1]` (Ctrl+Shift+F pour les retrouver).
+Chaque ajout est marqué dans le code (`[PtsSafe v1]`, `[PvPDupFix v1]`, …) → Ctrl+Shift+F.
+
+## Réglages à faire
+- **TimedPass** : crée 2 Developer Products (« x5 Points — 30 days » 1599 R$, « x10 Points — 30 days » 3199 R$)
+  et colle leurs ID dans `ServerScriptService ▸ TimedPasses ▸ CONFIG.PRODUCTS`. Tant que c'est 0 : rien ne change.
+- **PointsSafety** : `PtsSafe.USE_V1_FALLBACK = true`. Mets `false` seulement si tu étais passé de
+  PlayerData_v1 à v2 EXPRÈS pour remettre tout le monde à zéro.
+
+## Garanties du moteur (`_Core`)
+- Tout ou rien : un seul repère introuvable / en double → aucun script touché, message clair.
+- Copie d'origine de chaque script modifié : `ServerStorage ▸ BACKUP_<nom>_v<version>`.
+- Relançable, désinstallable (retire uniquement ce qui a été ajouté).
 
 ## Vérifications faites avant livraison (sur la v100)
-- chaque repère trouvé exactement 1 fois ;
-- syntaxe Luau du script modifié valide ;
-- aucune variable non définie introduite ;
-- la désinstallation redonne le script d'origine **à l'octet près**.
+- chaque installeur seul : repères uniques, syntaxe Luau valide, aucune variable non définie,
+  désinstallation = script d'origine à l'octet près ;
+- les 10 installeurs ENSEMBLE dans l'ordre ci-dessus, puis désinstallés à l'envers : tout revient à l'identique.
+- ⚠️ Rien n'a pu être exécuté dans Roblox : teste en Play / serveur privé avant de publier.
 
 `build.py` refait toutes ces vérifications et régénère le `.rbxmx`.

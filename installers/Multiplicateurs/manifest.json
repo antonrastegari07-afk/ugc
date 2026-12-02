@@ -1,8 +1,8 @@
 {
   "id": "Multiplicateurs",
   "title": "⚡ Registre + section admin « Multiplicateurs »",
-  "version": 1,
-  "marker": "[MultiReg v1]",
+  "version": 2,
+  "marker": "[MultiReg v",
   "targets": [
     {"path": ["ServerStorage", "AdminClientScripts.", "Admin client"], "class": "LocalScript", "edits": ["01"]}
   ],

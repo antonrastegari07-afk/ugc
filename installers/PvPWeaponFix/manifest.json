@@ -1,0 +1,10 @@
+{
+  "id": "PvPWeaponFix",
+  "title": "🔫 Correctif armes dupliquées en PvP",
+  "version": 1,
+  "marker": "[PvPDupFix v1]",
+  "targets": [
+    {"path": ["ServerScriptService", "tp1v1 new gestion"], "class": "Script", "edits": ["01","02","03","04","05"]}
+  ],
+  "creates": []
+}

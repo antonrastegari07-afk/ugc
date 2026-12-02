@@ -1,0 +1,15 @@
+{
+  "id": "PointsSafety",
+  "title": "🛡️ Anti-perte de points (sauvegardes ratées, achats Robux, fermeture serveur, fiche manquante)",
+  "version": 1,
+  "marker": "[PtsSafe v1]",
+  "targets": [
+    {"path": ["ServerScriptService", "time"], "class": "Script",
+     "edits": ["T01","T02","T03","T04","T05","T06","T07","T08","T09","T10","T11"]},
+    {"path": ["ServerScriptService", "Z New Process receip handler time et dono (suite time )"], "class": "Script", "edits": ["R01"]},
+    {"path": ["ServerScriptService", "Admin server"], "class": "Script", "edits": ["A01"]}
+  ],
+  "creates": [
+    {"parent": ["ServerScriptService"], "name": "PointsSafety", "class": "ModuleScript", "file": "PointsSafety.lua"}
+  ]
+}

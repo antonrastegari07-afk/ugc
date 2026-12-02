@@ -1,0 +1,10 @@
+{
+  "id": "AFKPowerSaver",
+  "title": "💤 Mode AFK économie de batterie (retirable)",
+  "version": 1,
+  "marker": "[AFKSave v1]",
+  "targets": [],
+  "creates": [
+    {"parent": ["StarterPlayer", "StarterPlayerScripts"], "name": "AFKPowerSaver", "class": "LocalScript", "file": "AFKPowerSaver.client.lua"}
+  ]
+}
