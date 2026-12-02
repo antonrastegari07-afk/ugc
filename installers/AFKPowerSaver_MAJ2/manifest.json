@@ -1,0 +1,11 @@
+{
+  "id": "AFKPowerSaver_MAJ2",
+  "title": "💤 Mise à jour mode AFK v1 → v2 (écran épuré, pièces +X, reprise après rechargement)",
+  "version": 2,
+  "marker": "[AFKSave v2]",
+  "targets": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "AFKPowerSaver"], "class": "LocalScript", "edits": ["01"],
+     "testsource": "_frozen/AFKPowerSaver_v1/AFKPowerSaver.client.lua"}
+  ],
+  "creates": []
+}

@@ -1,45 +1,52 @@
 --════════════════════════════════════════════════════════════════════════════
--- 💤 AFK POWER SAVER — économie de batterie quand le joueur est AFK   [AFKSave v1]
+-- 💤 AFK POWER SAVER — économie de batterie quand le joueur est AFK   [AFKSave v2]
 --    📍 LocalScript dans StarterPlayer ▸ StarterPlayerScripts (créé par l'installeur)
---    Pour le retirer : require(...AFKPowerSaver)("uninstall") — ou supprime ce script.
 --
 --  100 % CÔTÉ CLIENT : rien n'est envoyé au serveur, rien n'est sauvegardé,
 --  aucun réglage du joueur n'est modifié (tout est remis EXACTEMENT comme avant).
 --
---  • Étape 1 (après 60 s sans rien toucher) : ombres + effets de lumière coupés.
---  • Étape 2 (après 120 s) : le monde 3D n'est plus dessiné du tout (le plus gros gain
---    de batterie) et un écran AFK s'affiche : points qui montent en direct, gain depuis
---    le début de l'AFK, multiplicateur, progression vers la prochaine UGC, temps AFK.
---  • Le premier toucher / mouvement / touche remet tout comme avant, instantanément.
---  • Jamais en arène, jamais si le perso est mort. Le rechargement AFK (14 min) marche pareil.
+--  • 60 s sans rien toucher  : ombres + effets de lumière coupés
+--  • 120 s sans rien toucher : le monde 3D n'est plus dessiné (gros gain de batterie)
+--    → écran AFK : « AFK MODE », ton perso, tes points (comme sur ton billboard,
+--      mis à jour en direct) et chaque seconde une pièce « +X » qui saute et rentre
+--      dans le nombre.
+--  • Rechargement AFK (téléport vers un nouveau serveur) : l'écran AFK revient TOUT DE SUITE.
+--  • Le premier toucher / mouvement / touche remet tout comme avant.
+--  • Jamais en arène, jamais si le perso est mort.
+--  Coupure en direct sans republier : workspace:SetAttribute("AFKPowerSaver", false)
 --════════════════════════════════════════════════════════════════════════════
 local Players          = game:GetService("Players")
 local RunService       = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Lighting         = game:GetService("Lighting")
 local TweenService     = game:GetService("TweenService")
-local RS               = game:GetService("ReplicatedStorage")
+local TeleportService  = game:GetService("TeleportService")
 
 local player = Players.LocalPlayer
 
 -- ⚙️ RÉGLAGES
 local CONFIG = {
-	STEP1_AFTER   = 60,     -- s d'inactivité → ombres / effets coupés
-	STEP2_AFTER   = 120,    -- s d'inactivité → rendu 3D coupé + écran AFK
-	MOBILE_ONLY   = true,   -- true = seulement téléphones / tablettes (false = aussi PC)
+	STEP1_AFTER  = 60,      -- s d'inactivité → ombres / effets coupés
+	STEP2_AFTER  = 120,     -- s d'inactivité → rendu 3D coupé + écran AFK
+	MOBILE_ONLY  = true,    -- true = seulement téléphones / tablettes (false = aussi PC)
+	COIN_ICON    = "rbxassetid://109902708234199",   -- ta pièce du billboard de points
+	POP_COIN     = "rbxassetid://100954340388528",   -- ta pièce de l'effet « coins »
+	GOLD         = Color3.fromRGB(255, 214, 74),
+	RESUME_WINDOW = 1200,   -- s : après un rechargement AFK, on revient direct en mode AFK
 }
 local IS_TOUCH = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
 if CONFIG.MOBILE_ONLY and not IS_TOUCH then return end
--- coupure en direct sans republier : workspace:SetAttribute("AFKPowerSaver", false)
 
-local UGC_PRICES = {}
-pcall(function()
-	local cfg = require(RS:WaitForChild("UGC_CONFIG", 10))
-	for _, it in ipairs(cfg.Items or {}) do
-		if tonumber(it.Price) then table.insert(UGC_PRICES, tonumber(it.Price)) end
-	end
-	table.sort(UGC_PRICES)
-end)
+-- même format que ton billboard : 1 775 264
+local function formatPoints(n)
+	n = math.floor(tonumber(n) or 0)
+	local s = tostring(n):reverse():gsub("(%d%d%d)", "%1 "):reverse()
+	if s:sub(1, 1) == " " then s = s:sub(2) end
+	return s
+end
+local function points()
+	return tonumber(player:GetAttribute("Points")) or 0
+end
 
 -- ── inactivité ───────────────────────────────────────────────────────────
 local lastInput = os.clock()
@@ -58,6 +65,11 @@ UserInputService.InputChanged:Connect(function(input)
 	end
 end)
 UserInputService.TouchStarted:Connect(active)
+
+-- mémoire « j'étais AFK » qui survit au téléport (rechargement AFK)
+local function rememberAfk(on)
+	pcall(function() TeleportService:SetTeleportSetting("AFKPowerSaverAt", on and os.time() or 0) end)
+end
 
 -- ── étape 1 : lumière (valeurs d'origine gardées, remises à l'identique) ───
 local saved = nil
@@ -82,38 +94,29 @@ local function lightOn()
 end
 
 -- ── étape 2 : écran AFK ───────────────────────────────────────────────────
-local gui, refs = nil, nil
-local function fmt(n)
-	n = tonumber(n) or 0
-	if n >= 1e9 then return string.format("%.2fB", n / 1e9) end
-	if n >= 1e6 then return string.format("%.2fM", n / 1e6) end
-	if n >= 1e3 then return string.format("%.1fK", n / 1e3) end
-	return tostring(math.floor(n))
-end
-local function dur(s)
-	s = math.max(0, math.floor(s))
-	local h, m = math.floor(s / 3600), math.floor((s % 3600) / 60)
-	if h > 0 then return string.format("%dh %02dmin", h, m) end
-	return string.format("%dmin %02ds", m, s % 60)
-end
-local function points()
-	local ls = player:FindFirstChild("leaderstats")
-	local p = ls and ls:FindFirstChild("Points")
-	return p and tonumber(p.Value) or tonumber(player:GetAttribute("Points")) or 0
-end
+local gui, numLabel, numScale, numBox, conns = nil, nil, nil, nil, {}
+local hiddenGuis = {}
 
-local function txt(parent, props)
+local function outline(inst, thick)
+	local s = Instance.new("UIStroke")
+	s.Color = Color3.new(0, 0, 0)
+	s.Thickness = thick or 3
+	s.LineJoinMode = Enum.LineJoinMode.Round
+	s.Parent = inst
+	return s
+end
+local function txt(parent, text, size, pos, color)
 	local l = Instance.new("TextLabel")
 	l.BackgroundTransparency = 1
 	l.Font = Enum.Font.FredokaOne
-	l.TextColor3 = props.color or Color3.new(1, 1, 1)
+	l.TextColor3 = color or Color3.new(1, 1, 1)
 	l.TextScaled = true
-	l.Text = props.text or ""
-	l.Size = props.size
-	l.Position = props.pos
-	l.AnchorPoint = props.anchor or Vector2.new(0.5, 0.5)
-	l.TextTransparency = props.alpha or 0
+	l.Text = text
+	l.Size = size
+	l.Position = pos
+	l.AnchorPoint = Vector2.new(0.5, 0.5)
 	l.Parent = parent
+	outline(l, 3)
 	return l
 end
 
@@ -132,86 +135,123 @@ local function buildScreen()
 	grad.Color = ColorSequence.new(Color3.fromRGB(26, 20, 52), Color3.fromRGB(8, 30, 40))
 	grad.Rotation = 35
 	grad.Parent = bg
-	-- halos qui dérivent lentement (2 tweens, quasi gratuit)
-	for i, col in ipairs({ Color3.fromRGB(120, 80, 255), Color3.fromRGB(40, 200, 170) }) do
-		local o = Instance.new("Frame")
-		o.Size = UDim2.fromScale(0.7, 0.7)
-		o.SizeConstraint = Enum.SizeConstraint.RelativeYY
-		o.AnchorPoint = Vector2.new(0.5, 0.5)
-		o.Position = UDim2.fromScale(i == 1 and 0.2 or 0.8, i == 1 and 0.25 or 0.75)
-		o.BackgroundColor3 = col
-		o.BackgroundTransparency = 0.85
-		o.BorderSizePixel = 0
-		o.Parent = bg
-		local c = Instance.new("UICorner") ; c.CornerRadius = UDim.new(1, 0) ; c.Parent = o
-		TweenService:Create(o, TweenInfo.new(14 + i * 3, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-			{ Position = UDim2.fromScale(i == 1 and 0.75 or 0.25, i == 1 and 0.7 or 0.3) }):Play()
-	end
-	-- ton avatar (image servie par Roblox, aucun rendu 3D)
+
+	txt(bg, "AFK MODE", UDim2.fromScale(0.7, 0.085), UDim2.fromScale(0.5, 0.1))
+
+	-- ton perso (image servie par Roblox, aucun rendu 3D)
 	local av = Instance.new("ImageLabel")
 	av.BackgroundTransparency = 1
 	av.Image = "rbxthumb://type=AvatarBust&id=" .. player.UserId .. "&w=420&h=420"
-	av.Size = UDim2.fromScale(0.34, 0.34)
+	av.Size = UDim2.fromScale(0.32, 0.32)
 	av.SizeConstraint = Enum.SizeConstraint.RelativeYY
 	av.AnchorPoint = Vector2.new(0.5, 0.5)
-	av.Position = UDim2.fromScale(0.5, 0.24)
+	av.Position = UDim2.fromScale(0.5, 0.33)
 	av.Parent = bg
 	TweenService:Create(av, TweenInfo.new(2.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-		{ Position = UDim2.fromScale(0.5, 0.215) }):Play()
-	txt(bg, { text = "💤 AFK MODE", size = UDim2.fromScale(0.6, 0.05), pos = UDim2.fromScale(0.5, 0.44),
-		color = Color3.fromRGB(190, 170, 255) })
-	local r = {}
-	r.points = txt(bg, { text = "", size = UDim2.fromScale(0.8, 0.09), pos = UDim2.fromScale(0.5, 0.53) })
-	r.gain = txt(bg, { text = "", size = UDim2.fromScale(0.8, 0.045), pos = UDim2.fromScale(0.5, 0.605),
-		color = Color3.fromRGB(110, 235, 150) })
-	r.rate = txt(bg, { text = "", size = UDim2.fromScale(0.8, 0.035), pos = UDim2.fromScale(0.5, 0.65),
-		color = Color3.fromRGB(255, 215, 90) })
-	-- barre vers la prochaine UGC
-	local bar = Instance.new("Frame")
-	bar.Size = UDim2.fromScale(0.62, 0.028)
-	bar.AnchorPoint = Vector2.new(0.5, 0.5)
-	bar.Position = UDim2.fromScale(0.5, 0.72)
-	bar.BackgroundColor3 = Color3.fromRGB(40, 40, 60)
-	bar.BorderSizePixel = 0
-	bar.Parent = bg
-	local bc = Instance.new("UICorner") ; bc.CornerRadius = UDim.new(1, 0) ; bc.Parent = bar
-	r.fill = Instance.new("Frame")
-	r.fill.Size = UDim2.fromScale(0, 1)
-	r.fill.BackgroundColor3 = Color3.fromRGB(255, 150, 220)
-	r.fill.BorderSizePixel = 0
-	r.fill.Parent = bar
-	local fc = Instance.new("UICorner") ; fc.CornerRadius = UDim.new(1, 0) ; fc.Parent = r.fill
-	r.ugc = txt(bg, { text = "", size = UDim2.fromScale(0.8, 0.032), pos = UDim2.fromScale(0.5, 0.765),
-		color = Color3.fromRGB(230, 230, 240) })
-	r.time = txt(bg, { text = "", size = UDim2.fromScale(0.8, 0.03), pos = UDim2.fromScale(0.5, 0.82),
-		color = Color3.fromRGB(160, 160, 185) })
-	r.hint = txt(bg, { text = "Touch the screen to come back", size = UDim2.fromScale(0.7, 0.032),
-		pos = UDim2.fromScale(0.5, 0.92), color = Color3.fromRGB(200, 200, 220) })
-	TweenService:Create(r.hint, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-		{ TextTransparency = 0.6 }):Play()
+		{ Position = UDim2.fromScale(0.5, 0.31) }):Play()
+
+	-- 🪙 tes points, au milieu
+	local box = Instance.new("Frame")
+	box.BackgroundTransparency = 1
+	box.AnchorPoint = Vector2.new(0.5, 0.5)
+	box.Position = UDim2.fromScale(0.5, 0.6)
+	box.Size = UDim2.fromScale(0.9, 0.12)
+	box.Parent = bg
+	local sc = Instance.new("UIScale") ; sc.Parent = box
+	local row = Instance.new("UIListLayout")
+	row.FillDirection = Enum.FillDirection.Horizontal
+	row.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	row.VerticalAlignment = Enum.VerticalAlignment.Center
+	row.Padding = UDim.new(0.015, 0)
+	row.Parent = box
+	local coin = Instance.new("ImageLabel")
+	coin.BackgroundTransparency = 1
+	coin.Image = CONFIG.COIN_ICON
+	coin.Size = UDim2.fromScale(1, 1)
+	coin.SizeConstraint = Enum.SizeConstraint.RelativeYY
+	coin.LayoutOrder = 1
+	coin.Parent = box
+	local n = Instance.new("TextLabel")
+	n.BackgroundTransparency = 1
+	n.Font = Enum.Font.FredokaOne
+	n.TextColor3 = Color3.new(1, 1, 1)
+	local vpY = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.Y or 600
+	n.TextSize = math.clamp(math.floor(vpY * 0.1), 28, 100)   -- taille fixe : le nombre garde sa place à côté de la pièce
+	n.AutomaticSize = Enum.AutomaticSize.X
+	n.Size = UDim2.fromScale(0, 1)
+	n.LayoutOrder = 2
+	n.Text = formatPoints(points())
+	n.Parent = box
+	outline(n, 4)
+
+	local hint = txt(bg, "Touch the screen to come back", UDim2.fromScale(0.9, 0.07), UDim2.fromScale(0.5, 0.88),
+		Color3.fromRGB(230, 230, 245))
+	local hs = Instance.new("UIScale") ; hs.Parent = hint
+	TweenService:Create(hs, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ Scale = 1.06 }):Play()
+
 	g.Parent = player:WaitForChild("PlayerGui")
-	return g, r
+	return g, n, sc, box
 end
 
-local afkStart, afkStartPts = 0, 0
-local function refresh()
-	if not refs then return end
-	local p = points()
-	local mult = tonumber(player:GetAttribute("PointsMultiplier")) or 1
-	refs.points.Text = "💎 " .. fmt(p)
-	refs.gain.Text = "+" .. fmt(math.max(0, p - afkStartPts)) .. " since you went AFK"
-	refs.rate.Text = string.format("⚡ x%s  ·  +%s / min", (mult % 1 == 0) and tostring(mult) or string.format("%.2f", mult), fmt(mult * 60))
-	local target
-	for _, price in ipairs(UGC_PRICES) do if price > p then target = price break end end
-	if target then
-		refs.fill.Size = UDim2.fromScale(math.clamp(p / target, 0, 1), 1)
-		local left = (target - p) / math.max(mult, 0.01)
-		refs.ugc.Text = string.format("Next UGC: %s / %s  ·  ~%s", fmt(p), fmt(target), dur(left))
-	else
-		refs.fill.Size = UDim2.fromScale(1, 1)
-		refs.ugc.Text = "🎽 You can claim a UGC right now!"
-	end
-	refs.time.Text = "AFK for " .. dur(os.clock() - afkStart)
+local function pulse()
+	if not numScale then return end
+	numScale.Scale = 1.12
+	TweenService:Create(numScale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+end
+
+-- 🪙 une pièce « +X » qui saute, puis rentre dans le nombre
+local function popCoin(amount)
+	if not gui or not numBox then return end
+	local root = gui:FindFirstChildOfClass("Frame")
+	if not root then return end
+	local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(800, 600)
+	local unit = math.clamp(vp.Y / 900, 0.6, 1.6)
+	local holder = Instance.new("Frame")
+	holder.BackgroundTransparency = 1
+	holder.AnchorPoint = Vector2.new(0.5, 0.5)
+	holder.Size = UDim2.fromOffset(160 * unit, 56 * unit)
+	local side = (math.random() < 0.5) and -1 or 1
+	holder.Position = UDim2.new(0.5 + side * (0.18 + math.random() * 0.12), 0, 0.6 + (math.random() - 0.5) * 0.16, 0)
+	holder.ZIndex = 20
+	holder.Parent = root
+	local s = Instance.new("UIScale") ; s.Scale = 0 ; s.Parent = holder
+	local c = Instance.new("ImageLabel")
+	c.BackgroundTransparency = 1
+	c.Image = CONFIG.POP_COIN
+	c.Size = UDim2.fromScale(1, 1)
+	c.SizeConstraint = Enum.SizeConstraint.RelativeYY
+	c.ZIndex = 21
+	c.Parent = holder
+	local t = Instance.new("TextLabel")
+	t.BackgroundTransparency = 1
+	t.Font = Enum.Font.FredokaOne
+	t.TextScaled = true
+	t.TextXAlignment = Enum.TextXAlignment.Left
+	t.TextColor3 = CONFIG.GOLD
+	t.Text = "+" .. formatPoints(amount)
+	t.Position = UDim2.new(0, 60 * unit, 0, 0)
+	t.Size = UDim2.new(1, -60 * unit, 1, 0)
+	t.ZIndex = 21
+	t.Parent = holder
+	local ts = outline(t, 3)
+	-- 1) pop cartoon
+	TweenService:Create(s, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	TweenService:Create(c, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Rotation = side * 15 }):Play()
+	task.delay(0.5, function()
+		if not holder.Parent then return end
+		-- 2) aspirée dans le nombre
+		local tw = TweenService:Create(holder, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+			{ Position = numBox.Position })
+		TweenService:Create(s, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0.3 }):Play()
+		TweenService:Create(t, TweenInfo.new(0.32), { TextTransparency = 1 }):Play()
+		TweenService:Create(ts, TweenInfo.new(0.32), { Transparency = 1 }):Play()
+		tw:Play()
+		tw.Completed:Connect(function()
+			holder:Destroy()
+			pulse()
+		end)
+	end)
 end
 
 local function canSleep()
@@ -222,11 +262,20 @@ local function canSleep()
 	return true
 end
 
+local lastTick = 0
 local function enterStage2()
 	stage = 2
-	afkStart, afkStartPts = os.clock() - CONFIG.STEP2_AFTER, points()
-	gui, refs = buildScreen()
-	refresh()
+	gui, numLabel, numScale, numBox = buildScreen()
+	lastTick = points()
+	-- le nombre suit l'attribut Points en direct, exactement comme le billboard
+	table.insert(conns, player:GetAttributeChangedSignal("Points"):Connect(function()
+		if numLabel then numLabel.Text = formatPoints(points()) end
+	end))
+	-- l'effet « coins » du jeu vise le billboard 3D (invisible ici) : caché le temps de l'AFK
+	local pg = player:FindFirstChildOfClass("PlayerGui")
+	local fx = pg and pg:FindFirstChild("CoinRewardGui")
+	if fx and fx:IsA("ScreenGui") and fx.Enabled then fx.Enabled = false ; hiddenGuis[fx] = true end
+	rememberAfk(true)
 	pcall(function() RunService:Set3dRenderingEnabled(false) end)
 end
 
@@ -235,11 +284,29 @@ wake = function()
 	stage = 0
 	pcall(function() RunService:Set3dRenderingEnabled(true) end)
 	lightOn()
+	for _, c in ipairs(conns) do c:Disconnect() end
+	conns = {}
+	for g in pairs(hiddenGuis) do if g.Parent then g.Enabled = true end end
+	hiddenGuis = {}
 	if gui then gui:Destroy() end
-	gui, refs = nil, nil
+	gui, numLabel, numScale, numBox = nil, nil, nil, nil
+	rememberAfk(false)
 end
 
--- boucle légère : 1 vérification par seconde
+-- 💤 arrivée après un rechargement AFK → on revient direct en mode AFK
+task.spawn(function()
+	local ok, at = pcall(function() return TeleportService:GetTeleportSetting("AFKPowerSaverAt") end)
+	at = ok and tonumber(at) or 0
+	if at <= 0 or os.time() - at > CONFIG.RESUME_WINDOW then return end
+	local t0 = os.clock()
+	while os.clock() - t0 < 60 and (player:GetAttribute("Points") == nil or not canSleep()) do task.wait(0.5) end
+	if stage == 0 and os.clock() - lastInput >= os.clock() - t0 - 0.5 and canSleep() then
+		lightOff()
+		enterStage2()
+	end
+end)
+
+-- boucle légère : 1 vérification par seconde (+ la pièce « +X » de la seconde)
 task.spawn(function()
 	while true do
 		task.wait(1)
@@ -253,10 +320,14 @@ task.spawn(function()
 		elseif stage == 1 and idle >= CONFIG.STEP2_AFTER and canSleep() then
 			enterStage2()
 		elseif stage == 2 then
-			refresh()
+			local p = points()
+			local gain = p - lastTick
+			lastTick = p
+			if gain > 0 then popCoin(gain) end
+			if math.random(1, 60) == 1 then rememberAfk(true) end   -- rafraîchit la mémoire anti-rechargement
 		end
 	end
 end)
 
--- sécurité : si le script est retiré / le joueur part, tout est remis comme avant
+-- sécurité : si le script est retiré, tout est remis comme avant
 script.Destroying:Connect(wake)
