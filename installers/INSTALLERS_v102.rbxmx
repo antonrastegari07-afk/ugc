@@ -3872,6 +3872,72 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX10">
 			<Properties>
+				<string name="Name">GiftSubscription_MAJ2</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🎁 Cadeau abonnement : nom clair « x5 Boost Points Subscription » partout (confirmation, cartes, annonces)  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.GiftSubscription_MAJ2)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.GiftSubscription_MAJ2)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.GiftSubscription_MAJ2)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "GiftSubscription_MAJ2", title = "🎁 Cadeau abonnement : nom clair « x5 Boost Points Subscription » partout (confirmation, cartes, annonces)",
+	version = 1, marker = "[GiftSub v2]",
+	targets = {
+		{ path = { "ReplicatedStorage", "GIFT_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- G1
+				find = [=[
+name = "x5 Points — 30 days",  mult = 5,]=],
+				replace = [=[
+name = "x5 Boost Points Subscription",  mult = 5,]=],
+			},
+			{ -- G2
+				find = [=[
+name = "x10 Points — 30 days", mult = 10,]=],
+				replace = [=[
+name = "x10 Boost Points Subscription", mult = 10,]=],
+			},
+			{ -- G3
+				find = [=[
+		return "x" .. item.mult .. " Points — 30 days"]=],
+				replace = [=[
+		return "x" .. item.mult .. " Boost Points Subscription" -- [GiftSub v2] bien clair : abonnement de boost]=],
+			},
+			{ -- G4
+				find = [=[
+if item.kind == "subscription" then return "1 month of x" .. item.mult .. " points · adds 30 days" end]=],
+				replace = [==[
+if item.kind == "subscription" then return "Subscription: x" .. item.mult .. " boost points for 1 month (30 days), added to their time left" end -- [GiftSub v2]]==],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "GiftingClient" }, class = "LocalScript", edits = {
+			{ -- C1
+				find = [=[
+color = COLORS.GREEN, textSize = IS_MOBILE and 18 or 23, wrapped = true,]=],
+				replace = [=[
+color = COLORS.GREEN, textSize = (item.kind ~= "subscription") and (IS_MOBILE and 18 or 23) or nil, wrapped = true, -- [GiftSub v2] nom long → taille auto]=],
+			},
+			{ -- C2
+				find = [=[
+				title = "x" .. item.mult .. " · 30 days",
+				sub = (owned and ownedReason(item)) or ("1 month of x" .. item.mult .. " points"),]=],
+				replace = [=[
+				title = "x" .. item.mult .. " Subscription", -- [GiftSub v2]
+				sub = (owned and ownedReason(item)) or ("x" .. item.mult .. " boost points · 30 days"),]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX11">
+			<Properties>
 				<string name="Name">LivePrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	💎 Prix exacts sur tous les boutons d'achat (vraie réduction Premium / prix régional du joueur)  —  installeur v102
@@ -4157,7 +4223,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX11">
+		<Item class="ModuleScript" referent="RBX12">
 			<Properties>
 				<string name="Name">LivePrices_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4330,7 +4396,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX12">
+		<Item class="ModuleScript" referent="RBX13">
 			<Properties>
 				<string name="Name">LivePrices_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4382,7 +4448,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX13">
+		<Item class="ModuleScript" referent="RBX14">
 			<Properties>
 				<string name="Name">LockAim</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4655,7 +4721,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX14">
+		<Item class="ModuleScript" referent="RBX15">
 			<Properties>
 				<string name="Name">LockAimBillboards</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4755,7 +4821,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX15">
+		<Item class="ModuleScript" referent="RBX16">
 			<Properties>
 				<string name="Name">Multiplicateurs</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5903,7 +5969,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX16">
+		<Item class="ModuleScript" referent="RBX17">
 			<Properties>
 				<string name="Name">Multiplicateurs_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8049,7 +8115,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX17">
+		<Item class="ModuleScript" referent="RBX18">
 			<Properties>
 				<string name="Name">PerfFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8166,7 +8232,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX18">
+		<Item class="ModuleScript" referent="RBX19">
 			<Properties>
 				<string name="Name">PlusPrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8238,7 +8304,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX19">
+		<Item class="ModuleScript" referent="RBX20">
 			<Properties>
 				<string name="Name">PointsSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8639,7 +8705,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX20">
+		<Item class="ModuleScript" referent="RBX21">
 			<Properties>
 				<string name="Name">PvPWeaponFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8816,7 +8882,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX21">
+		<Item class="ModuleScript" referent="RBX22">
 			<Properties>
 				<string name="Name">SubscriptionPopup</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9553,7 +9619,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX22">
+		<Item class="ModuleScript" referent="RBX23">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ4</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9683,7 +9749,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX23">
+		<Item class="ModuleScript" referent="RBX24">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ5</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9814,7 +9880,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX24">
+		<Item class="ModuleScript" referent="RBX25">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ6</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10173,7 +10239,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX25">
+		<Item class="ModuleScript" referent="RBX26">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ7</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10289,7 +10355,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX26">
+		<Item class="ModuleScript" referent="RBX27">
 			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10883,7 +10949,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX27">
+		<Item class="ModuleScript" referent="RBX28">
 			<Properties>
 				<string name="Name">TimedPass_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10972,7 +11038,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX28">
+		<Item class="ModuleScript" referent="RBX29">
 			<Properties>
 				<string name="Name">TimedPass_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11032,7 +11098,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX29">
+		<Item class="ModuleScript" referent="RBX30">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[

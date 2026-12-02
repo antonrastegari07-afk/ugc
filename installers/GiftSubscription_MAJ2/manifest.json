@@ -1,0 +1,12 @@
+{
+  "id": "GiftSubscription_MAJ2",
+  "title": "🎁 Cadeau abonnement : nom clair « x5 Boost Points Subscription » partout (confirmation, cartes, annonces)",
+  "version": 1,
+  "marker": "[GiftSub v2]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted15",
+  "targets": [
+    {"path": ["ReplicatedStorage", "GIFT_CONFIG"], "class": "ModuleScript", "edits": ["G1","G2","G3","G4"]},
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "GiftingClient"], "class": "LocalScript", "edits": ["C1","C2"]}
+  ],
+  "creates": []
+}
