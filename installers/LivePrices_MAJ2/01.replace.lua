@@ -1,1 +1,1 @@
-			local p = ok and info and require(game:GetService("ReplicatedStorage"):WaitForChild("PlusPrice")).fromInfo(info, id, kind) -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)
+			local p = ok and info and require(game:GetService("ReplicatedStorage"):WaitForChild("PlusPrice")).fromInfo(info, id, kind) -- 💎 [LivePrices v2] prix renvoyé par Roblox pour CE joueur (réduction Roblox Plus comprise)

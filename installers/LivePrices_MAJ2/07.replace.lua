@@ -1,0 +1,1 @@
+	local set = waiting[key .. "_labels"] or {}   -- 💎 [LivePrices v2] table NORMALE : une table « faible » (__mode k) perdait les boutons pendant que Roblox répondait → le prix arrivait mais aucun bouton n'était mis à jour (LA cause)

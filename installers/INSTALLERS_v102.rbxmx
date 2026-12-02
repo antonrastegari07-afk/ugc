@@ -4161,7 +4161,7 @@ return function(mode) return Core.run(SPEC, mode) end
 			<Properties>
 				<string name="Name">LivePrices_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
-	💎 Prix Roblox Plus sur TOUS les boutons (exact si Roblox l'envoie, sinon -10 % / -20 % calculé) + ligne de contrôle dans la console  —  installeur v102
+	💎 Prix Roblox Plus sur TOUS les boutons : même technique que l'abonnement (prix renvoyé par Roblox, ré-appliqué toutes les 2 s) + 1 ligne de contrôle par bouton dans la console  —  installeur v102
 
 	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
 		require(game.ServerStorage.INSTALLERS_v102.LivePrices_MAJ2)("check")      -- vérifie sans rien changer
@@ -4170,7 +4170,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]
 local Core = require(script.Parent._Core)
 local SPEC = {
-	id = "LivePrices_MAJ2", title = "💎 Prix Roblox Plus sur TOUS les boutons (exact si Roblox l'envoie, sinon -10 % / -20 % calculé) + ligne de contrôle dans la console",
+	id = "LivePrices_MAJ2", title = "💎 Prix Roblox Plus sur TOUS les boutons : même technique que l'abonnement (prix renvoyé par Roblox, ré-appliqué toutes les 2 s) + 1 ligne de contrôle par bouton dans la console",
 	version = 1, marker = "[LivePrices v2]",
 	targets = {
 		{ path = { "StarterPlayer", "StarterPlayerScripts", "LivePrices" }, class = "LocalScript", edits = {
@@ -4178,7 +4178,67 @@ local SPEC = {
 				find = [=[
 			local p = ok and info and tonumber(info.PriceInRobux)]=],
 				replace = [=[
-			local p = ok and info and require(game:GetService("ReplicatedStorage"):WaitForChild("PlusPrice")).fromInfo(info, id, kind) -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)]=],
+			local p = ok and info and require(game:GetService("ReplicatedStorage"):WaitForChild("PlusPrice")).fromInfo(info, id, kind) -- 💎 [LivePrices v2] prix renvoyé par Roblox pour CE joueur (réduction Roblox Plus comprise)]=],
+			},
+			{ -- 07
+				find = [=[
+	local set = waiting[key .. "_labels"] or setmetatable({}, { __mode = "k" })]=],
+				replace = [=[
+	local set = waiting[key .. "_labels"] or {}   -- 💎 [LivePrices v2] table NORMALE : une table « faible » (__mode k) perdait les boutons pendant que Roblox répondait → le prix arrivait mais aucun bouton n'était mis à jour (LA cause)]=],
+			},
+			{ -- 06
+				find = [=[
+playerGui.DescendantAdded:Connect(register)]=],
+				replace = [=[
+playerGui.DescendantAdded:Connect(register)
+
+-- 💎 [LivePrices v2] comme la fenêtre d'abonnement : le prix est RÉ-APPLIQUÉ toutes les 2 s
+--    (si un bouton est recréé, rechargé ou réécrit, il reprend le bon prix tout seul)
+--    + console : 1 ligne par bouton pour voir exactement ce que Roblox renvoie.
+local known = {}   -- table NORMALE (pas « faible » : voir plus haut), nettoyée quand un bouton disparaît
+local shownOnce = setmetatable({}, { __mode = "k" })
+local function track(d)
+	if d:IsA("TextLabel") and d:GetAttribute("LivePriceId") ~= nil then
+		known[d] = true
+		register(d)
+	end
+end
+for _, d in ipairs(playerGui:GetDescendants()) do track(d) end
+playerGui.DescendantAdded:Connect(track)
+task.spawn(function()
+	local n = 0
+	while true do
+		task.wait(2)
+		n += 1
+		if n % 8 == 0 then   -- toutes les 16 s : on revérifie qu'aucun bouton n'a été oublié
+			for _, d in ipairs(playerGui:GetDescendants()) do
+				if not known[d] then track(d) end
+			end
+		end
+		local count = 0
+		for label in pairs(known) do
+			if not label:IsDescendantOf(playerGui) then
+				known[label] = nil
+			else
+				count += 1
+				local id = tonumber(label:GetAttribute("LivePriceId"))
+				local kind = label:GetAttribute("LivePriceType")
+				local key = tostring(kind) .. tostring(id)
+				if cache[key] then
+					apply(label, cache[key])
+					if not shownOnce[label] then
+						shownOnce[label] = true
+						print(string.format("💎 [LivePrices] %s → %s %s : %s", label:GetFullName(), tostring(kind),
+							tostring(id), label.Text))
+					end
+				else
+					register(label)   -- pas encore de prix : on (re)demande
+				end
+			end
+		end
+		if n == 5 then print("💎 [LivePrices] " .. count .. " bouton(s) de prix suivis") end
+	end
+end)]=],
 			},
 		} },
 		{ path = { "StarterPlayer", "StarterPlayerScripts", "offers on screen" }, class = "LocalScript", edits = {
@@ -4186,7 +4246,7 @@ local SPEC = {
 				find = [=[
 				local p = ok and info and tonumber(info.PriceInRobux)]=],
 				replace = [=[
-				local p = ok and info and (function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, id, o.passId and "GamePass" or "Product") end end return tonumber(i.PriceInRobux) end)(info) -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)]=],
+				local p = ok and info and (function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, id, o.passId and "GamePass" or "Product") end end return tonumber(i.PriceInRobux) end)(info) -- 💎 [LivePrices v2] prix renvoyé par Roblox pour CE joueur (réduction Roblox Plus comprise)]=],
 			},
 		} },
 		{ path = { "StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup" }, class = "LocalScript", edits = {
@@ -4194,7 +4254,7 @@ local SPEC = {
 				find = [=[
 	local p = ok and pi and tonumber(pi.PriceInRobux) or nil]=],
 				replace = [=[
-	local p = ok and pi and (function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, id, infoType == Enum.InfoType.GamePass and "GamePass" or "Product") end end return tonumber(i.PriceInRobux) end)(pi) or nil -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)]=],
+	local p = ok and pi and (function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, id, infoType == Enum.InfoType.GamePass and "GamePass" or "Product") end end return tonumber(i.PriceInRobux) end)(pi) or nil -- 💎 [LivePrices v2] prix renvoyé par Roblox pour CE joueur (réduction Roblox Plus comprise)]=],
 			},
 		} },
 		{ path = { "StarterPlayer", "StarterPlayerScripts", "GiftingClient" }, class = "LocalScript", edits = {
@@ -4202,7 +4262,7 @@ local SPEC = {
 				find = [=[
 					applyPrice(pid, math.floor(info.PriceInRobux))]=],
 				replace = [=[
-					applyPrice(pid, math.floor((function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, pid, "Product") end end return tonumber(i.PriceInRobux) end)(info))) -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)]=],
+					applyPrice(pid, math.floor((function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, pid, "Product") end end return tonumber(i.PriceInRobux) end)(info))) -- 💎 [LivePrices v2] prix renvoyé par Roblox pour CE joueur (réduction Roblox Plus comprise)]=],
 			},
 		} },
 		{ path = { "StarterPlayer", "StarterPlayerScripts", "HalloweenEvent_Client" }, class = "LocalScript", edits = {
@@ -4210,7 +4270,7 @@ local SPEC = {
 				find = [=[
 				robuxPrice[pid] = tonumber(info.PriceInRobux)]=],
 				replace = [=[
-				robuxPrice[pid] = (function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, pid, "Product") end end return tonumber(i.PriceInRobux) end)(info) -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)]=],
+				robuxPrice[pid] = (function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, pid, "Product") end end return tonumber(i.PriceInRobux) end)(info) -- 💎 [LivePrices v2] prix renvoyé par Roblox pour CE joueur (réduction Roblox Plus comprise)]=],
 			},
 		} },
 		{ path = { "StarterPlayer", "StarterPlayerScripts", "ChristmasEvent_Client" }, class = "LocalScript", edits = {
@@ -4218,7 +4278,7 @@ local SPEC = {
 				find = [=[
 				robuxPrice[pid] = tonumber(info.PriceInRobux)]=],
 				replace = [=[
-				robuxPrice[pid] = (function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, pid, "Product") end end return tonumber(i.PriceInRobux) end)(info) -- 💎 [LivePrices v2] prix Roblox Plus du joueur (exact si Roblox l'envoie, sinon -10 %/-20 % calculé)]=],
+				robuxPrice[pid] = (function(i) local m = game:GetService("ReplicatedStorage"):FindFirstChild("PlusPrice") if m then local okM, P = pcall(require, m) if okM and P and P.fromInfo then return P.fromInfo(i, pid, "Product") end end return tonumber(i.PriceInRobux) end)(info) -- 💎 [LivePrices v2] prix renvoyé par Roblox pour CE joueur (réduction Roblox Plus comprise)]=],
 			},
 		} },
 	},
@@ -4226,88 +4286,41 @@ local SPEC = {
 		{ parent = { "ReplicatedStorage" }, name = "PlusPrice", class = "ModuleScript",
 			source = [=[
 --════════════════════════════════════════════════════════════════════════════
--- 💎 PLUS PRICE — le VRAI prix d'un pass / produit pour CE joueur   [LivePrices v2]
+-- 💎 PLUS PRICE — le prix que Roblox va VRAIMENT débiter à CE joueur   [LivePrices v2]
 --    📍 ModuleScript dans ReplicatedStorage (créé par l'installeur LivePrices_MAJ2)
 --
---  Utilisé par : LivePrices (tous les boutons d'achat), SubscriptionPopup, offers on screen,
+--  Même technique que la fenêtre d'abonnement (qui affiche bien 1280 au lieu de 1599) :
+--  on demande à Roblox, depuis le client, GetProductInfoAsync → PriceInRobux.
+--  En plus, si Roblox détaille la réduction (UserBasePriceInRobux / PriceDiscountDetails),
+--  on prend le plus bas des deux. AUCUN pourcentage inventé : uniquement ce que Roblox renvoie.
+--
+--  Utilisé par : LivePrices (tous les boutons), SubscriptionPopup, offers on screen,
 --  GiftingClient, HalloweenEvent_Client, ChristmasEvent_Client.
---
---  1) Roblox envoie lui-même la réduction (UserBasePriceInRobux / PriceDiscountDetails)
---     → on affiche SON prix, exact au Robux près.
---  2) Roblox ne l'envoie pas (c'est le cas en Studio : le serveur ET ton client recevaient
---     1280 pour l'abonnement x5, donc aucune réduction n'était appliquée nulle part)
---     ET le joueur a Roblox Plus → on calcule nous-mêmes :
---        -10 % les 2 premiers mois, -20 % à partir du 3e (règle officielle Roblox Plus).
---     Roblox ne donne la date de début de l'abonnement Plus QUE s'il a été pris dans CE jeu.
---     Sans cette date → -10 %, le minimum garanti : le prix affiché n'est JAMAIS plus bas
---     que ce que Roblox va vraiment débiter.
---  3) Pas de Roblox Plus → prix normal.
---
 --  Affichage SEULEMENT : le montant débité est toujours celui de la fenêtre d'achat Roblox.
 --════════════════════════════════════════════════════════════════════════════
-local Players = game:GetService("Players")
-local MPS     = game:GetService("MarketplaceService")
-
 local M = {}
-local player = Players.LocalPlayer
-local subInfo        -- nil = pas encore demandé · "wait" = en cours · table / false = réponse
 local said = {}
-
-local function hasPlus()
-	if not player then return false end
-	local ok, v = pcall(function() return player.HasRobloxSubscription end)
-	if ok and v == true then return true end
-	-- ancien nom (Premium) : même abonnement, gardé au cas où la propriété ci-dessus n'existe pas encore
-	local ok2, prem = pcall(function() return player.MembershipType == Enum.MembershipType.Premium end)
-	return ok2 and prem == true
-end
-M.hasPlus = hasPlus
-
--- pourcentage de réduction Roblox Plus du joueur : 0, 10 ou 20
-function M.plusPercent()
-	if not hasPlus() then return 0 end
-	if subInfo == nil then
-		subInfo = "wait"
-		local ok, d = pcall(function() return MPS:GetRobloxSubscriptionDetailsAsync(player) end)
-		subInfo = (ok and type(d) == "table") and d or false
-	end
-	local t0 = os.clock()
-	while subInfo == "wait" and os.clock() - t0 < 10 do task.wait(0.1) end
-	local st = type(subInfo) == "table" and subInfo.StartTime or nil
-	if typeof(st) == "DateTime" then
-		local a, b = st:ToUniversalTime(), DateTime.now():ToUniversalTime()
-		local months = (b.Year - a.Year) * 12 + (b.Month - a.Month) - ((b.Day < a.Day) and 1 or 0)
-		return months >= 2 and 20 or 10
-	end
-	return 10
-end
 
 -- info = réponse de MarketplaceService:GetProductInfoAsync → prix à afficher (nombre) ou nil
 function M.fromInfo(info, id, kind)
 	if type(info) ~= "table" then return nil end
 	local p = tonumber(info.PriceInRobux)
 	if not p then return nil end
-	local shown, how = p, nil
 	local base = tonumber(info.UserBasePriceInRobux)
 	local det = info.PriceDiscountDetails
-	if (base and p < base) or (type(det) == "table" and #det > 0) then
-		how = "réduction envoyée par Roblox (exact)"
-	else
-		local pct = M.plusPercent()
-		if pct > 0 and p > 0 and p <= 1000000 then
-			shown = p - math.floor(p * pct / 100)
-			how = "Roblox Plus -" .. pct .. " % (calculé)"
-		else
-			how = hasPlus() and "Roblox Plus, aucune réduction" or "pas de Roblox Plus"
-		end
+	local off = 0
+	if type(det) == "table" then
+		for _, d in ipairs(det) do off += tonumber(type(d) == "table" and d.AmountInRobux) or 0 end
 	end
-	local k = tostring(kind or "") .. tostring(id or info.ProductId or info.AssetId or "?")
+	if base and off > 0 and base - off > 0 and base - off < p then p = base - off end
+	local k = tostring(kind or "") .. tostring(id)
 	if not said[k] then
 		said[k] = true
-		print(string.format("💎 [PlusPrice] %s %s : %s R$ → affiché %d R$ (%s)", tostring(kind or "Product"),
-			tostring(id or info.ProductId or info.AssetId or "?"), tostring(info.PriceInRobux), shown, how))
+		print(string.format("💎 [PlusPrice] %s %s : Roblox dit %s R$ (base %s, réduction %s) → affiché %d R$",
+			tostring(kind or "Product"), tostring(id), tostring(info.PriceInRobux), tostring(info.UserBasePriceInRobux),
+			off > 0 and (off .. " R$") or "aucune", p))
 	end
-	return shown
+	return p
 end
 
 return M]=] },

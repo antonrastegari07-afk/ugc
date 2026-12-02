@@ -56,7 +56,7 @@ Pour retirer : même ligne avec `("uninstall")`, **dans l'ordre inverse** de l'i
 | PlusPrices | LivePrices, SubscriptionPopup, offers on screen, GiftingClient, HalloweenEvent_Client, ChristmasEvent_Client : GetProductInfo → GetProductInfoAsync | — |
 | TimedPass_MAJ2 | TimedPasses (ID produits 3738659058 / 3738659296 si encore à 0, possession du pass inconnue = abonnement à 0, réessais) | — |
 | TimedPass_MAJ3 | TimedPasses (ID 3738659058 / 3738659296 imposés, nom + prix affichés au démarrage) | — |
-| LivePrices_MAJ2 | LivePrices, offers on screen, SubscriptionPopup, GiftingClient, HalloweenEvent_Client, ChristmasEvent_Client : prix calculé par PlusPrice | PlusPrice (ModuleScript, ReplicatedStorage) |
+| LivePrices_MAJ2 | LivePrices (table « faible » qui perdait les boutons → corrigée, prix ré-appliqué toutes les 2 s, ligne console par bouton) ; offers on screen, SubscriptionPopup, GiftingClient, HalloweenEvent_Client, ChristmasEvent_Client : prix via PlusPrice | PlusPrice (ModuleScript, ReplicatedStorage) |
 | SubscriptionPopup_MAJ4 | SubscriptionPopup (icônes du jeu au lieu des emojis) | — |
 | BanReplay_MAJ2 | BanReplay (action « search »), Admin client (barre de recherche + périodes) | — |
 | GiftSubscription | GIFT_CONFIG (catégorie + 2 items à ID 0), GIFT system (livraison + contrôles), GiftingClient (écran SUBSCRIPTION), TimedPasses (_G.TimedPassGift) | — |
