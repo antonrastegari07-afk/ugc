@@ -1,0 +1,13 @@
+{
+  "id": "LivePrices",
+  "title": "💎 Prix exacts sur tous les boutons d'achat (vraie réduction Premium / prix régional du joueur)",
+  "version": 1,
+  "marker": "[LivePrices v1]",
+  "targets": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "offers on screen"], "class": "LocalScript", "edits": ["01", "02"]}
+  ],
+  "creates": [
+    {"parent": ["StarterPlayer", "StarterPlayerScripts"], "name": "LivePrices", "class": "LocalScript", "file": "LivePrices.client.lua"}
+  ],
+  "hook": "labels.hook.lua"
+}
