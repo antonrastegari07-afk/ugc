@@ -1,5 +1,5 @@
 --════════════════════════════════════════════════════════════════════════════
--- 💤 AFK POWER SAVER — économie de batterie quand le joueur est AFK   [AFKSave v2]
+-- 💤 AFK POWER SAVER — économie de batterie quand le joueur est AFK   [AFKSave v3]
 --    📍 LocalScript dans StarterPlayer ▸ StarterPlayerScripts (créé par l'installeur)
 --
 --  100 % CÔTÉ CLIENT : rien n'est envoyé au serveur, rien n'est sauvegardé,
@@ -33,16 +33,19 @@ local CONFIG = {
 	POP_COIN     = "rbxassetid://100954340388528",   -- ta pièce de l'effet « coins »
 	GOLD         = Color3.fromRGB(255, 214, 74),
 	RESUME_WINDOW = 1200,   -- s : après un rechargement AFK, on revient direct en mode AFK
+	SEP          = ",",     -- séparateur des milliers : 1,775,264 (mets "." pour 1.775.264)
+	COIN_HOLD    = 2.6,     -- s : une pièce « +X » reste visible avant de rentrer dans le nombre
 }
 local IS_TOUCH = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
 if CONFIG.MOBILE_ONLY and not IS_TOUCH then return end
 
--- même format que ton billboard : 1 775 264
+-- 1,775,264 (séparateur réglable dans CONFIG.SEP)
 local function formatPoints(n)
 	n = math.floor(tonumber(n) or 0)
-	local s = tostring(n):reverse():gsub("(%d%d%d)", "%1 "):reverse()
-	if s:sub(1, 1) == " " then s = s:sub(2) end
-	return s
+	local neg = n < 0
+	local s = tostring(math.abs(n)):reverse():gsub("(%d%d%d)", "%1" .. CONFIG.SEP):reverse()
+	if s:sub(1, #CONFIG.SEP) == CONFIG.SEP then s = s:sub(#CONFIG.SEP + 1) end
+	return (neg and "-" or "") .. s
 end
 local function points()
 	return tonumber(player:GetAttribute("Points")) or 0
@@ -186,9 +189,11 @@ local function buildScreen()
 
 	local hint = txt(bg, "Touch the screen to come back", UDim2.fromScale(0.9, 0.07), UDim2.fromScale(0.5, 0.88),
 		Color3.fromRGB(230, 230, 245))
-	local hs = Instance.new("UIScale") ; hs.Parent = hint
-	TweenService:Create(hs, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-		{ Scale = 1.06 }):Play()
+	-- clignote lentement (comme avant)
+	local blink = TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true)
+	TweenService:Create(hint, blink, { TextTransparency = 0.6 }):Play()
+	local hstroke = hint:FindFirstChildOfClass("UIStroke")
+	if hstroke then TweenService:Create(hstroke, blink, { Transparency = 0.6 }):Play() end
 
 	g.Parent = player:WaitForChild("PlayerGui")
 	return g, n, sc, box
@@ -200,7 +205,21 @@ local function pulse()
 	TweenService:Create(numScale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 end
 
--- 🪙 une pièce « +X » qui saute, puis rentre dans le nombre
+-- 🪙 une pièce « +X » qui saute, reste un moment (plusieurs à la fois), puis rentre dans le nombre
+-- places autour du nombre (jamais 2 pièces au même endroit)
+local SLOTS = {
+	Vector2.new(0.20, 0.50), Vector2.new(0.80, 0.50), Vector2.new(0.17, 0.70), Vector2.new(0.83, 0.70),
+	Vector2.new(0.33, 0.76), Vector2.new(0.67, 0.76), Vector2.new(0.30, 0.46), Vector2.new(0.70, 0.46),
+}
+local slotBusy = {}
+local function takeSlot()
+	local free = {}
+	for i = 1, #SLOTS do if not slotBusy[i] then table.insert(free, i) end end
+	if #free == 0 then return nil end
+	local i = free[math.random(1, #free)]
+	slotBusy[i] = true
+	return i
+end
 local function popCoin(amount)
 	if not gui or not numBox then return end
 	local root = gui:FindFirstChildOfClass("Frame")
@@ -211,8 +230,12 @@ local function popCoin(amount)
 	holder.BackgroundTransparency = 1
 	holder.AnchorPoint = Vector2.new(0.5, 0.5)
 	holder.Size = UDim2.fromOffset(160 * unit, 56 * unit)
-	local side = (math.random() < 0.5) and -1 or 1
-	holder.Position = UDim2.new(0.5 + side * (0.18 + math.random() * 0.12), 0, 0.6 + (math.random() - 0.5) * 0.16, 0)
+	local slot = takeSlot()
+	if not slot then holder:Destroy() ; pulse() ; return end   -- trop de pièces à l'écran : le nombre bouge quand même
+	local sp = SLOTS[slot]
+	local side = sp.X < 0.5 and -1 or 1
+	local x, y = sp.X + (math.random() - 0.5) * 0.04, sp.Y + (math.random() - 0.5) * 0.03
+	holder.Position = UDim2.fromScale(x, y)
 	holder.ZIndex = 20
 	holder.Parent = root
 	local s = Instance.new("UIScale") ; s.Scale = 0 ; s.Parent = holder
@@ -238,7 +261,11 @@ local function popCoin(amount)
 	-- 1) pop cartoon
 	TweenService:Create(s, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 	TweenService:Create(c, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Rotation = side * 15 }):Play()
-	task.delay(0.5, function()
+	-- petit flottement pendant l'attente
+	TweenService:Create(holder, TweenInfo.new(CONFIG.COIN_HOLD, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
+		{ Position = UDim2.fromScale(x, y - 0.025) }):Play()
+	task.delay(CONFIG.COIN_HOLD, function()
+		slotBusy[slot] = nil
 		if not holder.Parent then return end
 		-- 2) aspirée dans le nombre
 		local tw = TweenService:Create(holder, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.In),

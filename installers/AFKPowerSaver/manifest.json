@@ -1,7 +1,7 @@
 {
   "id": "AFKPowerSaver",
   "title": "💤 Mode AFK économie de batterie (retirable)",
-  "version": 2,
+  "version": 3,
   "marker": "[AFKSave v",
   "targets": [],
   "creates": [

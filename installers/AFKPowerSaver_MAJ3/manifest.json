@@ -1,0 +1,11 @@
+{
+  "id": "AFKPowerSaver_MAJ3",
+  "title": "💤 Mise à jour mode AFK v2 → v3 (texte qui clignote, pièces +X qui restent, 1,775,264)",
+  "version": 3,
+  "marker": "[AFKSave v3]",
+  "targets": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "AFKPowerSaver"], "class": "LocalScript", "edits": ["01"],
+     "testsource": "_frozen/AFKPowerSaver_v2/AFKPowerSaver.client.lua"}
+  ],
+  "creates": []
+}

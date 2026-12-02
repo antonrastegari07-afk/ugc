@@ -18,6 +18,7 @@ require(game.ServerStorage.INSTALLERS_v102.UGCTiles)()
 require(game.ServerStorage.INSTALLERS_v102.BanReplay)()
 require(game.ServerStorage.INSTALLERS_v102.AFKPowerSaver)()
 require(game.ServerStorage.INSTALLERS_v102.AFKPowerSaver_MAJ2)()     -- seulement si le mode AFK v1 est déjà installé
+require(game.ServerStorage.INSTALLERS_v102.AFKPowerSaver_MAJ3)()     -- après MAJ2 : v2 → v3
 require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup)()      -- après TimedPass, boutons « Subsciption » ajoutés dans le shop
 require(game.ServerStorage.INSTALLERS_v102.TimedPass_MAJ2)()         -- ID des produits Subsciption + jamais cumulé avec le pass (acheté/offert)
 require(game.ServerStorage.INSTALLERS_v102.TimedPass)()
@@ -42,6 +43,7 @@ Pour retirer : même ligne avec `("uninstall")`, **dans l'ordre inverse** de l'i
 | BanReplay | anti fly/tp server, Admin client | BanReplay, ReplayCamStream |
 | AFKPowerSaver | — | AFKPowerSaver (LocalScript, v2) |
 | AFKPowerSaver_MAJ2 | AFKPowerSaver v1 → v2 (écran épuré, pièces +X, reprise après rechargement AFK) | — |
+| AFKPowerSaver_MAJ3 | AFKPowerSaver v2 → v3 (clignotement, pièces +X qui restent 2,6 s, séparateur 1,775,264) | — |
 | SubscriptionPopup | TimedPassClient (plus de fenêtre de choix sur les boutons permanents) ; boutons Subsciption : scripts d'achat copiés désactivés + prix | SubscriptionPopup (LocalScript) |
 | TimedPass_MAJ2 | TimedPasses (ID produits 3738659058 / 3738659296 si encore à 0, possession du pass inconnue = abonnement à 0, réessais) | — |
 | TimedPass | Z New Process receip handler…, les 2 boutons x5/x10 du shop | TimedPasses, TimedPassClient |
