@@ -1,0 +1,1 @@
+local c = detCard(n(), st.active and (st.active - st.now < 3 * 86400 and Color3.fromRGB(225, 130, 25) or Color3.fromRGB(30, 150, 70)) or Color3.fromRGB(175, 45, 50)) -- [SubPopup v7] vert / orange (bientôt fini) / rouge (fini)
