@@ -1,0 +1,2 @@
+{"id":"Multiplicateurs_v1","title":"v1 (test)","version":1,"marker":"[MultiReg v1]",
+ "targets":[{"path":["ServerStorage","AdminClientScripts.","Admin client"],"class":"LocalScript","edits":["01"]}],"creates":[]}

@@ -145,6 +145,16 @@ local function load(p)
 		permOwned[uid] = c
 		if loaded[uid] then announce(uid, true) end
 	end)
+	-- 🛡️ au join, des dizaines de scripts lisent leurs données : on attend qu'il reste de la
+	--    marge (40 requêtes) pour ne jamais retarder le chargement / la sauvegarde des POINTS.
+	--    Pendant l'attente, l'abonnement compte 0 (jamais trop).
+	local t0 = os.clock()
+	while os.clock() - t0 < 90 and p.Parent do
+		local okB, bud = pcall(function() return DSS:GetRequestBudgetForRequestType(Enum.DataStoreRequestType.GetAsync) end)
+		if not okB or bud >= 40 then break end
+		task.wait(2)
+	end
+	if not p.Parent then return end
 	for attempt = 1, 5 do
 		local ok, d = pcall(function() return STORE:GetAsync("tp_" .. uid) end)
 		if ok then

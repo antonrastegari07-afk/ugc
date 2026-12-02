@@ -1,13 +1,44 @@
 {
   "id": "Multiplicateurs_MAJ2",
-  "title": "⚡ Mise à jour Multiplicateurs v1 → v2 (zéro requête DataStore par ligne)",
+  "title": "⚡ Mise à jour Multiplicateurs v1 → v2 (zéro requête par ligne + index réparti, budget protégé)",
   "version": 2,
   "marker": "[MultiReg v2]",
   "baseline": [
-    {"path": ["ServerStorage", "AdminClientScripts.", "Admin client"], "folder": "_frozen/Multiplicateurs_v1", "edits": ["01"]}
+    {
+      "path": [
+        "ServerStorage",
+        "AdminClientScripts.",
+        "Admin client"
+      ],
+      "folder": "_frozen/Multiplicateurs_v1",
+      "edits": [
+        "01"
+      ]
+    }
   ],
   "targets": [
-    {"path": ["ServerStorage", "AdminClientScripts.", "Admin client"], "class": "LocalScript", "edits": ["01"]}
+    {
+      "path": [
+        "ServerStorage",
+        "AdminClientScripts.",
+        "Admin client"
+      ],
+      "class": "LocalScript",
+      "edits": [
+        "01"
+      ]
+    },
+    {
+      "path": [
+        "ServerScriptService",
+        "MultiplierRegistry"
+      ],
+      "class": "Script",
+      "edits": [
+        "02"
+      ],
+      "testsource": "_frozen/MultiplierRegistry_v1/MultiplierRegistry.server.lua"
+    }
   ],
   "creates": []
 }

@@ -1,0 +1,12 @@
+{
+  "id": "AdminDataStoreGuard",
+  "title": "🛡️ Admin panel : ne vide plus jamais le budget DataStore des sauvegardes",
+  "version": 1,
+  "marker": "[DSGuard v1]",
+  "targets": [
+    {"path": ["ServerScriptService", "AdminRobuxSpender"], "class": "Script", "edits": ["S1","S2"]},
+    {"path": ["ServerScriptService", "PLAYER UGC STATS"], "class": "Script", "edits": ["U1"]},
+    {"path": ["ServerScriptService", "Admin server"], "class": "Script", "edits": ["A1"]}
+  ],
+  "creates": []
+}

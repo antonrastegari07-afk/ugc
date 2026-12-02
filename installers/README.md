@@ -10,6 +10,7 @@
 ## ⚠️ Ordre conseillé (copie-colle une ligne à la fois)
 ```lua
 require(game.ServerStorage.INSTALLERS_v102.Multiplicateurs_MAJ2)()   -- SEULEMENT si tu as installé Multiplicateurs v1 (le 1er paquet)
+require(game.ServerStorage.INSTALLERS_v102.AdminDataStoreGuard)()
 require(game.ServerStorage.INSTALLERS_v102.PointsSafety)()
 require(game.ServerStorage.INSTALLERS_v102.PvPWeaponFix)()
 require(game.ServerStorage.INSTALLERS_v102.LockAimBillboards)()      -- nécessite LockAim
@@ -28,7 +29,8 @@ Pour retirer : même ligne avec `("uninstall")`, **dans l'ordre inverse** de l'i
 | LockAim | WeaponController | — |
 | LockAimBillboards | WeaponController | — |
 | Multiplicateurs (v2) | Admin client | MultiplierRegistry |
-| Multiplicateurs_MAJ2 | Admin client (v1 → v2) | — |
+| Multiplicateurs_MAJ2 | Admin client + MultiplierRegistry (v1 → v2) | — |
+| AdminDataStoreGuard | AdminRobuxSpender, PLAYER UGC STATS, Admin server | — |
 | PointsSafety | time, Z New Process receip handler…, Admin server | PointsSafety (ModuleScript) |
 | PvPWeaponFix | tp1v1 new gestion | — |
 | UGCTiles | Admin client, Admin server, ugc redeems admin log | — |
@@ -52,7 +54,8 @@ Chaque ajout est marqué dans le code (`[PtsSafe v1]`, `[PvPDupFix v1]`, …) �
 ## Vérifications faites avant livraison (sur la v100)
 - chaque installeur seul : repères uniques, syntaxe Luau valide, aucune variable non définie,
   désinstallation = script d'origine à l'octet près ;
-- les 10 installeurs ENSEMBLE dans l'ordre ci-dessus, puis désinstallés à l'envers : tout revient à l'identique.
+- tous les installeurs ENSEMBLE (installation neuve, ET cas « v1 déjà installé → MAJ2 → le reste »),
+  puis désinstallés à l'envers : tout revient à l'identique.
 - ⚠️ Rien n'a pu être exécuté dans Roblox : teste en Play / serveur privé avant de publier.
 
 `build.py` refait toutes ces vérifications et régénère le `.rbxmx`.

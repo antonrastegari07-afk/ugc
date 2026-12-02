@@ -89,6 +89,10 @@ function PtsSafe.peek(userId)
 	return nil, false
 end
 
+function PtsSafe.clear(userId)
+	pcall(function() PENDING:RemoveAsync(tostring(userId)) end)
+end
+
 -- Au chargement : la copie de secours est-elle PLUS RÉCENTE que la sauvegarde lue ?
 -- Renvoie la valeur à utiliser, ou nil (garder la sauvegarde normale).
 function PtsSafe.newerThan(userId, savedAt, current)
@@ -103,8 +107,7 @@ end
 -- Joueur SANS fiche PlayerData_v2 : avant de le traiter comme nouveau (0 point),
 -- on cherche une trace fiable de ses points. Renvoie (points|nil, échecDeLecture)
 function PtsSafe.recoverMissing(userId)
-	local pend, err = PtsSafe.peek(userId)
-	if err then return nil, true end
+	local pend = PtsSafe.peek(userId)   -- MemoryStore indisponible → on continue sans (jamais bloquant)
 	if pend then
 		PtsSafe.log(userId, "recovered_missing_pending", { to = pend.p, why = pend.w })
 		return pend.p, false

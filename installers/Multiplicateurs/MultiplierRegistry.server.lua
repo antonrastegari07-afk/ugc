@@ -1,5 +1,5 @@
 --════════════════════════════════════════════════════════════════════════════
--- ⚡ MULTIPLIER REGISTRY — qui possède quels multiplicateurs   [MultiReg v1]
+-- ⚡ MULTIPLIER REGISTRY — qui possède quels multiplicateurs   [MultiReg v2]
 --    📍 Script (serveur) dans ServerScriptService. Créé par l'installeur.
 --
 --  POURQUOI : Roblox ne donne AUCUNE liste des propriétaires d'un gamepass.
@@ -23,6 +23,9 @@
 --  COÛT (aucun lag) : 1 lecture/écriture DataStore par joueur et par session,
 --  jamais au même moment (file d'attente espacée). Le rattrapage n'utilise que
 --  le budget DataStore LIBRE (les sauvegardes des joueurs passent toujours avant).
+--  v2 : l'index est réparti sur 32 clés et chaque serveur y écrit au plus 1 fois
+--  par minute (groupé) → jamais de « clé trop sollicitée » même avec 500 serveurs.
+--  Toutes les lectures / écritures gardent une RÉSERVE de budget pour les sauvegardes.
 --  🧪 STUDIO : lecture seule.
 --════════════════════════════════════════════════════════════════════════════
 
@@ -52,8 +55,9 @@ for _, p in ipairs(PASSES) do BY_KEY[p.key] = p ; BY_ID[p.id] = p ; if p.mult th
 
 local REG         = DSS:GetDataStore("MultiplierRegistry_v1")
 local ENGAGE      = DSS:GetDataStore("EngageUsers_v1")   -- LU seulement (liste des joueurs connus, script STATS)
-local PAGE_MAX    = 1000      -- joueurs par page d'index
+local SHARDS      = 32        -- ⚠️ ne jamais changer après la mise en ligne
 local RECENT_MAX  = 200
+local RESERVE     = 40        -- requêtes DataStore toujours laissées aux sauvegardes des joueurs
 local RECOUNT_EVERY = 1800
 local CHECK_DELAY = 20        -- s après le join avant de vérifier (le jeu charge d'abord)
 local CHECK_SPACING = 0.6     -- s entre 2 vérifications (tous joueurs confondus)
@@ -67,6 +71,15 @@ local function budget()
 			DSS:GetRequestBudgetForRequestType(Enum.DataStoreRequestType.GetAsync))
 	end)
 	return ok and b or 0
+end
+-- attend que le budget dépasse la réserve (max `maxWait` s). Renvoie false si toujours trop bas.
+local function waitBudget(extra, maxWait)
+	local t0 = os.clock()
+	while budget() < RESERVE + (extra or 0) do
+		if os.clock() - t0 > (maxWait or 30) then return false end
+		task.wait(1)
+	end
+	return true
 end
 
 local function ownsPass(uid, id)
@@ -89,59 +102,70 @@ local function entryOf(uid, rec)
 	return { m = rec.m or 0, t = rec.fs, tl = rec.tl, n = rec.n, d = rec.d, s = src }
 end
 
+-- Écritures GROUPÉES : chaque serveur garde en mémoire ce qui a changé et l'écrit
+-- au plus une fois par minute, une clé par groupe (32 groupes).
+local pendingIx, pendingRecent = {}, {}
 local function writeIndex(uid, rec)
 	if READ_ONLY then return end
-	local key = tostring(uid)
-	local page = tonumber(rec.ix)
-	if not page then
-		-- réserve une place dans la page courante
-		pcall(function()
-			REG:UpdateAsync("ix_meta", function(old)
-				old = type(old) == "table" and old or { cur = 1, cnt = 0 }
-				old.cur, old.cnt = tonumber(old.cur) or 1, (tonumber(old.cnt) or 0) + 1
-				if old.cnt > PAGE_MAX then old.cur += 1 ; old.cnt = 1 end
-				page = old.cur
-				return old
-			end)
-		end)
-		if not page then return end
-		-- mémorise la page dans la fiche (pour les mises à jour suivantes)
-		pcall(function()
-			REG:UpdateAsync("u_" .. uid, function(old)
-				if type(old) ~= "table" then return nil end
-				if tonumber(old.ix) then page = tonumber(old.ix) ; return nil end   -- un autre serveur l'a déjà rangé
-				old.ix = page
-				return old
-			end)
-		end)
-	end
-	local entry = entryOf(uid, rec)
-	pcall(function()
-		REG:UpdateAsync("ix_" .. page, function(old)
-			old = type(old) == "table" and old or { e = {} }
-			old.e = type(old.e) == "table" and old.e or {}
-			local prev = old.e[key]
-			if type(prev) == "table" and (tonumber(prev.tl) or 0) > (tonumber(entry.tl) or 0) then
-				return nil   -- une version plus récente est déjà là
-			end
-			old.e[key] = entry
-			return old
-		end)
-	end)
+	local k = uid % SHARDS
+	pendingIx[k] = pendingIx[k] or {}
+	pendingIx[k][tostring(uid)] = entryOf(uid, rec)
 end
-
 local function pushRecent(ev)
 	if READ_ONLY then return end
-	pcall(function()
-		REG:UpdateAsync("recent", function(old)
-			old = type(old) == "table" and old or { l = {} }
-			old.l = type(old.l) == "table" and old.l or {}
-			table.insert(old.l, 1, ev)
-			while #old.l > RECENT_MAX do table.remove(old.l) end
-			return old
-		end)
-	end)
+	table.insert(pendingRecent, ev)
+	while #pendingRecent > RECENT_MAX do table.remove(pendingRecent, 1) end
 end
+local function flushIndex(final)
+	for k, entries in pairs(pendingIx) do
+		if not waitBudget(10, final and 2 or 20) then return end
+		pendingIx[k] = nil
+		local ok = pcall(function()
+			REG:UpdateAsync("ixs_" .. k, function(old)
+				old = type(old) == "table" and old or { e = {} }
+				old.e = type(old.e) == "table" and old.e or {}
+				for key, entry in pairs(entries) do
+					local prev = old.e[key]
+					if not (type(prev) == "table" and (tonumber(prev.tl) or 0) > (tonumber(entry.tl) or 0)) then
+						old.e[key] = entry
+					end
+				end
+				return old
+			end)
+		end)
+		if not ok then   -- on remet en attente (sans écraser plus récent)
+			pendingIx[k] = pendingIx[k] or {}
+			for key, entry in pairs(entries) do
+				if not pendingIx[k][key] then pendingIx[k][key] = entry end
+			end
+		end
+		if not final then task.wait(0.5) end
+	end
+	if #pendingRecent > 0 and waitBudget(10, final and 2 or 20) then
+		local batch = pendingRecent
+		pendingRecent = {}
+		local ok = pcall(function()
+			REG:UpdateAsync("recent", function(old)
+				old = type(old) == "table" and old or { l = {} }
+				old.l = type(old.l) == "table" and old.l or {}
+				for _, ev in ipairs(batch) do table.insert(old.l, 1, ev) end
+				while #old.l > RECENT_MAX do table.remove(old.l) end
+				return old
+			end)
+		end)
+		if not ok then for _, ev in ipairs(batch) do table.insert(pendingRecent, ev) end end
+	end
+end
+task.spawn(function()
+	task.wait(math.random(0, 30))      -- les serveurs ne flushent pas tous à la même seconde
+	while true do
+		task.wait(60 + math.random(0, 15))
+		pcall(flushIndex, false)
+	end
+end)
+game:BindToClose(function()
+	if not READ_ONLY then pcall(flushIndex, true) end
+end)
 
 --════════════════════════════════════════════════════════════
 -- ✍️ ENREGISTRER UNE OBSERVATION
@@ -266,7 +290,7 @@ local function runQueue()
 		queued[uid] = nil
 		local p = Players:GetPlayerByUserId(uid)
 		if p then
-			while budget() < 10 do task.wait(2) end
+			while budget() < RESERVE do task.wait(2) end
 			local obs = observeFull(uid, "site", p.Name, p.DisplayName)
 			commit(uid, obs)
 		end
@@ -340,28 +364,40 @@ local pageCache = { at = -1e9, list = nil }
 
 local function readAllEntries(force)
 	if not force and pageCache.list and os.clock() - pageCache.at < 120 then return pageCache.list end
-	local okM, meta = pcall(function() return REG:GetAsync("ix_meta") end)
-	if not okM then return pageCache.list end
-	local cur = (type(meta) == "table" and tonumber(meta.cur)) or 0
 	local byUid = {}
-	for i = 1, cur do
-		local okP, page
-		for attempt = 1, 3 do
-			okP, page = pcall(function() return REG:GetAsync("ix_" .. i) end)
-			if okP then break end
-			task.wait(attempt)
-		end
-		if not okP then return pageCache.list end   -- lecture incomplète : on garde l'ancien résultat
+	local function merge(page)
 		if type(page) == "table" and type(page.e) == "table" then
 			for k, e in pairs(page.e) do
 				local prev = byUid[k]
-				if not prev or (tonumber(e.tl) or 0) >= (tonumber(prev.tl) or 0) then
+				if type(e) == "table" and (not prev or (tonumber(e.tl) or 0) >= (tonumber(prev.tl) or 0)) then
 					e.u = tonumber(k)
 					byUid[k] = e
 				end
 			end
 		end
-		task.wait(0.2)   -- étalé : aucun pic de charge sur le serveur
+	end
+	local function get(key)
+		if not waitBudget(5, 15) then return false end
+		for attempt = 1, 3 do
+			local ok, v = pcall(function() return REG:GetAsync(key) end)
+			if ok then return true, v end
+			task.wait(attempt)
+		end
+		return false
+	end
+	for k = 0, SHARDS - 1 do
+		local ok, page = get("ixs_" .. k)
+		if not ok then return pageCache.list end   -- lecture incomplète : on garde l'ancien résultat
+		merge(page)
+		task.wait(0.15)   -- étalé : aucun pic
+	end
+	-- anciennes pages v1 (si la v1 a tourné en ligne)
+	local okM, meta = get("ix_meta")
+	local cur = okM and type(meta) == "table" and tonumber(meta.cur) or 0
+	for i = 1, cur do
+		local ok, page = get("ix_" .. i)
+		if ok then merge(page) end
+		task.wait(0.15)
 	end
 	local list = {}
 	for _, e in pairs(byUid) do table.insert(list, e) end
@@ -449,10 +485,10 @@ local function runBackfill()
 		local okC, page = pcall(function() return pages:GetCurrentPage() end)
 		if not okC then return end
 		for _, k in ipairs(page) do
-			while budget() < 25 do task.wait(3) end
+			while budget() < RESERVE + 30 do task.wait(3) end   -- seulement avec beaucoup de budget libre
 			pcall(backfillOne, k.KeyName)
 			seen += 1
-			task.wait(2.5)
+			task.wait(4)
 		end
 		if pages.IsFinished then
 			pcall(function() REG:SetAsync("bf", { done = true, n = seen, at = now() }) end)
@@ -504,6 +540,7 @@ end)
 
 local snapCache = { at = -1e9, v = nil }
 local recentCache = { at = -1e9, v = nil }
+local bfCache = { at = -1e9, v = nil }
 
 fn.OnServerInvoke = function(player, action, a)
 	if not player or not ADMIN[player.UserId] then return { ok = false, msg = "non admin" } end
@@ -511,17 +548,22 @@ fn.OnServerInvoke = function(player, action, a)
 
 	if action == "summary" then
 		if not rl(player.UserId, "s", 1) then return { ok = false, msg = "trop rapide" } end
-		if not snapCache.v or os.clock() - snapCache.at > 30 then
+		if (not snapCache.v or os.clock() - snapCache.at > 30) and budget() >= RESERVE then
 			local okS, s = pcall(function() return REG:GetAsync("snap") end)
 			if okS then snapCache.v, snapCache.at = s, os.clock() end
 		end
-		if not recentCache.v or os.clock() - recentCache.at > 20 then
+		if (not recentCache.v or os.clock() - recentCache.at > 20) and budget() >= RESERVE then
 			local okR, r = pcall(function() return REG:GetAsync("recent") end)
 			if okR then recentCache.v, recentCache.at = r, os.clock() end
 		end
-		local okB, bf = pcall(function() return REG:GetAsync("bf") end)
+		if not bfCache.v or os.clock() - bfCache.at > 60 then
+			if budget() >= RESERVE then
+				local okB, bf = pcall(function() return REG:GetAsync("bf") end)
+				if okB then bfCache.v, bfCache.at = bf, os.clock() end
+			end
+		end
 		return { ok = true, snap = snapCache.v, recent = recentCache.v and recentCache.v.l or {},
-			bf = okB and bf or nil, studio = READ_ONLY }
+			bf = bfCache.v, studio = READ_ONLY }
 
 	elseif action == "recount" then
 		if not rl(player.UserId, "r", 60) then return { ok = false, msg = "1 recomptage par minute maximum" } end
