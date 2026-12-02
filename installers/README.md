@@ -18,6 +18,7 @@ require(game.ServerStorage.INSTALLERS_v102.UGCTiles)()
 require(game.ServerStorage.INSTALLERS_v102.BanReplay)()
 require(game.ServerStorage.INSTALLERS_v102.AFKPowerSaver)()
 require(game.ServerStorage.INSTALLERS_v102.AFKPowerSaver_MAJ2)()     -- seulement si le mode AFK v1 est déjà installé
+require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup)()      -- après TimedPass, boutons « Subsciption » ajoutés dans le shop
 require(game.ServerStorage.INSTALLERS_v102.TimedPass)()
 require(game.ServerStorage.INSTALLERS_v102.PerfFix)()                -- après LockAimBillboards et Multiplicateurs (v2)
 ```
@@ -40,6 +41,7 @@ Pour retirer : même ligne avec `("uninstall")`, **dans l'ordre inverse** de l'i
 | BanReplay | anti fly/tp server, Admin client | BanReplay, ReplayCamStream |
 | AFKPowerSaver | — | AFKPowerSaver (LocalScript, v2) |
 | AFKPowerSaver_MAJ2 | AFKPowerSaver v1 → v2 (écran épuré, pièces +X, reprise après rechargement AFK) | — |
+| SubscriptionPopup | TimedPassClient (plus de fenêtre de choix sur les boutons permanents) ; boutons Subsciption : scripts d'achat copiés désactivés + prix | SubscriptionPopup (LocalScript) |
 | TimedPass | Z New Process receip handler…, les 2 boutons x5/x10 du shop | TimedPasses, TimedPassClient |
 
 Chaque ajout est marqué dans le code (`[PtsSafe v1]`, `[PvPDupFix v1]`, …) → Ctrl+Shift+F.

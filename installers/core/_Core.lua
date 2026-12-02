@@ -147,6 +147,14 @@ local function prepare(spec, reverse)
 		if mine then installed += 1 else missing += 1 end
 		table.insert(plan, { create = c, parent = parent, existing = existing })
 	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
 	return plan, nil, installed, missing
 end
 
@@ -194,6 +202,7 @@ local function install(spec, dry)
 		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
 		for _, p in ipairs(plan) do
 			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
 			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
 		end
 		return true
@@ -241,6 +250,13 @@ local function install(spec, dry)
 			inst.Parent = p.parent
 		end
 	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
 	endRec(rec, spec.id)
 
 	line()
@@ -248,6 +264,8 @@ local function install(spec, dry)
 	for _, p in ipairs(plan) do
 		if p.create then
 			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
 		elseif not p.skip then
 			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
 		end
@@ -281,6 +299,10 @@ local function uninstall(spec)
 		elseif p.create and p.existing then
 			p.existing.Parent = nil
 			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
 		end
 	end
 	endRec(rec, spec.id .. " uninstall")

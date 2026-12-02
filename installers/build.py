@@ -65,6 +65,8 @@ def load(folder):
             assert m["marker"] in "".join(x["replace"] for x in t["edits"]), "marker missing in replaces"
     for c in m.get("creates", []):
         c["source"] = rd(os.path.join(folder, c["file"]))
+    if m.get("hook"):
+        m["hook_source"] = rd(os.path.join(folder, m["hook"]))
     return m
 
 def test(m, extracted, outdir):
@@ -98,6 +100,13 @@ def test(m, extracted, outdir):
         empty = os.path.join(outdir, "_empty.lua"); open(empty, "w").write("")
         ok = syntax_ok(op) and globals_ok(empty, op)
         print(f"   {'✅' if ok else '❌'} new {c['class']} {c['name']}: syntax {'OK' if ok else 'FAIL'}")
+        if not ok: raise SystemExit(1)
+    if m.get("hook_source"):
+        op = os.path.join(outdir, m["id"] + "__hook.lua")
+        open(op, "w", encoding="utf-8").write(m["hook_source"])
+        empty = os.path.join(outdir, "_empty.lua"); open(empty, "w").write("")
+        ok = syntax_ok(op) and globals_ok(empty, op)
+        print(f"   {'✅' if ok else '❌'} hook {m['hook']}: syntax {'OK' if ok else 'FAIL'}")
         if not ok: raise SystemExit(1)
 
 def lua_list(xs):
@@ -137,6 +146,8 @@ def module_source(m):
         o.append(f"\t\t{{ parent = {lua_list(c['parent'])}, name = {json.dumps(c['name'], ensure_ascii=False)}, class = {json.dumps(c['class'])},")
         o.append("\t\t\tsource = " + long_str(c["source"]) + " },")
     o.append("\t},")
+    if m.get("hook_source"):
+        o.append("\thook = (function()\n" + m["hook_source"] + "\nend)(),")
     o.append("}")
     o.append("return function(mode) return Core.run(SPEC, mode) end")
     return "\n".join(o) + "\n"
