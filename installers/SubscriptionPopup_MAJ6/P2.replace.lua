@@ -1,0 +1,1 @@
+new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 6) }, list) -- [SubPopup v6] marge en haut : le contour de la carte verte n'est plus coupé

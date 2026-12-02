@@ -1,0 +1,22 @@
+{
+  "id": "SubscriptionPopup_MAJ6",
+  "title": "🧾 « MY SUBSCRIPTION » (paiements, date de fin, +1 mois) + liste descendue + badge SUB x5 / x10 sur le profil",
+  "version": 1,
+  "marker": "[SubPopup v6]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted15",
+  "baseline": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup"], "folder": "SubscriptionPopup_MAJ5",
+     "edits": ["01","02","03","04","05"]}
+  ],
+  "targets": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup"], "class": "LocalScript",
+     "edits": ["P1","P2","P3","P4","P5","P6"]},
+    {"path": ["ServerScriptService", "TimedPasses"], "class": "Script",
+     "edits": ["T1","T2","T3","T4","T5","T6","T7"]},
+    {"path": ["ServerScriptService", "GIFT system"], "class": "Script", "edits": ["S1"]},
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "PlayerProfileHover"], "class": "LocalScript",
+     "edits": ["H1","H2","H3"]},
+    {"path": ["ServerScriptService", "PUBLIC PROFILE"], "class": "Script", "edits": ["R1","R2"]}
+  ],
+  "creates": []
+}

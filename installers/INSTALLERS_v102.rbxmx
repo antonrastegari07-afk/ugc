@@ -9816,6 +9816,365 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX24">
 			<Properties>
+				<string name="Name">SubscriptionPopup_MAJ6</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🧾 « MY SUBSCRIPTION » (paiements, date de fin, +1 mois) + liste descendue + badge SUB x5 / x10 sur le profil  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup_MAJ6)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup_MAJ6)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup_MAJ6)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "SubscriptionPopup_MAJ6", title = "🧾 « MY SUBSCRIPTION » (paiements, date de fin, +1 mois) + liste descendue + badge SUB x5 / x10 sur le profil",
+	version = 1, marker = "[SubPopup v6]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup" }, class = "LocalScript", edits = {
+			{ -- P1
+				find = [=[
+local list = new("ScrollingFrame", { Position = UDim2.fromOffset(14, 70), Size = UDim2.new(1, -28, 1, -(70 + BOTTOM)),]=],
+				replace = [=[
+local list = new("ScrollingFrame", { Position = UDim2.fromOffset(14, 76), Size = UDim2.new(1, -28, 1, -(76 + BOTTOM)), -- [SubPopup v6] descendue de 6 px]=],
+			},
+			{ -- P2
+				find = [=[
+new("UIPadding", { PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 6) }, list)]=],
+				replace = [=[
+new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 6) }, list) -- [SubPopup v6] marge en haut : le contour de la carte verte n'est plus coupé]=],
+			},
+			{ -- P3
+				find = [=[
+local function rbx(n) return ROBUX .. tostring(n) end]=],
+				replace = [=[
+local function rbx(n) return ROBUX .. tostring(n) end
+--──────────────────────────────────────────────────────────────────────────
+-- 🧾 [SubPopup v6] « MY SUBSCRIPTION » : clic sur la carte verte → ce que tu as payé (date + montant),
+--    quand ça se termine, et bouton pour ajouter des mois. Même place que la liste ; « BACK » pour revenir.
+--──────────────────────────────────────────────────────────────────────────
+local det = new("ScrollingFrame", { Position = list.Position, Size = list.Size, Visible = false,
+	BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = Color3.new(1, 1, 1),
+	ScrollBarImageTransparency = 0.6, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	ScrollingDirection = Enum.ScrollingDirection.Y, ZIndex = 3 }, root)
+new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, det)
+new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 6) }, det)
+local detMult = nil
+local function hideDetails()
+	detMult = nil
+	det.Visible = false
+	list.Visible = true
+end
+local function detCard(order, accent)
+	local f = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = accent or Color3.new(1, 1, 1), BackgroundTransparency = accent and 0.2 or 0.94, LayoutOrder = order }, det)
+	corner(f, 10)
+	if accent then new("UIStroke", { Color = accent, Thickness = 2, Transparency = 0.1 }, f) end
+	new("UIPadding", { PaddingTop = UDim.new(0, 9), PaddingBottom = UDim.new(0, 9),
+		PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12) }, f)
+	new("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, f)
+	return f
+end
+local function detLine(parent, order, s, size, color, font)
+	return text(parent, { Text = s, RichText = true, FontFace = font or F.Medium, TextSize = size or 15,
+		TextColor3 = color or T.White, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = order })
+end
+local function detTitle(label, order)
+	local f = new("Frame", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = order }, det)
+	text(f, { Text = label, FontFace = F.Heavy, TextSize = 12, TextColor3 = T.Sub, Size = UDim2.new(1, 0, 1, -4),
+		TextYAlignment = Enum.TextYAlignment.Bottom, TextWrapped = false })
+	new("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 1),
+		BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.85, BorderSizePixel = 0 }, f)
+end
+local function fmtDate(t) return os.date("%d/%m/%Y  at  %H:%M", t) end
+local function showDetails(mult)
+	for _, c in ipairs(det:GetChildren()) do
+		if not c:IsA("UIListLayout") and not c:IsA("UIPadding") then c:Destroy() end
+	end
+	local st = state(mult)
+	local x = "x" .. mult
+	local inf = getInfo(false)
+	local hist = inf and type(inf.hist) == "table" and inf.hist[tostring(mult)]
+	hist = type(hist) == "table" and hist or {}
+	local o = 0
+	local function n() o += 1 return o end
+	local wasHidden = not det.Visible
+	detMult = mult
+	list.Visible = false
+	det.Visible = true
+	if wasHidden then det.CanvasPosition = Vector2.zero end
+
+	local back = button3D(det, "<  BACK", COL.grey, UDim2.fromOffset(120, 42), 18)
+	back.Parent.LayoutOrder = n()
+	back.Activated:Connect(hideDetails)
+
+	-- statut
+	local c = detCard(n(), st.active and Color3.fromRGB(30, 150, 70) or nil)
+	detLine(c, 1, "MY " .. x .. " SUBSCRIPTION", 19, T.White, F.Heavy)
+	if st.active then
+		detLine(c, 2, "ACTIVE  •  " .. gold(left(st.active, st.now) .. " left"), 16, T.White, F.Bold)
+	else
+		detLine(c, 2, "Not active right now.", 16, T.Sub, F.Bold)
+	end
+
+	-- fin / remise à zéro
+	if st.active then
+		detTitle("WHEN DOES IT END?", n())
+		c = detCard(n())
+		detLine(c, 1, "Ends on " .. gold(fmtDate(st.active)), 17, T.White, F.Bold)
+		detLine(c, 2, "In " .. left(st.active, st.now) .. ". At that moment your " .. x .. " boost stops. "
+			.. "It does NOT renew by itself: nothing is ever charged automatically. All your points stay yours.", 14, T.Sub)
+	end
+
+	-- paiements
+	detTitle("MY PAYMENTS", n())
+	local total = 0
+	for i = #hist, 1, -1 do   -- le plus récent en haut
+		local e = hist[i]
+		if type(e) == "table" and tonumber(e.t) then
+			local r, d = tonumber(e.r) or 0, tonumber(e.d) or st.days
+			total += r
+			c = detCard(n())
+			detLine(c, 1, fmtDate(tonumber(e.t)), 16, T.White, F.Bold)
+			local what
+			if e.g then
+				what = "Gift from " .. gold(tostring(e.g)) .. "  •  free for you"
+			elseif r > 0 then
+				what = "You paid " .. gold(rbx(r))
+			else
+				what = "Paid in Robux"
+			end
+			detLine(c, 2, what .. "  •  +" .. d .. " days", 14, T.Sub)
+		end
+	end
+	if total > 0 then
+		c = detCard(n())
+		detLine(c, 1, "Total paid for " .. x .. ":  " .. gold(rbx(total)), 16, T.White, F.Bold)
+	end
+	if #hist == 0 then
+		c = detCard(n())
+		detLine(c, 1, "Your purchases made before this update are not listed here.", 15, T.White, F.Bold)
+		detLine(c, 2, "Your time left is correct. Every new purchase or gift will appear here with its date and price.", 14, T.Sub)
+	end
+
+	-- ajouter des mois
+	detTitle("ADD MORE MONTHS", n())
+	c = detCard(n())
+	detLine(c, 1, "Each purchase adds " .. gold("1 month (" .. st.days .. " days)") .. " at the END of your time left. You never lose days.", 15, T.White, F.Bold)
+	local base = math.max(st.now, st.active or 0)
+	detLine(c, 2, "+1 month  →  ends on " .. fmtDate(base + st.days * 86400), 14, T.Sub)
+	detLine(c, 3, "+2 months  →  ends on " .. fmtDate(base + 2 * st.days * 86400) .. "  (buy 2 times)", 14, T.Sub)
+	if st.prod and not st.perm then
+		local id = st.prod.id
+		local add = button3D(det, "+1 MONTH   " .. rbx(st.subPrice), COL.green, UDim2.new(1, 0, 0, 52), 20)
+		add.Parent.LayoutOrder = n()
+		add.Activated:Connect(function()
+			pcall(function() Prompt:PromptProductPurchase(player, id) end)
+		end)
+	end
+end]=],
+			},
+			{ -- P4
+				find = [=[
+		-- ✅ [SubPopup v5] abonnement ACTIF : carte verte bien visible, un clic pour les détails
+		infoRow(GAME_ICONS.owned, "Your " .. x .. " subscription is ACTIVE  •  " .. gold(left(st.active, st.now) .. " left"),
+			"Ends on " .. os.date("%d/%m/%Y at %H:%M", st.active) .. ".\nBuy again to add 1 more month (" .. st.days
+				.. " days) at the end.\nIt never renews by itself: nothing is charged automatically.",
+			n(), T.White, { accent = Color3.fromRGB(30, 150, 70) })]=],
+				replace = [=[
+		-- ✅ [SubPopup v6] abonnement ACTIF : carte verte, un clic ouvre « MY SUBSCRIPTION » (paiements, fin, +1 mois)
+		local card = infoRow(GAME_ICONS.owned, "Your " .. x .. " subscription is ACTIVE  •  " .. gold(left(st.active, st.now) .. " left")
+			.. '\n<font size="14" color="#D8FFE2">Tap to see my payments, end date, add months  ›</font>',
+			nil, n(), T.White, { accent = Color3.fromRGB(30, 150, 70) })
+		local hit = new("TextButton", { Position = UDim2.fromOffset(-12, -9), Size = UDim2.new(1, 24, 1, 18),
+			BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 5 }, card)
+		hit.Activated:Connect(function() showDetails(mult) end)
+		hit.MouseEnter:Connect(function() card.BackgroundTransparency = 0.08 end)
+		hit.MouseLeave:Connect(function() card.BackgroundTransparency = 0.2 end)]=],
+			},
+			{ -- P5
+				find = [=[
+		buyAction = function()
+			pcall(function() Prompt:PromptProductPurchase(player, id) end)
+		end
+	end
+end]=],
+				replace = [=[
+		buyAction = function()
+			pcall(function() Prompt:PromptProductPurchase(player, id) end)
+		end
+	end
+	-- [SubPopup v6] fiche « MY SUBSCRIPTION » ouverte → remise à jour (ex. après un +1 mois)
+	if detMult == mult and st.active then showDetails(mult) elseif detMult then hideDetails() end
+end]=],
+			},
+			{ -- P6
+				find = [=[
+	current = mult
+	getInfo(true)]=],
+				replace = [=[
+	current = mult
+	hideDetails() -- [SubPopup v6] on rouvre toujours sur la liste
+	getInfo(true)]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "TimedPasses" }, class = "Script", edits = {
+			{ -- T1
+				find = [=[
+			data[uid] = type(d) == "table" and { e = d.e, cb = tonumber(d.cb) or 0 } or { e = {}, cb = 0 }]=],
+				replace = [=[
+			data[uid] = type(d) == "table" and { e = d.e, cb = tonumber(d.cb) or 0, h = d.h } or { e = {}, cb = 0 } -- 🧾 [SubPopup v6] + historique]=],
+			},
+			{ -- T2
+				find = [=[
+			old.tx[pid] = now
+			-- 🛡️ bonus de plafond anti-triche À APPLIQUER]=],
+				replace = [=[
+			old.tx[pid] = now
+			-- 🧾 [SubPopup v6] historique des paiements (date, Robux payés, jours) pour « MY SUBSCRIPTION »
+			old.h = type(old.h) == "table" and old.h or {}
+			table.insert(old.h, { t = now, m = mult, r = tonumber(receiptInfo.CurrencySpent) or 0, d = days })
+			while #old.h > 15 do table.remove(old.h, 1) end
+			-- 🛡️ bonus de plafond anti-triche À APPLIQUER]=],
+			},
+			{ -- T3
+				find = [=[
+	if not ok then return Enum.ProductPurchaseDecision.NotProcessedYet end
+	if snapshot then data[uid] = { e = snapshot.e, cb = tonumber(snapshot.cb) or 0 } end]=],
+				replace = [==[
+	if not ok then return Enum.ProductPurchaseDecision.NotProcessedYet end
+	if snapshot then data[uid] = { e = snapshot.e, cb = tonumber(snapshot.cb) or 0, h = snapshot.h } end -- [SubPopup v6]]==],
+			},
+			{ -- T4
+				find = [=[
+_G.TimedPassGift = function(player, mult, giftPid)]=],
+				replace = [=[
+_G.TimedPassGift = function(player, mult, giftPid, fromName) -- [SubPopup v6] + nom de celui qui offre (historique)]=],
+			},
+			{ -- T5
+				find = [=[
+			old.tx[pid] = now
+			old.cb = (tonumber(old.cb) or 0) + math.floor(mult * days * DAY * CONFIG.CAP_MARGIN)]=],
+				replace = [=[
+			old.tx[pid] = now
+			old.h = type(old.h) == "table" and old.h or {}   -- 🧾 [SubPopup v6] cadeau dans l'historique (0 Robux payés par le receveur)
+			table.insert(old.h, { t = now, m = mult, r = 0, d = days, g = string.sub(tostring(fromName or "a friend"), 1, 24) })
+			while #old.h > 15 do table.remove(old.h, 1) end
+			old.cb = (tonumber(old.cb) or 0) + math.floor(mult * days * DAY * CONFIG.CAP_MARGIN)]=],
+			},
+			{ -- T6
+				find = [=[
+	if not ok then return false, "save_failed" end
+	if snapshot then data[uid] = { e = snapshot.e, cb = tonumber(snapshot.cb) or 0 } end]=],
+				replace = [==[
+	if not ok then return false, "save_failed" end
+	if snapshot then data[uid] = { e = snapshot.e, cb = tonumber(snapshot.cb) or 0, h = snapshot.h } end -- [SubPopup v6]]==],
+			},
+			{ -- T7
+				find = [=[
+		out.perm[k] = out.known[k] and ownsPerm(uid, mult) or false]=],
+				replace = [=[
+		out.perm[k] = out.known[k] and ownsPerm(uid, mult) or false
+		-- 🧾 [SubPopup v6] ses propres paiements de ce niveau (déjà en mémoire : aucune requête en plus)
+		out.hist = out.hist or {}
+		local hl = {}
+		if d and type(d.h) == "table" then
+			for _, e in ipairs(d.h) do
+				if type(e) == "table" and tonumber(e.m) == mult then
+					table.insert(hl, { t = tonumber(e.t), r = tonumber(e.r) or 0, d = tonumber(e.d), g = e.g and tostring(e.g) or nil })
+				end
+			end
+		end
+		out.hist[k] = hl]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "GIFT system" }, class = "Script", edits = {
+			{ -- S1
+				find = [=[
+_G.TimedPassGift(player, item.mult, gift.pid)]=],
+				replace = [=[
+_G.TimedPassGift(player, item.mult, gift.pid, gift.sn) -- [SubPopup v6] nom de l'expéditeur pour l'historique]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "PlayerProfileHover" }, class = "LocalScript", edits = {
+			{ -- H1
+				find = [=[
+for i, ps in PASS do
+	badges[ps.badge] = makeBadge(i + 1, BADGE_ICON[ps.badge], ps.label, C.Accent)
+end]=],
+				replace = [=[
+for i, ps in PASS do
+	badges[ps.badge] = makeBadge(i + 1, BADGE_ICON[ps.badge], ps.label, C.Accent)
+end
+-- ⏳ [SubPopup v6] abonnement x5 / x10 EN COURS (30 jours) : badge vert « SUB x5 » / « SUB x10 »
+--    (caché s'il a déjà le pass permanent du même niveau : le badge x5 / x10 suffit)
+local SUB_COLOR = Color3.fromRGB(80, 225, 120)
+badges.sub5 = makeBadge(#PASS + 2, BADGE_ICON.boost5, "SUB x5", SUB_COLOR)
+badges.sub10 = makeBadge(#PASS + 3, BADGE_ICON.boost10, "SUB x10", SUB_COLOR)]=],
+			},
+			{ -- H2
+				find = [=[
+		badges[ps.badge].Visible = owned[ps.id] == true or set[ps.label:sub(2)] == true
+	end]=],
+				replace = [=[
+		badges[ps.badge].Visible = owned[ps.id] == true or set[ps.label:sub(2)] == true
+	end
+	for _, m in ipairs({ 5, 10 }) do   -- [SubPopup v6] attribut posé par TimedPasses (fin de l'abonnement)
+		local exp = tonumber(p:GetAttribute("TimedPassX" .. m))
+		badges["sub" .. m].Visible = exp ~= nil and exp > os.time() and not badges["boost" .. m].Visible
+	end]=],
+			},
+			{ -- H3
+				find = [=[
+		badges[ps.badge].Visible = owned[ps.id] == true or num("b" .. ps.label:sub(2)) == 1
+	end]=],
+				replace = [=[
+		badges[ps.badge].Visible = owned[ps.id] == true or num("b" .. ps.label:sub(2)) == 1
+	end
+	for _, m in ipairs({ 5, 10 }) do   -- [SubPopup v6] fin d'abonnement lue par PUBLIC PROFILE (s5 / s10)
+		local exp = num("s" .. m)
+		badges["sub" .. m].Visible = exp ~= nil and exp > os.time() and not badges["boost" .. m].Visible
+	end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "PUBLIC PROFILE" }, class = "Script", edits = {
+			{ -- R1
+				find = [=[
+local boostStore = DataStoreService:GetDataStore("PublicBoost_v1")]=],
+				replace = [=[
+local boostStore = DataStoreService:GetDataStore("PublicBoost_v1")
+local subStore = DataStoreService:GetDataStore("TimedPasses_v1") -- ⏳ [SubPopup v6] lecture seule : fin de l'abonnement x5 / x10]=],
+			},
+			{ -- R2
+				find = [=[
+			out.boost, out.boostAt = v.m, tonumber(v.t)
+		end
+		pending -= 1
+	end)]=],
+				replace = [=[
+			out.boost, out.boostAt = v.m, tonumber(v.t)
+		end
+		pending -= 1
+	end)
+	pending += 1   -- ⏳ [SubPopup v6] abonnement en cours (même cache de 60 s, lecture seule)
+	task.spawn(function()
+		local ok, v = pcall(function() return subStore:GetAsync("tp_" .. uid) end)
+		if ok and type(v) == "table" and type(v.e) == "table" then
+			out.s5, out.s10 = tonumber(v.e["5"]), tonumber(v.e["10"])
+		end
+		pending -= 1
+	end)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX25">
+			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	⏳ Pass x5 / x10 pour 30 jours (inactif tant que les ID des produits ne sont pas mis)  —  installeur v102
@@ -10408,7 +10767,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX25">
+		<Item class="ModuleScript" referent="RBX26">
 			<Properties>
 				<string name="Name">TimedPass_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10497,7 +10856,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX26">
+		<Item class="ModuleScript" referent="RBX27">
 			<Properties>
 				<string name="Name">TimedPass_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10557,7 +10916,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX27">
+		<Item class="ModuleScript" referent="RBX28">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[

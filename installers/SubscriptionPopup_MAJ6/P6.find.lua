@@ -1,0 +1,2 @@
+	current = mult
+	getInfo(true)
