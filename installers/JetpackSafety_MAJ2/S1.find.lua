@@ -1,0 +1,1 @@
+local UI_NAMES = { JetpackUI = true, JetpackBoostGui = true, WindLinesGui = true }

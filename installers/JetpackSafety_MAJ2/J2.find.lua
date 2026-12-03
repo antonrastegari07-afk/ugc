@@ -1,0 +1,1 @@
+	if hiddenJump and hiddenJump.Parent then hiddenJump.Visible = true end

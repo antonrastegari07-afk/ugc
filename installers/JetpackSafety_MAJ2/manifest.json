@@ -1,0 +1,13 @@
+{
+  "id": "JetpackSafety_MAJ2",
+  "title": "🦘 Saut bloqué après le TP PvP : les touches du jetpack (Espace…) restaient branchées quand le jetpack était retiré",
+  "version": 2,
+  "marker": "[JetSafe v2]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted18",
+  "targets": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "JetpackSafety"], "class": "LocalScript", "edits": ["S1","S2"]},
+    {"path": ["ServerStorage", "Jetpack", "jetpack gestion"], "class": "LocalScript", "edits": ["J1","J2"]},
+    {"path": ["ServerStorage", "AdminAbuseTools", "Jetpack", "jetpack gestion"], "class": "LocalScript", "edits": ["J1","J2"]}
+  ],
+  "creates": []
+}
