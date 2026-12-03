@@ -1,0 +1,1 @@
+		local oldType, oldCF, oldFov = cam.CameraType, cam.CFrame, cam.FieldOfView

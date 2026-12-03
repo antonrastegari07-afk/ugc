@@ -1,0 +1,1 @@
+			cam.CameraType = oldType ; cam.CFrame = oldCF ; cam.FieldOfView = oldFov

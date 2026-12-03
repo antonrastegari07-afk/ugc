@@ -1,0 +1,1 @@
+		RunService:BindToRenderStep("AdminReplayView", Enum.RenderPriority.Camera.Value + 1, function(dt)

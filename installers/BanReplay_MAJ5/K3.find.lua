@@ -1,0 +1,1 @@
+		local playT, speed, playing, camMode = T0, 1, true, "follow"

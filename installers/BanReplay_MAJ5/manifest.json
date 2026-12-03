@@ -1,0 +1,15 @@
+{
+  "id": "BanReplay_MAJ5",
+  "title": "🎬 Replays anti-triche : fin du clignotement (la caméra n'est plus reprise par le gardien des armes), vue libre par défaut, vue « suivie » retirée",
+  "version": 1,
+  "marker": "[BanReplay v5]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted19",
+  "baseline": [
+    {"path": ["ServerStorage", "AdminClientScripts.", "Admin client"], "folder": "BanReplay_MAJ3", "edits": ["A1","A2","A3","A4","A5"]},
+    {"path": ["ServerStorage", "AdminClientScripts.", "Admin client"], "folder": "BanReplay_MAJ4", "edits": ["C1","C2","C3","C4","C5","C6"]}
+  ],
+  "targets": [
+    {"path": ["ServerStorage", "AdminClientScripts.", "Admin client"], "class": "LocalScript", "edits": ["K1","K2","K3","K4","K5"]}
+  ],
+  "creates": []
+}

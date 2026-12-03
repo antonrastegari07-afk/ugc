@@ -3850,6 +3850,76 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX10">
 			<Properties>
+				<string name="Name">BanReplay_MAJ5</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🎬 Replays anti-triche : fin du clignotement (la caméra n'est plus reprise par le gardien des armes), vue libre par défaut, vue « suivie » retirée  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ5)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ5)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ5)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "BanReplay_MAJ5", title = "🎬 Replays anti-triche : fin du clignotement (la caméra n'est plus reprise par le gardien des armes), vue libre par défaut, vue « suivie » retirée",
+	version = 1, marker = "[BanReplay v5]",
+	targets = {
+		{ path = { "ServerStorage", "AdminClientScripts.", "Admin client" }, class = "LocalScript", edits = {
+			{ -- K1
+				find = [=[
+		local oldType, oldCF, oldFov = cam.CameraType, cam.CFrame, cam.FieldOfView]=],
+				replace = [=[
+		local oldType, oldCF, oldFov = cam.CameraType, cam.CFrame, cam.FieldOfView
+		--  [BanReplay v5] LA cause du clignotement : WeaponDeathWatchdog remet la caméra
+		--  en Custom 0,35 s après chaque passage en Scriptable quand tu n'as pas d'arme
+		--  en main ; le replay la reprenait → la vue sautait entre TON perso et le replay
+		--  une image sur deux (flash, assombrissement, modèles qui « battent »).
+		--  Cet attribut est prévu par le gardien pour les cinématiques / spectates.
+		local oldKeep = cam:GetAttribute("KeepScriptable")
+		cam:SetAttribute("KeepScriptable", true)]=],
+			},
+			{ -- K2
+				find = [=[
+			cam.CameraType = oldType ; cam.CFrame = oldCF ; cam.FieldOfView = oldFov]=],
+				replace = [=[
+			cam:SetAttribute("KeepScriptable", oldKeep)   -- [BanReplay v5]
+			cam.CameraType = oldType ; cam.CFrame = oldCF ; cam.FieldOfView = oldFov]=],
+			},
+			{ -- K3
+				find = [=[
+		local playT, speed, playing, camMode = T0, 1, true, "follow"]=],
+				replace = [=[
+		local playT, speed, playing, camMode = T0, 1, true, "free"   -- [BanReplay v5] vue libre par défaut]=],
+			},
+			{ -- K4
+				find = [=[
+		local CAMS = hasCam and { "follow", "pov", "free" } or { "follow", "free" }
+		local CAM_LABEL = { follow = "🎥 Suivie", pov = "👁️ Sa vue", free = "🕹️ Libre" }
+		btn(CAM_LABEL.follow, IS_MOBILE and 72 or 90, function(b)]=],
+				replace = [=[
+		--  [BanReplay v5] vue « suivie » retirée : il reste Libre (défaut) et Sa vue
+		local CAMS = hasCam and { "free", "pov" } or { "free" }
+		local CAM_LABEL = { follow = "🎥 Suivie", pov = "👁️ Sa vue", free = "🕹️ Libre" }
+		btn(CAM_LABEL.free, IS_MOBILE and 72 or 90, function(b)]=],
+			},
+			{ -- K5
+				find = [=[
+		RunService:BindToRenderStep("AdminReplayView", Enum.RenderPriority.Camera.Value + 1, function(dt)]=],
+				replace = [=[
+		--  [BanReplay v5] priorité « Last » : passe après toutes les caméras du jeu
+		RunService:BindToRenderStep("AdminReplayView", Enum.RenderPriority.Last.Value, function(dt)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX11">
+			<Properties>
 				<string name="Name">CheckpointFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	🛡️ Correctif checkpoint (reste au spawn → progression écrasée)  —  installeur v102
@@ -4122,7 +4192,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX11">
+		<Item class="ModuleScript" referent="RBX12">
 			<Properties>
 				<string name="Name">FinalAudit</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4316,7 +4386,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX12">
+		<Item class="ModuleScript" referent="RBX13">
 			<Properties>
 				<string name="Name">GiftStyle</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4429,7 +4499,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX13">
+		<Item class="ModuleScript" referent="RBX14">
 			<Properties>
 				<string name="Name">GiftSubscription</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4690,7 +4760,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX14">
+		<Item class="ModuleScript" referent="RBX15">
 			<Properties>
 				<string name="Name">GiftSubscription_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4756,7 +4826,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX15">
+		<Item class="ModuleScript" referent="RBX16">
 			<Properties>
 				<string name="Name">JetPackGuard</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4875,7 +4945,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX16">
+		<Item class="ModuleScript" referent="RBX17">
 			<Properties>
 				<string name="Name">JetpackSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5130,7 +5200,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX17">
+		<Item class="ModuleScript" referent="RBX18">
 			<Properties>
 				<string name="Name">JetpackSafety_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5238,7 +5308,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX18">
+		<Item class="ModuleScript" referent="RBX19">
 			<Properties>
 				<string name="Name">LivePrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5525,7 +5595,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX19">
+		<Item class="ModuleScript" referent="RBX20">
 			<Properties>
 				<string name="Name">LivePrices_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5698,7 +5768,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX20">
+		<Item class="ModuleScript" referent="RBX21">
 			<Properties>
 				<string name="Name">LivePrices_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5750,7 +5820,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX21">
+		<Item class="ModuleScript" referent="RBX22">
 			<Properties>
 				<string name="Name">LockAim</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -6023,7 +6093,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX22">
+		<Item class="ModuleScript" referent="RBX23">
 			<Properties>
 				<string name="Name">LockAimBillboards</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -6123,7 +6193,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX23">
+		<Item class="ModuleScript" referent="RBX24">
 			<Properties>
 				<string name="Name">Multiplicateurs</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -7271,7 +7341,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX24">
+		<Item class="ModuleScript" referent="RBX25">
 			<Properties>
 				<string name="Name">Multiplicateurs_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9417,7 +9487,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX25">
+		<Item class="ModuleScript" referent="RBX26">
 			<Properties>
 				<string name="Name">PerfFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9534,7 +9604,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX26">
+		<Item class="ModuleScript" referent="RBX27">
 			<Properties>
 				<string name="Name">PlusPrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9606,7 +9676,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX27">
+		<Item class="ModuleScript" referent="RBX28">
 			<Properties>
 				<string name="Name">PointsSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10007,7 +10077,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX28">
+		<Item class="ModuleScript" referent="RBX29">
 			<Properties>
 				<string name="Name">PvPWeaponFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10184,7 +10254,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX29">
+		<Item class="ModuleScript" referent="RBX30">
 			<Properties>
 				<string name="Name">SubscriptionIcon</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10251,7 +10321,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX30">
+		<Item class="ModuleScript" referent="RBX31">
 			<Properties>
 				<string name="Name">SubscriptionIcon_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10345,7 +10415,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX31">
+		<Item class="ModuleScript" referent="RBX32">
 			<Properties>
 				<string name="Name">SubscriptionIcon_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10411,7 +10481,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX32">
+		<Item class="ModuleScript" referent="RBX33">
 			<Properties>
 				<string name="Name">SubscriptionPopup</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11148,7 +11218,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX33">
+		<Item class="ModuleScript" referent="RBX34">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ4</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11278,7 +11348,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX34">
+		<Item class="ModuleScript" referent="RBX35">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ5</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11409,7 +11479,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX35">
+		<Item class="ModuleScript" referent="RBX36">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ6</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11768,7 +11838,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX36">
+		<Item class="ModuleScript" referent="RBX37">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ7</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11884,7 +11954,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX37">
+		<Item class="ModuleScript" referent="RBX38">
 			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -12478,7 +12548,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX38">
+		<Item class="ModuleScript" referent="RBX39">
 			<Properties>
 				<string name="Name">TimedPass_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -12567,7 +12637,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX39">
+		<Item class="ModuleScript" referent="RBX40">
 			<Properties>
 				<string name="Name">TimedPass_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -12627,7 +12697,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX40">
+		<Item class="ModuleScript" referent="RBX41">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[
