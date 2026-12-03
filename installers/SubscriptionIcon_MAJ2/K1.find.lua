@@ -1,0 +1,2 @@
+GIFT_CONFIG.ICON_RATIO = {
+

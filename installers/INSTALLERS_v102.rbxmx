@@ -8951,6 +8951,100 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX23">
 			<Properties>
+				<string name="Name">SubscriptionIcon_MAJ2</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🎫 Fenêtre d'abonnement : icône à gauche, titre sur une ligne sans « MONTHLY » · 👑 icône VIP un peu plus grosse dans les cadeaux  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionIcon_MAJ2)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionIcon_MAJ2)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionIcon_MAJ2)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "SubscriptionIcon_MAJ2", title = "🎫 Fenêtre d'abonnement : icône à gauche, titre sur une ligne sans « MONTHLY » · 👑 icône VIP un peu plus grosse dans les cadeaux",
+	version = 1, marker = "[SubIcon v2]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup" }, class = "LocalScript", edits = {
+			{ -- J1
+				find = [=[
+-- 🎫 [SubIcon v1] titre plus gros (jusqu'à 2 lignes) + icône ticket en haut à droite
+local head = title(root, { RichText = true, TextSize = 30, Position = UDim2.fromOffset(18, 8),
+	Size = UDim2.new(1, -158, 0, 60), TextScaled = true, TextWrapped = true, ZIndex = 3 })
+new("UITextSizeConstraint", { MaxTextSize = 30 }, head)]=],
+				replace = [=[
+-- 🎫 [SubIcon v2] icône ticket À GAUCHE du titre, titre sur UNE seule ligne
+local head = title(root, { RichText = true, TextSize = 30, Position = UDim2.fromOffset(84, 10),
+	Size = UDim2.new(1, -150, 0, 46), TextScaled = true, TextWrapped = false, ZIndex = 3 })
+new("UITextSizeConstraint", { MaxTextSize = 30 }, head)]=],
+			},
+			{ -- J2
+				find = [=[
+	ScaleType = Enum.ScaleType.Fit, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -62, 0, 9),
+	Size = UDim2.fromOffset(72, 48), ZIndex = 3 }, root)]=],
+				replace = [=[
+	ScaleType = Enum.ScaleType.Fit, AnchorPoint = Vector2.new(0, 0), Position = UDim2.fromOffset(12, 10),
+	Size = UDim2.fromOffset(66, 44), ZIndex = 3 }, root)   -- [SubIcon v2] à gauche du titre]=],
+			},
+			{ -- J3
+				find = [=[
+	head.Text = "SUBSCRIBE TO " .. gold(x .. " POINTS") .. " MONTHLY?"]=],
+				replace = [=[
+	head.Text = "SUBSCRIBE TO " .. gold(x .. " POINTS") .. "?"   -- [SubIcon v2] sans « MONTHLY »]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "GIFT_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- K1
+				find = [=[
+GIFT_CONFIG.ICON_RATIO = {
+]=],
+				replace = [=[
+--  🔍 [SubIcon v2] icônes affichées un peu plus grosses (1.2 = +20 %)
+GIFT_CONFIG.ICON_SCALE = {
+	[ICONS.vip] = 1.2,
+}
+GIFT_CONFIG.ICON_RATIO = {
+]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "GiftingClient" }, class = "LocalScript", edits = {
+			{ -- L1
+				find = [=[
+	img.ScaleType = Enum.ScaleType.Fit
+	local ratio = GIFT_CONFIG.ICON_RATIO[iconId]
+]=],
+				replace = [=[
+	img.ScaleType = Enum.ScaleType.Fit
+	local boost = GIFT_CONFIG.ICON_SCALE and GIFT_CONFIG.ICON_SCALE[iconId]   -- [SubIcon v2] ex. VIP un peu plus gros
+	if boost then heightPx = math.floor(heightPx * boost) end
+	local ratio = GIFT_CONFIG.ICON_RATIO[iconId]
+]=],
+			},
+			{ -- L2
+				find = [=[
+	if anchorCentered then
+		img.AnchorPoint = Vector2.new(0.5, 0)
+		img.Position    = UDim2.new(0.5, 0, 0, 0)
+	end
+]=],
+				replace = [=[
+	if anchorCentered then
+		img.AnchorPoint = Vector2.new(0.5, boost and 0.5 or 0)   -- [SubIcon v2] agrandie → reste centrée
+		img.Position    = UDim2.new(0.5, 0, boost and 0.5 or 0, 0)
+	end
+]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX24">
+			<Properties>
 				<string name="Name">SubscriptionPopup</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	⏳ Fenêtre « Subscribe » des boutons Subsciption (x5 / x10) + prix + nettoyage des scripts copiés  —  installeur v102
@@ -9686,7 +9780,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX24">
+		<Item class="ModuleScript" referent="RBX25">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ4</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9816,7 +9910,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX25">
+		<Item class="ModuleScript" referent="RBX26">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ5</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9947,7 +10041,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX26">
+		<Item class="ModuleScript" referent="RBX27">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ6</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10306,7 +10400,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX27">
+		<Item class="ModuleScript" referent="RBX28">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ7</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10422,7 +10516,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX28">
+		<Item class="ModuleScript" referent="RBX29">
 			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11016,7 +11110,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX29">
+		<Item class="ModuleScript" referent="RBX30">
 			<Properties>
 				<string name="Name">TimedPass_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11105,7 +11199,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX30">
+		<Item class="ModuleScript" referent="RBX31">
 			<Properties>
 				<string name="Name">TimedPass_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11165,7 +11259,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX31">
+		<Item class="ModuleScript" referent="RBX32">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[
