@@ -1,0 +1,1 @@
+					src = playerGui:WaitForChild(r.name, 15)

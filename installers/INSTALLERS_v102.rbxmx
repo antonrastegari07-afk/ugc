@@ -3628,6 +3628,228 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX9">
 			<Properties>
+				<string name="Name">BanReplay_MAJ4</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🎬 Replays anti-triche : map chargée par le SERVEUR autour du joueur (comme l'écran de chargement) + avatar envoyé de façon fiable  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ4)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ4)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ4)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "BanReplay_MAJ4", title = "🎬 Replays anti-triche : map chargée par le SERVEUR autour du joueur (comme l'écran de chargement) + avatar envoyé de façon fiable",
+	version = 1, marker = "[BanReplay v4]",
+	targets = {
+		{ path = { "ServerScriptService", "BanReplay" }, class = "Script", edits = {
+			{ -- V1
+				find = [=[
+local adminFn  = ensure("RemoteFunction", "AdminBanReplay")]=],
+				replace = [=[
+local adminFn  = ensure("RemoteFunction", "AdminBanReplay")
+
+--════════════════════════════════════════════════════════════
+-- 🌍 [BanReplay v4] MAP DU REPLAY — même méthode que l'écran de chargement
+--   (LoaderStreamFocus) : le serveur ajoute à l'admin un 2e point de
+--   chargement (AddReplicationFocus) sur une pièce invisible qui suit le
+--   joueur du replay. Fiable même en streaming « Opportunistic », qui
+--   décharge tout ce qui est loin de ton perso.
+--   Seuls les admins peuvent le piloter ; il se retire tout seul en quittant
+--   le replay, après 20 s sans nouvelles, ou quand l'admin part.
+--════════════════════════════════════════════════════════════
+local focusEv   = ensure("RemoteEvent", "AdminBanReplayFocus")
+local rigFolder = ensure("Folder", "BanReplayRigs")   -- avatars du lecteur (ReplicatedStorage : jamais streamé)
+local focusFolder = workspace:FindFirstChild("BanReplayFocus")
+if not focusFolder then
+	focusFolder = Instance.new("Folder")
+	focusFolder.Name = "BanReplayFocus"
+	focusFolder.Parent = workspace
+end
+local focus = {}   -- [player] = { part, last, at }
+local function dropFocus(p)
+	local f = focus[p]
+	if not f then return end
+	focus[p] = nil
+	pcall(function() p:RemoveReplicationFocus(f.part) end)
+	pcall(function() f.part:Destroy() end)
+end
+local function okPos(v)
+	if typeof(v) ~= "Vector3" then return false end
+	for _, c in ipairs({ v.X, v.Y, v.Z }) do
+		if c ~= c or math.abs(c) > 1e5 then return false end
+	end
+	return true
+end
+focusEv.OnServerEvent:Connect(function(p, pos)
+	if not ADMIN[p.UserId] then return end
+	if pos == nil then dropFocus(p) return end
+	if not okPos(pos) then return end
+	local now = os.clock()
+	local f = focus[p]
+	if f and now - f.at < 0.2 then f.last = now return end   -- 5 déplacements / s max
+	if not f then
+		local part = Instance.new("Part")
+		part.Name = "ReplayFocus_" .. p.UserId
+		part.Size = Vector3.new(1, 1, 1)
+		part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+		part.Transparency = 1
+		part.CFrame = CFrame.new(pos)
+		part.Parent = focusFolder
+		f = { part = part, last = now, at = now }
+		focus[p] = f
+		local ok, err = pcall(function() p:AddReplicationFocus(part) end)
+		if not ok then warn("[BanReplay] AddReplicationFocus a échoué : " .. tostring(err)) end
+		task.spawn(function() pcall(function() p:RequestStreamAroundAsync(pos, 6) end) end)
+		return
+	end
+	f.last, f.at = now, now
+	f.part.CFrame = CFrame.new(pos)
+end)
+Players.PlayerRemoving:Connect(dropFocus)
+task.spawn(function()
+	while true do
+		task.wait(5)
+		local now = os.clock()
+		for p, f in pairs(focus) do
+			if not p.Parent or now - f.last > 20 then dropFocus(p) end
+		end
+	end
+end)]=],
+			},
+			{ -- V2
+				find = [==[
+		model.Name = "ReplayRig_" .. rigCount[player.UserId]]==],
+				replace = [=[
+		model.Name = "ReplayRig_" .. player.UserId .. "_" .. rigCount[player.UserId]   -- [BanReplay v4] unique par admin]=],
+			},
+			{ -- V3
+				find = [=[
+		model.Parent = player:WaitForChild("PlayerGui")
+		task.delay(300, function() if model.Parent and model.Parent:IsA("PlayerGui") then model:Destroy() end end)]=],
+				replace = [=[
+		--  [BanReplay v4] ReplicatedStorage au lieu du PlayerGui : réplication garantie,
+		--  jamais touché par le streaming. L'admin en fait une copie locale tout de suite.
+		model.Parent = rigFolder
+		task.delay(120, function() if model.Parent then model:Destroy() end end)]=],
+			},
+		} },
+		{ path = { "ServerStorage", "AdminClientScripts.", "Admin client" }, class = "LocalScript", edits = {
+			{ -- C1
+				find = [=[
+		for _, f in ipairs(frames) do
+			if type(f.p) == "table" and f.p[3] then
+				toast("⏳ Chargement de la zone…", true)
+				pcall(function() player:RequestStreamAroundAsync(Vector3.new(f.p[1], f.p[2], f.p[3]), 6) end)
+				break
+			end
+		end
+		if not watching then return end]=],
+				replace = [=[
+		--  [BanReplay v4] c'est le SERVEUR qui charge la zone (2e point de chargement,
+		--  comme l'écran de chargement du tuto). On attend que le sol soit là (5 s max).
+		local focusEv = ReplicatedStorage:FindFirstChild("AdminBanReplayFocus")
+		local startPos
+		for _, f in ipairs(frames) do
+			if type(f.p) == "table" and f.p[3] then startPos = Vector3.new(f.p[1], f.p[2], f.p[3]) ; break end
+		end
+		if startPos and focusEv then
+			toast("⏳ Chargement de la zone…", true)
+			focusEv:FireServer(startPos)
+			local rp = RaycastParams.new()
+			rp.FilterType = Enum.RaycastFilterType.Exclude
+			rp.FilterDescendantsInstances = { player.Character }
+			local t0 = os.clock()
+			while os.clock() - t0 < 5 do
+				if workspace:Raycast(startPos + Vector3.new(0, 8, 0), Vector3.new(0, -120, 0), rp) then break end
+				task.wait(0.2)
+			end
+		elseif not focusEv then
+			toast("⚠️ Script serveur BanReplay pas à jour (map non chargée)", false)
+		end
+		if not watching then
+			if focusEv then focusEv:FireServer(nil) end
+			return
+		end]=],
+			},
+			{ -- C2
+				find = [=[
+		local streamBusy, streamAt, streamPos = false, 0, nil
+		local function streamAround(pos)
+			if streamBusy or not pos then return end
+			local now = os.clock()
+			if streamPos and (pos - streamPos).Magnitude < 40 and now - streamAt < 4 then return end
+			streamBusy, streamAt, streamPos = true, now, pos
+			task.spawn(function()
+				pcall(function() player:RequestStreamAroundAsync(pos, 5) end)
+				streamBusy = false
+			end)
+		end]=],
+				replace = [=[
+		--  [BanReplay v4] le point de chargement serveur suit le joueur du replay
+		--  (4 envois / s max, et un « je suis toujours là » toutes les 5 s en pause).
+		local focusEv2 = ReplicatedStorage:FindFirstChild("AdminBanReplayFocus")
+		local streamAt, streamPos = 0, nil
+		local function streamAround(pos)
+			if not focusEv2 or not pos then return end
+			local now = os.clock()
+			if now - streamAt < 0.25 then return end
+			if streamPos and (pos - streamPos).Magnitude < 8 and now - streamAt < 5 then return end
+			streamAt, streamPos = now, pos
+			focusEv2:FireServer(pos)
+		end]=],
+			},
+			{ -- C3
+				find = [=[
+			folder:Destroy()]=],
+				replace = [=[
+			folder:Destroy()
+			pcall(function()   -- [BanReplay v4] on rend le point de chargement
+				local fe = ReplicatedStorage:FindFirstChild("AdminBanReplayFocus")
+				if fe then fe:FireServer(nil) end
+			end)]=],
+			},
+			{ -- C4
+				find = [=[
+					src = playerGui:WaitForChild(r.name, 15)]=],
+				replace = [=[
+					--  [BanReplay v4] l'avatar arrive dans ReplicatedStorage ▸ BanReplayRigs
+					local rigs = ReplicatedStorage:WaitForChild("BanReplayRigs", 15)
+					src = (rigs and rigs:WaitForChild(r.name, 15)) or playerGui:FindFirstChild(r.name)]=],
+			},
+			{ -- C5
+				find = [=[
+			rig:Destroy()
+			rig, hrp = clone, nh
+		end)]=],
+				replace = [=[
+			rig:Destroy()
+			rig, hrp = clone, nh
+			if not blocky then toast("✅ Avatar du joueur chargé", true) end   -- [BanReplay v4]
+		end)]=],
+			},
+			{ -- C6
+				find = [=[
+			if not watching then return end
+			if playing then]=],
+				replace = [=[
+			if not watching then return end
+			--  [BanReplay v4] une caméra du jeu peut repasser en Custom : on la reprend
+			--  à chaque image (même méthode que le spectate admin)
+			if cam.CameraType ~= Enum.CameraType.Scriptable then cam.CameraType = Enum.CameraType.Scriptable end
+			if playing then]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX10">
+			<Properties>
 				<string name="Name">CheckpointFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	🛡️ Correctif checkpoint (reste au spawn → progression écrasée)  —  installeur v102
@@ -3900,7 +4122,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX10">
+		<Item class="ModuleScript" referent="RBX11">
 			<Properties>
 				<string name="Name">FinalAudit</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4094,7 +4316,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX11">
+		<Item class="ModuleScript" referent="RBX12">
 			<Properties>
 				<string name="Name">GiftStyle</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4207,7 +4429,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX12">
+		<Item class="ModuleScript" referent="RBX13">
 			<Properties>
 				<string name="Name">GiftSubscription</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4468,7 +4690,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX13">
+		<Item class="ModuleScript" referent="RBX14">
 			<Properties>
 				<string name="Name">GiftSubscription_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4534,7 +4756,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX14">
+		<Item class="ModuleScript" referent="RBX15">
 			<Properties>
 				<string name="Name">JetPackGuard</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4653,7 +4875,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX15">
+		<Item class="ModuleScript" referent="RBX16">
 			<Properties>
 				<string name="Name">JetpackSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4908,7 +5130,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX16">
+		<Item class="ModuleScript" referent="RBX17">
 			<Properties>
 				<string name="Name">JetpackSafety_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5016,7 +5238,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX17">
+		<Item class="ModuleScript" referent="RBX18">
 			<Properties>
 				<string name="Name">LivePrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5303,7 +5525,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX18">
+		<Item class="ModuleScript" referent="RBX19">
 			<Properties>
 				<string name="Name">LivePrices_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5476,7 +5698,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX19">
+		<Item class="ModuleScript" referent="RBX20">
 			<Properties>
 				<string name="Name">LivePrices_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5528,7 +5750,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX20">
+		<Item class="ModuleScript" referent="RBX21">
 			<Properties>
 				<string name="Name">LockAim</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5801,7 +6023,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX21">
+		<Item class="ModuleScript" referent="RBX22">
 			<Properties>
 				<string name="Name">LockAimBillboards</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5901,7 +6123,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX22">
+		<Item class="ModuleScript" referent="RBX23">
 			<Properties>
 				<string name="Name">Multiplicateurs</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -7049,7 +7271,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX23">
+		<Item class="ModuleScript" referent="RBX24">
 			<Properties>
 				<string name="Name">Multiplicateurs_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9195,7 +9417,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX24">
+		<Item class="ModuleScript" referent="RBX25">
 			<Properties>
 				<string name="Name">PerfFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9312,7 +9534,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX25">
+		<Item class="ModuleScript" referent="RBX26">
 			<Properties>
 				<string name="Name">PlusPrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9384,7 +9606,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX26">
+		<Item class="ModuleScript" referent="RBX27">
 			<Properties>
 				<string name="Name">PointsSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9785,7 +10007,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX27">
+		<Item class="ModuleScript" referent="RBX28">
 			<Properties>
 				<string name="Name">PvPWeaponFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9962,7 +10184,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX28">
+		<Item class="ModuleScript" referent="RBX29">
 			<Properties>
 				<string name="Name">SubscriptionIcon</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10029,7 +10251,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX29">
+		<Item class="ModuleScript" referent="RBX30">
 			<Properties>
 				<string name="Name">SubscriptionIcon_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10123,7 +10345,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX30">
+		<Item class="ModuleScript" referent="RBX31">
 			<Properties>
 				<string name="Name">SubscriptionIcon_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10189,7 +10411,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX31">
+		<Item class="ModuleScript" referent="RBX32">
 			<Properties>
 				<string name="Name">SubscriptionPopup</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10926,7 +11148,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX32">
+		<Item class="ModuleScript" referent="RBX33">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ4</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11056,7 +11278,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX33">
+		<Item class="ModuleScript" referent="RBX34">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ5</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11187,7 +11409,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX34">
+		<Item class="ModuleScript" referent="RBX35">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ6</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11546,7 +11768,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX35">
+		<Item class="ModuleScript" referent="RBX36">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ7</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11662,7 +11884,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX36">
+		<Item class="ModuleScript" referent="RBX37">
 			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -12256,7 +12478,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX37">
+		<Item class="ModuleScript" referent="RBX38">
 			<Properties>
 				<string name="Name">TimedPass_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -12345,7 +12567,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX38">
+		<Item class="ModuleScript" referent="RBX39">
 			<Properties>
 				<string name="Name">TimedPass_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -12405,7 +12627,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX39">
+		<Item class="ModuleScript" referent="RBX40">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[

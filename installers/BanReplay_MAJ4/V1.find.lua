@@ -1,0 +1,1 @@
+local adminFn  = ensure("RemoteFunction", "AdminBanReplay")
