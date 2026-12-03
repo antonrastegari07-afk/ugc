@@ -1,0 +1,11 @@
+{
+  "id": "ChatLagFix",
+  "title": "💬 Chat : plus de mini freeze à l'envoi d'un message (le tag VIP/Owner ne fait plus de requête internet à chaque message)",
+  "version": 1,
+  "marker": "[ChatFix v1]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted19",
+  "targets": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "chat configuration"], "class": "LocalScript", "edits": ["C1"]}
+  ],
+  "creates": []
+}

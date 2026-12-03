@@ -1,0 +1,13 @@
+{
+  "id": "NouveauxPrix",
+  "title": "💰 Nouveaux prix écrits dans le jeu : abonnements 1199 / 2399, pass x2 et VIP 499, cadeau VIP 499 (les vrais prix se changent sur le Creator Dashboard)",
+  "version": 1,
+  "marker": "[Prix v1]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted19",
+  "targets": [
+    {"path": ["ReplicatedStorage", "GIFT_CONFIG"], "class": "ModuleScript", "edits": ["P1","P2","P3","P4"]},
+    {"path": ["ReplicatedStorage", "ProductCatalog"], "class": "ModuleScript", "edits": ["Q1","Q2","Q3","Q4"]},
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup"], "class": "LocalScript", "edits": ["S1"]}
+  ],
+  "creates": []
+}

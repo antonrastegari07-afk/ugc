@@ -3999,6 +3999,43 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX12">
 			<Properties>
+				<string name="Name">ChatLagFix</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	💬 Chat : plus de mini freeze à l'envoi d'un message (le tag VIP/Owner ne fait plus de requête internet à chaque message)  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.ChatLagFix)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.ChatLagFix)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.ChatLagFix)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "ChatLagFix", title = "💬 Chat : plus de mini freeze à l'envoi d'un message (le tag VIP/Owner ne fait plus de requête internet à chaque message)",
+	version = 1, marker = "[ChatFix v1]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "chat configuration" }, class = "LocalScript", edits = {
+			{ -- C1
+				find = [=[
+	local senderName = Players:GetNameFromUserIdAsync(userId)]=],
+				replace = [=[
+	-- [ChatFix v1] Avant : Players:GetNameFromUserIdAsync(userId) = une requête internet
+	--   à CHAQUE message reçu ou envoyé. Ce rappel doit répondre tout de suite : la requête
+	--   bloquait l'affichage du message (mini freeze, surtout sur téléphone avec un réseau
+	--   plus lent). Le nom est déjà connu du jeu : on le lit directement, sans attendre.
+	local senderPlayer = Players:GetPlayerByUserId(userId)
+	local senderName = (senderPlayer and senderPlayer.Name) or message.TextSource.Name]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX13">
+			<Properties>
 				<string name="Name">CheckpointFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	🛡️ Correctif checkpoint (reste au spawn → progression écrasée)  —  installeur v102
@@ -4271,7 +4308,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX13">
+		<Item class="ModuleScript" referent="RBX14">
 			<Properties>
 				<string name="Name">FinalAudit</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4465,7 +4502,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX14">
+		<Item class="ModuleScript" referent="RBX15">
 			<Properties>
 				<string name="Name">GiftStyle</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4578,7 +4615,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX15">
+		<Item class="ModuleScript" referent="RBX16">
 			<Properties>
 				<string name="Name">GiftSubscription</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4839,7 +4876,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX16">
+		<Item class="ModuleScript" referent="RBX17">
 			<Properties>
 				<string name="Name">GiftSubscription_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4905,7 +4942,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX17">
+		<Item class="ModuleScript" referent="RBX18">
 			<Properties>
 				<string name="Name">JetPackGuard</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5024,7 +5061,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX18">
+		<Item class="ModuleScript" referent="RBX19">
 			<Properties>
 				<string name="Name">JetpackSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5279,7 +5316,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX19">
+		<Item class="ModuleScript" referent="RBX20">
 			<Properties>
 				<string name="Name">JetpackSafety_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5387,7 +5424,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX20">
+		<Item class="ModuleScript" referent="RBX21">
 			<Properties>
 				<string name="Name">LivePrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5674,7 +5711,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX21">
+		<Item class="ModuleScript" referent="RBX22">
 			<Properties>
 				<string name="Name">LivePrices_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5847,7 +5884,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX22">
+		<Item class="ModuleScript" referent="RBX23">
 			<Properties>
 				<string name="Name">LivePrices_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5899,7 +5936,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX23">
+		<Item class="ModuleScript" referent="RBX24">
 			<Properties>
 				<string name="Name">LockAim</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -6172,7 +6209,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX24">
+		<Item class="ModuleScript" referent="RBX25">
 			<Properties>
 				<string name="Name">LockAimBillboards</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -6272,7 +6309,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX25">
+		<Item class="ModuleScript" referent="RBX26">
 			<Properties>
 				<string name="Name">Multiplicateurs</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -7420,7 +7457,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX26">
+		<Item class="ModuleScript" referent="RBX27">
 			<Properties>
 				<string name="Name">Multiplicateurs_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9566,7 +9603,91 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX27">
+		<Item class="ModuleScript" referent="RBX28">
+			<Properties>
+				<string name="Name">NouveauxPrix</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	💰 Nouveaux prix écrits dans le jeu : abonnements 1199 / 2399, pass x2 et VIP 499, cadeau VIP 499 (les vrais prix se changent sur le Creator Dashboard)  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.NouveauxPrix)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.NouveauxPrix)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.NouveauxPrix)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "NouveauxPrix", title = "💰 Nouveaux prix écrits dans le jeu : abonnements 1199 / 2399, pass x2 et VIP 499, cadeau VIP 499 (les vrais prix se changent sur le Creator Dashboard)",
+	version = 1, marker = "[Prix v1]",
+	targets = {
+		{ path = { "ReplicatedStorage", "GIFT_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- P1
+				find = [=[
+	{ productId = 3709999441, price = 399, cat = "boost", kind = "boost_perm", order = 1,]=],
+				replace = [=[
+	{ productId = 3709999441, price = 499, cat = "boost", kind = "boost_perm", order = 1,   -- [Prix v1] 399 → 499]=],
+			},
+			{ -- P2
+				find = [=[
+	{ productId = 3709999703, price = 349, cat = "vip", kind = "vip", order = 1,]=],
+				replace = [=[
+	{ productId = 3709999703, price = 499, cat = "vip", kind = "vip", order = 1,   -- [Prix v1] 349 → 499 (même prix que le pass VIP)]=],
+			},
+			{ -- P3
+				find = [=[
+	{ productId = 3738803826, price = 1599, cat = "subscription", kind = "subscription", order = 1,]=],
+				replace = [=[
+	{ productId = 3738803826, price = 1199, cat = "subscription", kind = "subscription", order = 1,   -- [Prix v1] 1599 → 1199]=],
+			},
+			{ -- P4
+				find = [=[
+	{ productId = 3738803524, price = 3199, cat = "subscription", kind = "subscription", order = 2,]=],
+				replace = [=[
+	{ productId = 3738803524, price = 2399, cat = "subscription", kind = "subscription", order = 2,   -- [Prix v1] 3199 → 2399]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "ProductCatalog" }, class = "ModuleScript", edits = {
+			{ -- Q1
+				find = [=[
+dp(3709999441, "Gift Boost x2 permanent",  399,  "gift")]=],
+				replace = [=[
+dp(3709999441, "Gift Boost x2 permanent",  499,  "gift")   -- [Prix v1] 399 → 499]=],
+			},
+			{ -- Q2
+				find = [=[
+dp(3709999703, "Gift VIP",          399, "gift")]=],
+				replace = [=[
+dp(3709999703, "Gift VIP",          499, "gift")   -- [Prix v1] 349/399 → 499]=],
+			},
+			{ -- Q3
+				find = [=[
+gp(1891007119, "x2 Points (PERM)",  399,  "pass_boost")]=],
+				replace = [=[
+gp(1891007119, "x2 Points (PERM)",  499,  "pass_boost")   -- [Prix v1] 399 → 499]=],
+			},
+			{ -- Q4
+				find = [=[
+gp(1891589121, "VIP",               399,  "pass_vip")]=],
+				replace = [=[
+gp(1891589121, "VIP",               499,  "pass_vip")   -- [Prix v1] 399 → 499]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup" }, class = "LocalScript", edits = {
+			{ -- S1
+				find = [=[
+local DEFAULT_PRICE = { sub = { [5] = 1599, [10] = 3199 }, perm = { [5] = 3999, [10] = 7999 } }]=],
+				replace = [=[
+local DEFAULT_PRICE = { sub = { [5] = 1199, [10] = 2399 }, perm = { [5] = 3999, [10] = 7999 } }   -- [Prix v1] abonnements 1599/3199 → 1199/2399]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX29">
 			<Properties>
 				<string name="Name">PerfFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9683,7 +9804,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX28">
+		<Item class="ModuleScript" referent="RBX30">
 			<Properties>
 				<string name="Name">PlusPrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9755,7 +9876,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX29">
+		<Item class="ModuleScript" referent="RBX31">
 			<Properties>
 				<string name="Name">PointsSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10156,7 +10277,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX30">
+		<Item class="ModuleScript" referent="RBX32">
 			<Properties>
 				<string name="Name">PvPWeaponFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10333,7 +10454,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX31">
+		<Item class="ModuleScript" referent="RBX33">
 			<Properties>
 				<string name="Name">SubscriptionIcon</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10400,7 +10521,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX32">
+		<Item class="ModuleScript" referent="RBX34">
 			<Properties>
 				<string name="Name">SubscriptionIcon_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10494,7 +10615,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX33">
+		<Item class="ModuleScript" referent="RBX35">
 			<Properties>
 				<string name="Name">SubscriptionIcon_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10560,7 +10681,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX34">
+		<Item class="ModuleScript" referent="RBX36">
 			<Properties>
 				<string name="Name">SubscriptionPopup</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11297,7 +11418,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX35">
+		<Item class="ModuleScript" referent="RBX37">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ4</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11427,7 +11548,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX36">
+		<Item class="ModuleScript" referent="RBX38">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ5</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11558,7 +11679,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX37">
+		<Item class="ModuleScript" referent="RBX39">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ6</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11917,7 +12038,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX38">
+		<Item class="ModuleScript" referent="RBX40">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ7</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -12033,7 +12154,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX39">
+		<Item class="ModuleScript" referent="RBX41">
 			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -12627,7 +12748,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX40">
+		<Item class="ModuleScript" referent="RBX42">
 			<Properties>
 				<string name="Name">TimedPass_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -12716,7 +12837,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX41">
+		<Item class="ModuleScript" referent="RBX43">
 			<Properties>
 				<string name="Name">TimedPass_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -12776,7 +12897,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX42">
+		<Item class="ModuleScript" referent="RBX44">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[
