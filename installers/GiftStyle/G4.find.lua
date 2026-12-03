@@ -1,0 +1,1 @@
+local makeActionButton = (PARTYPAD_STYLE and PP.BUTTONS) and makeActionButton_3D or makeActionButton_Classic

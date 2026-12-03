@@ -1,0 +1,1 @@
+	mainFrame.BackgroundTransparency = 0.2

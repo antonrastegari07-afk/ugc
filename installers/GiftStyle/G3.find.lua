@@ -1,0 +1,1 @@
+	l.TextColor3 = props.color or COLORS.TEXT_WHITE

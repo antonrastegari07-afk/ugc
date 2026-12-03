@@ -3805,6 +3805,119 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX10">
 			<Properties>
+				<string name="Name">GiftStyle</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🎨 Menu Gift : style entre-deux (look Settings) — même disposition, interrupteur SETTINGS_STYLE pour revenir à l'ancien  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.GiftStyle)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.GiftStyle)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.GiftStyle)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "GiftStyle", title = "🎨 Menu Gift : style entre-deux (look Settings) — même disposition, interrupteur SETTINGS_STYLE pour revenir à l'ancien",
+	version = 1, marker = "[GiftStyle v1]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "GiftingClient" }, class = "LocalScript", edits = {
+			{ -- G1
+				find = [=[
+		COLORS.TURQUOISE_DARK = Color3.fromRGB(40, 130, 220)
+	end
+end]=],
+				replace = [=[
+		COLORS.TURQUOISE_DARK = Color3.fromRGB(40, 130, 220)
+	end
+end
+
+--==============================================================================
+--  🎛️ LOOK "SETTINGS" (entre-deux : ton menu Gift + ton menu Settings)
+--     [GiftStyle v1] — INTERRUPTEUR
+--
+--     true  = bleu nuit du menu Settings, contours plus discrets,
+--             boutons 3D qui s'enfoncent, petits textes gris en BuilderSans
+--             (les titres et les boutons restent en FredokaOne)
+--     false = EXACTEMENT le rendu d'avant (rien d'autre ne change)
+--
+--  ⚠️ Ça ne touche QUE l'apparence. Tailles, positions, étapes, achats,
+--     remotes… tout est identique. Désinstaller l'installeur remet aussi
+--     le script d'origine à l'octet près.
+--==============================================================================
+local SETTINGS_STYLE = true
+--  Réglage fin (seulement si SETTINGS_STYLE = true) :
+local SS = {
+	PALETTE      = true,  -- couleurs bleu nuit / vert / rouge du menu Settings
+	BUTTONS      = true,  -- boutons 3D (comme les boutons du menu Settings)
+	SOFT_BORDERS = true,  -- contours gris plus transparents
+	SUB_FONT     = true,  -- textes gris secondaires en BuilderSans
+	PANEL_T      = 0.25,  -- transparence du fond (avant : 0.2, Settings : 0.3)
+}
+local SS_SUB_FONT = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.Bold)
+
+if SETTINGS_STYLE and SS.PALETTE then
+	COLORS.BG_BLACK       = Color3.fromRGB(14, 16, 22)
+	COLORS.BG_DARK        = Color3.fromRGB(21, 24, 32)
+	COLORS.BG_MEDIUM      = Color3.fromRGB(33, 37, 49)
+	COLORS.BG_LIGHT       = Color3.fromRGB(62, 67, 84)
+	COLORS.BG_SELECTED    = Color3.fromRGB(32, 66, 108)
+	COLORS.BG_DISABLED    = Color3.fromRGB(17, 19, 25)
+	COLORS.BORDER_SUBTLE  = Color3.fromRGB(66, 72, 90)
+	COLORS.BORDER_BRIGHT  = Color3.fromRGB(108, 117, 140)
+	COLORS.TEXT_WHITE     = Color3.fromRGB(242, 243, 247)
+	COLORS.TEXT_GREY      = Color3.fromRGB(150, 156, 170)
+	COLORS.TEXT_DIM       = Color3.fromRGB(106, 112, 128)
+	COLORS.GREEN          = Color3.fromRGB(48, 188, 88)
+	COLORS.GREEN_DARK     = Color3.fromRGB(14, 112, 44)
+	COLORS.GREEN_DIM      = Color3.fromRGB(44, 92, 62)
+	COLORS.RED            = Color3.fromRGB(238, 68, 68)
+	COLORS.RED_DARK       = Color3.fromRGB(150, 26, 34)
+	COLORS.TURQUOISE      = Color3.fromRGB(82, 200, 245)
+	COLORS.TURQUOISE_DARK = Color3.fromRGB(44, 128, 215)
+end]=],
+			},
+			{ -- G2
+				find = [=[
+	s.Transparency = transparency or 0]=],
+				replace = [=[
+	s.Transparency = transparency or 0
+	if SETTINGS_STYLE and SS.SOFT_BORDERS
+		and (s.Color == COLORS.BORDER_SUBTLE or s.Color == COLORS.BORDER_BRIGHT) then
+		s.Transparency = math.max(s.Transparency, 0.4)  -- [GiftStyle v1] contour discret
+	end]=],
+			},
+			{ -- G3
+				find = [=[
+	l.TextColor3 = props.color or COLORS.TEXT_WHITE]=],
+				replace = [=[
+	l.TextColor3 = props.color or COLORS.TEXT_WHITE
+	if SETTINGS_STYLE and SS.SUB_FONT and props.color
+		and (props.color == COLORS.TEXT_GREY or props.color == COLORS.TEXT_DIM) then
+		l.FontFace = SS_SUB_FONT  -- [GiftStyle v1] petit texte façon Settings
+	end]=],
+			},
+			{ -- G4
+				find = [=[
+local makeActionButton = (PARTYPAD_STYLE and PP.BUTTONS) and makeActionButton_3D or makeActionButton_Classic]=],
+				replace = [==[
+local makeActionButton = ((PARTYPAD_STYLE and PP.BUTTONS) or (SETTINGS_STYLE and SS.BUTTONS)) and makeActionButton_3D or makeActionButton_Classic  -- [GiftStyle v1]]==],
+			},
+			{ -- G5
+				find = [=[
+	mainFrame.BackgroundTransparency = 0.2]=],
+				replace = [==[
+	mainFrame.BackgroundTransparency = SETTINGS_STYLE and SS.PANEL_T or 0.2  -- [GiftStyle v1]]==],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX11">
+			<Properties>
 				<string name="Name">GiftSubscription</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	🎁 Offrir un abonnement x5 / x10 (30 jours) : section SUBSCRIPTION à côté des SPINS dans le menu cadeaux  —  installeur v102
@@ -4064,7 +4177,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX11">
+		<Item class="ModuleScript" referent="RBX12">
 			<Properties>
 				<string name="Name">GiftSubscription_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4130,7 +4243,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX12">
+		<Item class="ModuleScript" referent="RBX13">
 			<Properties>
 				<string name="Name">JetPackGuard</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4249,7 +4362,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX13">
+		<Item class="ModuleScript" referent="RBX14">
 			<Properties>
 				<string name="Name">LivePrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4536,7 +4649,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX14">
+		<Item class="ModuleScript" referent="RBX15">
 			<Properties>
 				<string name="Name">LivePrices_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4709,7 +4822,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX15">
+		<Item class="ModuleScript" referent="RBX16">
 			<Properties>
 				<string name="Name">LivePrices_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4761,7 +4874,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX16">
+		<Item class="ModuleScript" referent="RBX17">
 			<Properties>
 				<string name="Name">LockAim</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5034,7 +5147,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX17">
+		<Item class="ModuleScript" referent="RBX18">
 			<Properties>
 				<string name="Name">LockAimBillboards</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5134,7 +5247,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX18">
+		<Item class="ModuleScript" referent="RBX19">
 			<Properties>
 				<string name="Name">Multiplicateurs</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -6282,7 +6395,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX19">
+		<Item class="ModuleScript" referent="RBX20">
 			<Properties>
 				<string name="Name">Multiplicateurs_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8428,7 +8541,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX20">
+		<Item class="ModuleScript" referent="RBX21">
 			<Properties>
 				<string name="Name">PerfFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8545,7 +8658,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX21">
+		<Item class="ModuleScript" referent="RBX22">
 			<Properties>
 				<string name="Name">PlusPrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8617,7 +8730,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX22">
+		<Item class="ModuleScript" referent="RBX23">
 			<Properties>
 				<string name="Name">PointsSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9018,7 +9131,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX23">
+		<Item class="ModuleScript" referent="RBX24">
 			<Properties>
 				<string name="Name">PvPWeaponFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9195,7 +9308,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX24">
+		<Item class="ModuleScript" referent="RBX25">
 			<Properties>
 				<string name="Name">SubscriptionIcon</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9262,7 +9375,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX25">
+		<Item class="ModuleScript" referent="RBX26">
 			<Properties>
 				<string name="Name">SubscriptionIcon_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9356,7 +9469,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX26">
+		<Item class="ModuleScript" referent="RBX27">
 			<Properties>
 				<string name="Name">SubscriptionIcon_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9422,7 +9535,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX27">
+		<Item class="ModuleScript" referent="RBX28">
 			<Properties>
 				<string name="Name">SubscriptionPopup</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10159,7 +10272,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX28">
+		<Item class="ModuleScript" referent="RBX29">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ4</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10289,7 +10402,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX29">
+		<Item class="ModuleScript" referent="RBX30">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ5</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10420,7 +10533,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX30">
+		<Item class="ModuleScript" referent="RBX31">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ6</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10779,7 +10892,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX31">
+		<Item class="ModuleScript" referent="RBX32">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ7</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10895,7 +11008,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX32">
+		<Item class="ModuleScript" referent="RBX33">
 			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11489,7 +11602,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX33">
+		<Item class="ModuleScript" referent="RBX34">
 			<Properties>
 				<string name="Name">TimedPass_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11578,7 +11691,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX34">
+		<Item class="ModuleScript" referent="RBX35">
 			<Properties>
 				<string name="Name">TimedPass_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11638,7 +11751,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX35">
+		<Item class="ModuleScript" referent="RBX36">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[

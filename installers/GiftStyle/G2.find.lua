@@ -1,0 +1,1 @@
+	s.Transparency = transparency or 0

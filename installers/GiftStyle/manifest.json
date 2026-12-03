@@ -1,0 +1,11 @@
+{
+  "id": "GiftStyle",
+  "title": "🎨 Menu Gift : style entre-deux (look Settings) — même disposition, interrupteur SETTINGS_STYLE pour revenir à l'ancien",
+  "version": 1,
+  "marker": "[GiftStyle v1]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted17",
+  "targets": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "GiftingClient"], "class": "LocalScript", "edits": ["G1","G2","G3","G4","G5"]}
+  ],
+  "creates": []
+}
