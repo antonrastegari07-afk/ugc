@@ -8884,6 +8884,73 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX22">
 			<Properties>
+				<string name="Name">SubscriptionIcon</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🎫 Icône ticket d'abonnement (section cadeau SUBSCRIPTION + en haut à droite de la fenêtre), titre plus gros, petit texte du haut retiré  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionIcon)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionIcon)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.SubscriptionIcon)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "SubscriptionIcon", title = "🎫 Icône ticket d'abonnement (section cadeau SUBSCRIPTION + en haut à droite de la fenêtre), titre plus gros, petit texte du haut retiré",
+	version = 1, marker = "[SubIcon v1]",
+	targets = {
+		{ path = { "ReplicatedStorage", "GIFT_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- I1
+				find = [=[
+GIFT_CONFIG.ICON_RATIO = {
+	[ICONS.vip] = 1.20,
+]=],
+				replace = [=[
+GIFT_CONFIG.ICON_RATIO = {
+	[ICONS.vip] = 1.20,
+	["rbxassetid://109262510861419"] = 1.35,   -- 🎫 [SubIcon v1] ticket d'abonnement : image plus large que haute
+]=],
+			},
+			{ -- I2
+				find = [=[
+sub = "x5 / x10 points · 30 days", icon = ICONS.boost10, layout = "list" },]=],
+				replace = [==[
+sub = "x5 / x10 boost points · 30 days", icon = "rbxassetid://109262510861419", layout = "list" }, -- 🎫 [SubIcon v1]]==],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup" }, class = "LocalScript", edits = {
+			{ -- H1
+				find = [=[
+local head = title(root, { RichText = true, TextSize = 25, Position = UDim2.fromOffset(18, 8),
+	Size = UDim2.new(1, -84, 0, 34), TextScaled = true, ZIndex = 3 })
+new("UITextSizeConstraint", { MaxTextSize = 25 }, head)]=],
+				replace = [=[
+-- 🎫 [SubIcon v1] titre plus gros (jusqu'à 2 lignes) + icône ticket en haut à droite
+local head = title(root, { RichText = true, TextSize = 30, Position = UDim2.fromOffset(18, 8),
+	Size = UDim2.new(1, -158, 0, 60), TextScaled = true, TextWrapped = true, ZIndex = 3 })
+new("UITextSizeConstraint", { MaxTextSize = 30 }, head)]=],
+			},
+			{ -- H2
+				find = [=[
+new("UITextSizeConstraint", { MaxTextSize = 14 }, subHead)]=],
+				replace = [=[
+new("UITextSizeConstraint", { MaxTextSize = 14 }, subHead)
+subHead.Visible = false   -- [SubIcon v1] même info que la ligne du bas : retirée du haut
+local headIcon = new("ImageLabel", { Image = "rbxassetid://109262510861419", BackgroundTransparency = 1,
+	ScaleType = Enum.ScaleType.Fit, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -62, 0, 9),
+	Size = UDim2.fromOffset(72, 48), ZIndex = 3 }, root)
+new("UIAspectRatioConstraint", { AspectRatio = 1.5 }, headIcon)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX23">
+			<Properties>
 				<string name="Name">SubscriptionPopup</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	⏳ Fenêtre « Subscribe » des boutons Subsciption (x5 / x10) + prix + nettoyage des scripts copiés  —  installeur v102
@@ -9619,7 +9686,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX23">
+		<Item class="ModuleScript" referent="RBX24">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ4</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9749,7 +9816,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX24">
+		<Item class="ModuleScript" referent="RBX25">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ5</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9880,7 +9947,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX25">
+		<Item class="ModuleScript" referent="RBX26">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ6</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10239,7 +10306,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX26">
+		<Item class="ModuleScript" referent="RBX27">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ7</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10355,7 +10422,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX27">
+		<Item class="ModuleScript" referent="RBX28">
 			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10949,7 +11016,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX28">
+		<Item class="ModuleScript" referent="RBX29">
 			<Properties>
 				<string name="Name">TimedPass_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11038,7 +11105,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX29">
+		<Item class="ModuleScript" referent="RBX30">
 			<Properties>
 				<string name="Name">TimedPass_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11098,7 +11165,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX30">
+		<Item class="ModuleScript" referent="RBX31">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[

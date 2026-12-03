@@ -1,0 +1,3 @@
+GIFT_CONFIG.ICON_RATIO = {
+	[ICONS.vip] = 1.20,
+
