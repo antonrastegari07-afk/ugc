@@ -4132,6 +4132,125 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX12">
 			<Properties>
+				<string name="Name">JetPackGuard</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛡️ JetPack : anti-spam (lag serveur), effets seulement avec le jetpack en main, un seul son de boucle par joueur  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.JetPackGuard)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.JetPackGuard)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.JetPackGuard)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "JetPackGuard", title = "🛡️ JetPack : anti-spam (lag serveur), effets seulement avec le jetpack en main, un seul son de boucle par joueur",
+	version = 1, marker = "[JetGuard v1]",
+	targets = {
+		{ path = { "ServerScriptService", "JetPack" }, class = "Script", edits = {
+			{ -- J1
+				find = [=[
+sonicEvent.OnServerEvent:Connect(function(player, playerCFrame)
+	if not playerCFrame or typeof(playerCFrame) ~= "CFrame" then
+		warn("CFrame invalide reçu de", player.Name)
+		return
+	end
+
+	sonicClientEvent:FireAllClients(playerCFrame)
+]=],
+				replace = [=[
+-- 🛡️ [JetGuard v1] anti-spam des remotes du jetpack (avant : un tricheur pouvait les spammer
+--    sans limite → effets envoyés à TOUS les joueurs + sons créés en boucle = lag pour tout le serveur)
+local jetBucket = {}
+local function jetOk(player, key, cap, perSec)
+	local k = player.UserId .. key
+	local t = os.clock()
+	local b = jetBucket[k]
+	if not b then b = { n = cap, at = t } ; jetBucket[k] = b end
+	b.n = math.min(cap, b.n + (t - b.at) * perSec)
+	b.at = t
+	if b.n < 1 then return false end
+	b.n -= 1
+	return true
+end
+local function ownLoopParts(player)   -- les sons de boucle de CE joueur (ils sont dans workspace, pas dans le perso)
+	local out = {}
+	for _, obj in ipairs(workspace:GetChildren()) do
+		if obj.Name == "BoostLoopPart" then
+			local w = obj:FindFirstChildOfClass("WeldConstraint")
+			local p1 = w and w.Part1
+			if not p1 or not p1.Parent or (player.Character and p1:IsDescendantOf(player.Character)) then
+				table.insert(out, obj)
+			end
+		end
+	end
+	return out
+end
+Players.PlayerRemoving:Connect(function(p)
+	for _, key in ipairs({ "sonic", "snd", "flame" }) do jetBucket[p.UserId .. key] = nil end
+end)
+
+sonicEvent.OnServerEvent:Connect(function(player, playerCFrame)
+	if not playerCFrame or typeof(playerCFrame) ~= "CFrame" then
+		return
+	end
+	if not jetOk(player, "sonic", 3, 1) then return end
+	do   -- seulement avec le jetpack en main, et à l'endroit où il est vraiment
+		local ch = player.Character
+		local tl = ch and ch:FindFirstChildWhichIsA("Tool")
+		local hd = tl and tl:FindFirstChild("Handle")
+		local rp = ch and ch:FindFirstChild("HumanoidRootPart")
+		if not (hd and hd:FindFirstChild("Sonic") and rp) then return end
+		if (rp.Position - playerCFrame.Position).Magnitude > 150 then return end
+	end
+
+	sonicClientEvent:FireAllClients(playerCFrame)
+]=],
+			},
+			{ -- J2
+				find = [=[
+boostSoundEvent.OnServerEvent:Connect(function(player, soundName)
+]=],
+				replace = [=[
+boostSoundEvent.OnServerEvent:Connect(function(player, soundName)
+	if not jetOk(player, "snd", 12, 6) then return end -- [JetGuard v1]
+]=],
+			},
+			{ -- J3
+				find = [=[
+		local existing = character:FindFirstChild("BoostLoopPart")
+		if existing then existing:Destroy() end]=],
+				replace = [=[
+		for _, old in ipairs(ownLoopParts(player)) do old:Destroy() end -- [JetGuard v1] un seul son de boucle par joueur]=],
+			},
+			{ -- J4
+				find = [=[
+		for _, obj in pairs(workspace:GetChildren()) do
+			if obj.Name == "BoostLoopPart" then]=],
+				replace = [=[
+		for _, obj in pairs(ownLoopParts(player)) do -- [JetGuard v1] seulement SES sons (avant : coupait ceux de tout le monde)
+			if obj.Name == "BoostLoopPart" then]=],
+			},
+			{ -- J5
+				find = [=[
+flameEvent.OnServerEvent:Connect(function(player, enabled)
+]=],
+				replace = [=[
+flameEvent.OnServerEvent:Connect(function(player, enabled)
+	if not jetOk(player, "flame", 12, 6) then return end -- [JetGuard v1]
+	enabled = enabled == true
+]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX13">
+			<Properties>
 				<string name="Name">LivePrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	💎 Prix exacts sur tous les boutons d'achat (vraie réduction Premium / prix régional du joueur)  —  installeur v102
@@ -4417,7 +4536,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX13">
+		<Item class="ModuleScript" referent="RBX14">
 			<Properties>
 				<string name="Name">LivePrices_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4590,7 +4709,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX14">
+		<Item class="ModuleScript" referent="RBX15">
 			<Properties>
 				<string name="Name">LivePrices_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4642,7 +4761,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX15">
+		<Item class="ModuleScript" referent="RBX16">
 			<Properties>
 				<string name="Name">LockAim</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4915,7 +5034,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX16">
+		<Item class="ModuleScript" referent="RBX17">
 			<Properties>
 				<string name="Name">LockAimBillboards</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5015,7 +5134,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX17">
+		<Item class="ModuleScript" referent="RBX18">
 			<Properties>
 				<string name="Name">Multiplicateurs</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -6163,7 +6282,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX18">
+		<Item class="ModuleScript" referent="RBX19">
 			<Properties>
 				<string name="Name">Multiplicateurs_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8309,7 +8428,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX19">
+		<Item class="ModuleScript" referent="RBX20">
 			<Properties>
 				<string name="Name">PerfFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8426,7 +8545,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX20">
+		<Item class="ModuleScript" referent="RBX21">
 			<Properties>
 				<string name="Name">PlusPrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8498,7 +8617,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX21">
+		<Item class="ModuleScript" referent="RBX22">
 			<Properties>
 				<string name="Name">PointsSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8899,7 +9018,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX22">
+		<Item class="ModuleScript" referent="RBX23">
 			<Properties>
 				<string name="Name">PvPWeaponFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9076,7 +9195,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX23">
+		<Item class="ModuleScript" referent="RBX24">
 			<Properties>
 				<string name="Name">SubscriptionIcon</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9143,7 +9262,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX24">
+		<Item class="ModuleScript" referent="RBX25">
 			<Properties>
 				<string name="Name">SubscriptionIcon_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9237,7 +9356,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX25">
+		<Item class="ModuleScript" referent="RBX26">
 			<Properties>
 				<string name="Name">SubscriptionIcon_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9303,7 +9422,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX26">
+		<Item class="ModuleScript" referent="RBX27">
 			<Properties>
 				<string name="Name">SubscriptionPopup</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10040,7 +10159,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX27">
+		<Item class="ModuleScript" referent="RBX28">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ4</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10170,7 +10289,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX28">
+		<Item class="ModuleScript" referent="RBX29">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ5</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10301,7 +10420,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX29">
+		<Item class="ModuleScript" referent="RBX30">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ6</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10660,7 +10779,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX30">
+		<Item class="ModuleScript" referent="RBX31">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ7</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10776,7 +10895,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX31">
+		<Item class="ModuleScript" referent="RBX32">
 			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11370,7 +11489,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX32">
+		<Item class="ModuleScript" referent="RBX33">
 			<Properties>
 				<string name="Name">TimedPass_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11459,7 +11578,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX33">
+		<Item class="ModuleScript" referent="RBX34">
 			<Properties>
 				<string name="Name">TimedPass_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11519,7 +11638,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX34">
+		<Item class="ModuleScript" referent="RBX35">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[

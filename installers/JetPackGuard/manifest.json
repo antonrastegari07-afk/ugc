@@ -1,0 +1,11 @@
+{
+  "id": "JetPackGuard",
+  "title": "🛡️ JetPack : anti-spam (lag serveur), effets seulement avec le jetpack en main, un seul son de boucle par joueur",
+  "version": 1,
+  "marker": "[JetGuard v1]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted17",
+  "targets": [
+    {"path": ["ServerScriptService", "JetPack"], "class": "Script", "edits": ["J1","J2","J3","J4","J5"]}
+  ],
+  "creates": []
+}
