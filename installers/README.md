@@ -44,6 +44,7 @@ require(game.ServerStorage.INSTALLERS_v102.JetpackSafety_MAJ2)()     -- saut blo
 require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ3)()         -- replays : map chargée autour du joueur + vrai avatar
 require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ4)()         -- replays : map chargée par le serveur (point de chargement) + avatar via ReplicatedStorage
 require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ5)()         -- replays : fin du clignotement + vue libre par défaut
+require(game.ServerStorage.INSTALLERS_v102.BanReplay_MAJ6)()         -- replays : vue libre qui se tourne de nouveau
 require(game.ServerStorage.INSTALLERS_v102.TimedPass)()
 require(game.ServerStorage.INSTALLERS_v102.PerfFix)()                -- après LockAimBillboards et Multiplicateurs (v2)
 ```
@@ -90,6 +91,7 @@ Pour retirer : même ligne avec `("uninstall")`, **dans l'ordre inverse** de l'i
 | BanReplay_MAJ3 | BanReplay (type de corps R6/R15 enregistré, avatar fabriqué du même type avec 2 essais par méthode, blocky par défaut en dernier recours, copiable, gardé 300 s) + Admin client (streaming de la map autour du joueur du replay, perso blocky R6 qui imite en attendant / si l'avatar échoue, animations rechargées sur le nouveau corps) | BanReplay, BanReplay_MAJ2 |
 | BanReplay_MAJ4 | BanReplay (2e point de chargement AddReplicationFocus qui suit le replay, réservé aux admins, retiré auto ; avatars dans ReplicatedStorage/BanReplayRigs) + Admin client (pilote le point de chargement, attend le sol au départ, caméra reprise chaque image) | BanReplay_MAJ3 |
 | BanReplay_MAJ5 | Admin client (attribut KeepScriptable pendant le replay pour que WeaponDeathWatchdog ne reprenne plus la caméra, rendu en priorité Last, vue libre par défaut, vue suivie retirée) | BanReplay_MAJ4 |
+| BanReplay_MAJ6 | Admin client (rotation de la vue libre calculée à la main : clic droit, clic gauche dans le décor ou doigt + glisser) | BanReplay_MAJ5 |
 | BanReplay_MAJ2 | BanReplay (action « search »), Admin client (barre de recherche + périodes) | — |
 | GiftSubscription | GIFT_CONFIG (catégorie + 2 items à ID 0), GIFT system (livraison + contrôles), GiftingClient (écran SUBSCRIPTION), TimedPasses (_G.TimedPassGift) | — |
 | TimedPass | Z New Process receip handler…, les 2 boutons x5/x10 du shop | TimedPasses, TimedPassClient |
