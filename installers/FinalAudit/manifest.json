@@ -1,0 +1,15 @@
+{
+  "id": "FinalAudit",
+  "title": "🛡️ Audit avant publication : cadeau abonnement (mauvais ID), Give10K, quête groupe en double, daily en double, Try UGC anti-spam, quota DataStore du tuto",
+  "version": 1,
+  "marker": "[Audit v1]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted16",
+  "targets": [
+    {"path": ["ReplicatedStorage", "GIFT_CONFIG"], "class": "ModuleScript", "edits": ["A1","A2","A3"]},
+    {"path": ["ServerScriptService", "time"], "class": "Script", "edits": ["B1","B2"]},
+    {"path": ["ServerScriptService", "DAILY TOOLs"], "class": "Script", "edits": ["C1"]},
+    {"path": ["ServerScriptService", "Server Try UGC"], "class": "Script", "edits": ["D0","D1","D2"]},
+    {"path": ["ServerScriptService", "bridge entre securité sup et tutoriel pour first join"], "class": "Script", "edits": ["E1","E2"]}
+  ],
+  "creates": []
+}
