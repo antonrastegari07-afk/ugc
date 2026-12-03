@@ -39,6 +39,7 @@ require(game.ServerStorage.INSTALLERS_v102.SubscriptionIcon_MAJ3)()  -- titre qu
 require(game.ServerStorage.INSTALLERS_v102.FinalAudit)()             -- audit avant publication (exploits points + quotas)
 require(game.ServerStorage.INSTALLERS_v102.JetPackGuard)()           -- jetpack : anti-spam / anti-lag
 require(game.ServerStorage.INSTALLERS_v102.GiftStyle)()              -- menu Gift : look Settings (SETTINGS_STYLE = false pour revenir)
+require(game.ServerStorage.INSTALLERS_v102.JetpackSafety)()          -- jetpack : plus de vol fantôme au TP PvP + boutons mobiles = vrai tap
 require(game.ServerStorage.INSTALLERS_v102.TimedPass)()
 require(game.ServerStorage.INSTALLERS_v102.PerfFix)()                -- après LockAimBillboards et Multiplicateurs (v2)
 ```
@@ -80,6 +81,7 @@ Pour retirer : même ligne avec `("uninstall")`, **dans l'ordre inverse** de l'i
 | FinalAudit | GIFT_CONFIG (cadeau abonnement → nouveaux produits 3738803826 / 3738803524 + garde), time (Give10K ignoré, verrou quêtes 10K), DAILY TOOLs (claim en double), Server Try UGC (anti-spam/lag), tuto first join (quota DataStore) | — |
 | JetPackGuard | JetPack (anti-spam des 3 remotes, effet seulement avec le jetpack en main, un seul son de boucle par joueur, BoostLoopStop ne coupe plus les sons des autres) | — |
 | GiftStyle | GiftingClient (palette bleu nuit du menu Settings, contours adoucis, boutons 3D, petits textes en BuilderSans ; disposition identique ; interrupteur `SETTINGS_STYLE` en haut du script) | — |
+| JetpackSafety | 2× jetpack gestion (FLY/BOOST = vrai tap, UP/DOWN doivent commencer sur le bouton) + nouveau LocalScript StarterPlayerScripts/JetpackSafety (retire les forces de vol restées quand le jetpack est retiré sans nettoyage) | — |
 | BanReplay_MAJ2 | BanReplay (action « search »), Admin client (barre de recherche + périodes) | — |
 | GiftSubscription | GIFT_CONFIG (catégorie + 2 items à ID 0), GIFT system (livraison + contrôles), GiftingClient (écran SUBSCRIPTION), TimedPasses (_G.TimedPassGift) | — |
 | TimedPass | Z New Process receip handler…, les 2 boutons x5/x10 du shop | TimedPasses, TimedPassClient |

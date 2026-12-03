@@ -4364,6 +4364,261 @@ return function(mode) return Core.run(SPEC, mode) end
 		</Item>
 		<Item class="ModuleScript" referent="RBX14">
 			<Properties>
+				<string name="Name">JetpackSafety</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🪂 Jetpack : plus de vol « fantôme » quand le jetpack est retiré (TP PvP) + boutons mobiles du jetpack = vrai tap, pas un glissé  —  installeur v102
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v102.JetpackSafety)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v102.JetpackSafety)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v102.JetpackSafety)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "JetpackSafety", title = "🪂 Jetpack : plus de vol « fantôme » quand le jetpack est retiré (TP PvP) + boutons mobiles du jetpack = vrai tap, pas un glissé",
+	version = 1, marker = "[JetSafe v1]",
+	targets = {
+		{ path = { "ServerStorage", "Jetpack", "jetpack gestion" }, class = "LocalScript", edits = {
+			{ -- M1
+				find = [=[
+	U.mFly.hit.InputBegan:Connect(function(input)
+		local t = input.UserInputType
+		if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then toggleJetpack() end
+	end)
+	bindHold(U, U.mUp, function() thrustHeld = true end, function() thrustHeld = false end)
+	bindHold(U, U.mDown, function() downHeld = true end, function() downHeld = false end)
+	bindHold(U, U.mBoost, tryBoost, function() end)]=],
+				replace = [=[
+	--  [JetSafe v1] FLY et BOOST = VRAI TAP : le doigt doit COMMENCER sur le
+	--  bouton (pas y glisser depuis ailleurs), ne presque pas bouger, et se
+	--  relever vite. Un glissé (caméra, joystick) qui passe dessus ne fait rien.
+	local function bindTap(btn, onTap, pressLook)
+		local TAP_MOVE, TAP_TIME = 18, 0.6   -- px max de déplacement, secondes max
+		local tapInput, tapPos, tapT
+		local function unpress()
+			if pressLook and btn.face.Parent then btn.face.Position = UDim2.fromOffset(0, 0) end
+		end
+		btn.hit.InputBegan:Connect(function(input)
+			local t = input.UserInputType
+			if t ~= Enum.UserInputType.Touch and t ~= Enum.UserInputType.MouseButton1 then return end
+			if input.UserInputState ~= Enum.UserInputState.Begin then return end   -- glissé arrivé d'ailleurs
+			if tapInput then return end
+			tapInput, tapPos, tapT = input, Vector2.new(input.Position.X, input.Position.Y), os.clock()
+			if pressLook then btn.face.Position = UDim2.fromOffset(0, btn.depth * 0.7) end
+			local conn
+			conn = input:GetPropertyChangedSignal("UserInputState"):Connect(function()
+				local s = input.UserInputState
+				if s ~= Enum.UserInputState.End and s ~= Enum.UserInputState.Cancel then return end
+				conn:Disconnect()
+				if tapInput ~= input then return end
+				tapInput = nil
+				unpress()
+				if s ~= Enum.UserInputState.End then return end
+				local p = Vector2.new(input.Position.X, input.Position.Y)
+				if (p - tapPos).Magnitude <= TAP_MOVE and os.clock() - tapT <= TAP_TIME then onTap() end
+			end)
+		end)
+		--  sécurité : toucher terminé sans qu'on le voie → on libère
+		table.insert(U.conns, UserInputService.InputEnded:Connect(function(input)
+			if input == tapInput then
+				task.defer(function() if tapInput == input then tapInput = nil; unpress() end end)
+			end
+		end))
+	end
+	bindTap(U.mFly, toggleJetpack, false)   -- FLY garde son propre look ON/OFF
+	bindHold(U, U.mUp, function() thrustHeld = true end, function() thrustHeld = false end)
+	bindHold(U, U.mDown, function() downHeld = true end, function() downHeld = false end)
+	bindTap(U.mBoost, tryBoost, true)]=],
+			},
+			{ -- M2
+				find = [=[
+		if t ~= Enum.UserInputType.Touch and t ~= Enum.UserInputType.MouseButton1 then return end
+		if active then return end]=],
+				replace = [=[
+		if t ~= Enum.UserInputType.Touch and t ~= Enum.UserInputType.MouseButton1 then return end
+		if input.UserInputState ~= Enum.UserInputState.Begin then return end   -- [JetSafe v1] glissé arrivé d'ailleurs = ignoré
+		if active then return end]=],
+			},
+		} },
+		{ path = { "ServerStorage", "AdminAbuseTools", "Jetpack", "jetpack gestion" }, class = "LocalScript", edits = {
+			{ -- M1
+				find = [=[
+	U.mFly.hit.InputBegan:Connect(function(input)
+		local t = input.UserInputType
+		if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then toggleJetpack() end
+	end)
+	bindHold(U, U.mUp, function() thrustHeld = true end, function() thrustHeld = false end)
+	bindHold(U, U.mDown, function() downHeld = true end, function() downHeld = false end)
+	bindHold(U, U.mBoost, tryBoost, function() end)]=],
+				replace = [=[
+	--  [JetSafe v1] FLY et BOOST = VRAI TAP : le doigt doit COMMENCER sur le
+	--  bouton (pas y glisser depuis ailleurs), ne presque pas bouger, et se
+	--  relever vite. Un glissé (caméra, joystick) qui passe dessus ne fait rien.
+	local function bindTap(btn, onTap, pressLook)
+		local TAP_MOVE, TAP_TIME = 18, 0.6   -- px max de déplacement, secondes max
+		local tapInput, tapPos, tapT
+		local function unpress()
+			if pressLook and btn.face.Parent then btn.face.Position = UDim2.fromOffset(0, 0) end
+		end
+		btn.hit.InputBegan:Connect(function(input)
+			local t = input.UserInputType
+			if t ~= Enum.UserInputType.Touch and t ~= Enum.UserInputType.MouseButton1 then return end
+			if input.UserInputState ~= Enum.UserInputState.Begin then return end   -- glissé arrivé d'ailleurs
+			if tapInput then return end
+			tapInput, tapPos, tapT = input, Vector2.new(input.Position.X, input.Position.Y), os.clock()
+			if pressLook then btn.face.Position = UDim2.fromOffset(0, btn.depth * 0.7) end
+			local conn
+			conn = input:GetPropertyChangedSignal("UserInputState"):Connect(function()
+				local s = input.UserInputState
+				if s ~= Enum.UserInputState.End and s ~= Enum.UserInputState.Cancel then return end
+				conn:Disconnect()
+				if tapInput ~= input then return end
+				tapInput = nil
+				unpress()
+				if s ~= Enum.UserInputState.End then return end
+				local p = Vector2.new(input.Position.X, input.Position.Y)
+				if (p - tapPos).Magnitude <= TAP_MOVE and os.clock() - tapT <= TAP_TIME then onTap() end
+			end)
+		end)
+		--  sécurité : toucher terminé sans qu'on le voie → on libère
+		table.insert(U.conns, UserInputService.InputEnded:Connect(function(input)
+			if input == tapInput then
+				task.defer(function() if tapInput == input then tapInput = nil; unpress() end end)
+			end
+		end))
+	end
+	bindTap(U.mFly, toggleJetpack, false)   -- FLY garde son propre look ON/OFF
+	bindHold(U, U.mUp, function() thrustHeld = true end, function() thrustHeld = false end)
+	bindHold(U, U.mDown, function() downHeld = true end, function() downHeld = false end)
+	bindTap(U.mBoost, tryBoost, true)]=],
+			},
+			{ -- M2
+				find = [=[
+		if t ~= Enum.UserInputType.Touch and t ~= Enum.UserInputType.MouseButton1 then return end
+		if active then return end]=],
+				replace = [=[
+		if t ~= Enum.UserInputType.Touch and t ~= Enum.UserInputType.MouseButton1 then return end
+		if input.UserInputState ~= Enum.UserInputState.Begin then return end   -- [JetSafe v1] glissé arrivé d'ailleurs = ignoré
+		if active then return end]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "JetpackSafety", class = "LocalScript",
+			source = [=[
+--[[
+	🪂 JETPACK SAFETY  [JetSafe v1]   (LocalScript, StarterPlayerScripts)
+
+	Le bug : quand le jetpack est retiré d'un coup (bouton TP PvP, mise de côté
+	des outils, prêt expiré…), le script du jetpack est coupé AVANT d'avoir pu
+	faire son « déséquiper ». Les forces de vol (LinearVelocity / AlignOrientation)
+	restent alors sur le joueur → il continue de voler SANS jetpack, et
+	l'anticheat le signale.
+
+	Ce script, lui, n'est jamais retiré. Il regarde (4 fois par seconde, plus
+	juste après qu'un outil quitte le perso) s'il reste des forces de vol du
+	jetpack alors qu'AUCUN jetpack n'est en main. Si oui, il fait le ménage que
+	le jetpack aurait dû faire : forces retirées, rotation normale, FOV, UI du
+	jetpack, bouton saut mobile, son de boucle coupé pour les autres.
+
+	Il ne fait RIEN tant que le jetpack est en main : le vol normal n'est pas touché.
+	Retirable : supprime ce script (ou désinstalle JetpackSafety).
+]]
+
+local Players           = game:GetService("Players")
+local RunService        = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local player = Players.LocalPlayer
+local JET_SCRIPT = "jetpack gestion"
+local UI_NAMES = { JetpackUI = true, JetpackBoostGui = true, WindLinesGui = true }
+
+local function jetpackInHand(char)
+	for _, c in ipairs(char:GetChildren()) do
+		if c:IsA("Tool") and c:FindFirstChild(JET_SCRIPT) then return true end
+	end
+	return false
+end
+
+local function check()
+	local char = player.Character
+	if not char or jetpackInHand(char) then return end
+	local root = char:FindFirstChild("HumanoidRootPart")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local cleaned = false
+
+	-- 1) forces de vol orphelines
+	local att = root and root:FindFirstChild("JetpackAttachment")
+	if att then
+		for _, c in ipairs(root:GetChildren()) do
+			if (c:IsA("LinearVelocity") or c:IsA("AlignOrientation")) and c.Attachment0 == att then
+				c:Destroy()
+			end
+		end
+		att:Destroy()
+		if hum then hum.AutoRotate = true end
+		local ev1 = ReplicatedStorage:FindFirstChild("BoostSoundEvent")
+		if ev1 then ev1:FireServer("BoostLoopStop") end
+		local ev2 = ReplicatedStorage:FindFirstChild("JetpackFlameEvent")
+		if ev2 then ev2:FireServer(false) end
+		cleaned = true
+	end
+
+	-- 2) FOV bloqué par le jetpack
+	if char:GetAttribute("JetpackFOV") then
+		char:SetAttribute("JetpackFOV", nil)
+		local cam = workspace.CurrentCamera
+		if cam then cam.FieldOfView = cam:GetAttribute("UIFocusNormalFOV") or 70 end
+		cleaned = true
+	end
+
+	-- 3) UI du jetpack restée à l'écran (+ bouton saut mobile caché par elle)
+	local pg = player:FindFirstChildOfClass("PlayerGui")
+	if pg then
+		local hadUi = false
+		for _, g in ipairs(pg:GetChildren()) do
+			if UI_NAMES[g.Name] then g:Destroy(); hadUi = true end
+		end
+		if hadUi then
+			local tg = pg:FindFirstChild("TouchGui")
+			local f = tg and tg:FindFirstChild("TouchControlFrame")
+			local jb = f and f:FindFirstChild("JumpButton")
+			if jb then jb.Visible = true end
+			cleaned = true
+		end
+	end
+
+	if cleaned then
+		warn("[JetpackSafety] jetpack retiré sans nettoyage → vol coupé proprement")
+	end
+end
+
+-- juste après qu'un outil quitte le perso (on laisse au jetpack le temps de
+-- faire son propre nettoyage d'abord : il passe toujours en premier)
+local function watchChar(char)
+	char.ChildRemoved:Connect(function(c)
+		if c:IsA("Tool") then task.delay(0.2, check) end
+	end)
+end
+if player.Character then watchChar(player.Character) end
+player.CharacterAdded:Connect(watchChar)
+
+-- filet de sécurité : 4 fois par seconde (très léger : 2-3 FindFirstChild)
+local acc = 0
+RunService.Heartbeat:Connect(function(dt)
+	acc += dt
+	if acc < 0.25 then return end
+	acc = 0
+	check()
+end)]=] },
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX15">
+			<Properties>
 				<string name="Name">LivePrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	💎 Prix exacts sur tous les boutons d'achat (vraie réduction Premium / prix régional du joueur)  —  installeur v102
@@ -4649,7 +4904,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX15">
+		<Item class="ModuleScript" referent="RBX16">
 			<Properties>
 				<string name="Name">LivePrices_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4822,7 +5077,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX16">
+		<Item class="ModuleScript" referent="RBX17">
 			<Properties>
 				<string name="Name">LivePrices_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -4874,7 +5129,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX17">
+		<Item class="ModuleScript" referent="RBX18">
 			<Properties>
 				<string name="Name">LockAim</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5147,7 +5402,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX18">
+		<Item class="ModuleScript" referent="RBX19">
 			<Properties>
 				<string name="Name">LockAimBillboards</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -5247,7 +5502,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX19">
+		<Item class="ModuleScript" referent="RBX20">
 			<Properties>
 				<string name="Name">Multiplicateurs</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -6395,7 +6650,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX20">
+		<Item class="ModuleScript" referent="RBX21">
 			<Properties>
 				<string name="Name">Multiplicateurs_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8541,7 +8796,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX21">
+		<Item class="ModuleScript" referent="RBX22">
 			<Properties>
 				<string name="Name">PerfFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8658,7 +8913,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX22">
+		<Item class="ModuleScript" referent="RBX23">
 			<Properties>
 				<string name="Name">PlusPrices</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -8730,7 +8985,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX23">
+		<Item class="ModuleScript" referent="RBX24">
 			<Properties>
 				<string name="Name">PointsSafety</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9131,7 +9386,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX24">
+		<Item class="ModuleScript" referent="RBX25">
 			<Properties>
 				<string name="Name">PvPWeaponFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9308,7 +9563,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX25">
+		<Item class="ModuleScript" referent="RBX26">
 			<Properties>
 				<string name="Name">SubscriptionIcon</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9375,7 +9630,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX26">
+		<Item class="ModuleScript" referent="RBX27">
 			<Properties>
 				<string name="Name">SubscriptionIcon_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9469,7 +9724,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX27">
+		<Item class="ModuleScript" referent="RBX28">
 			<Properties>
 				<string name="Name">SubscriptionIcon_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -9535,7 +9790,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX28">
+		<Item class="ModuleScript" referent="RBX29">
 			<Properties>
 				<string name="Name">SubscriptionPopup</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10272,7 +10527,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX29">
+		<Item class="ModuleScript" referent="RBX30">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ4</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10402,7 +10657,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX30">
+		<Item class="ModuleScript" referent="RBX31">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ5</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10533,7 +10788,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX31">
+		<Item class="ModuleScript" referent="RBX32">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ6</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -10892,7 +11147,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX32">
+		<Item class="ModuleScript" referent="RBX33">
 			<Properties>
 				<string name="Name">SubscriptionPopup_MAJ7</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11008,7 +11263,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX33">
+		<Item class="ModuleScript" referent="RBX34">
 			<Properties>
 				<string name="Name">TimedPass</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11602,7 +11857,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX34">
+		<Item class="ModuleScript" referent="RBX35">
 			<Properties>
 				<string name="Name">TimedPass_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11691,7 +11946,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX35">
+		<Item class="ModuleScript" referent="RBX36">
 			<Properties>
 				<string name="Name">TimedPass_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
@@ -11751,7 +12006,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]></ProtectedString>
 			</Properties>
 		</Item>
-		<Item class="ModuleScript" referent="RBX36">
+		<Item class="ModuleScript" referent="RBX37">
 			<Properties>
 				<string name="Name">UGCTiles</string>
 				<ProtectedString name="Source"><![CDATA[--[[
