@@ -35,6 +35,7 @@ require(game.ServerStorage.INSTALLERS_v102.SubscriptionPopup_MAJ7)() -- après M
 require(game.ServerStorage.INSTALLERS_v102.GiftSubscription_MAJ2)()  -- après GiftSubscription : nom clair « x5 Boost Points Subscription »
 require(game.ServerStorage.INSTALLERS_v102.SubscriptionIcon)()       -- icône ticket (cadeaux + fenêtre), titre plus gros
 require(game.ServerStorage.INSTALLERS_v102.SubscriptionIcon_MAJ2)()  -- icône à gauche, titre sur 1 ligne sans MONTHLY, VIP plus gros dans les cadeaux
+require(game.ServerStorage.INSTALLERS_v102.SubscriptionIcon_MAJ3)()  -- titre qui ne passe plus sous le X, en-tête aligné, liste remontée
 require(game.ServerStorage.INSTALLERS_v102.TimedPass)()
 require(game.ServerStorage.INSTALLERS_v102.PerfFix)()                -- après LockAimBillboards et Multiplicateurs (v2)
 ```
@@ -72,6 +73,7 @@ Pour retirer : même ligne avec `("uninstall")`, **dans l'ordre inverse** de l'i
 | GiftSubscription_MAJ2 | GIFT_CONFIG (noms « x5 / x10 Boost Points Subscription » + texte gris), GiftingClient (cartes « x5 Subscription », titre de confirmation à taille auto) | — |
 | SubscriptionIcon | GIFT_CONFIG (icône de la catégorie SUBSCRIPTION + ratio), SubscriptionPopup (icône en haut à droite, titre plus gros, petit texte du haut caché) | — |
 | SubscriptionIcon_MAJ2 | SubscriptionPopup (icône à gauche, titre 1 ligne sans « MONTHLY »), GIFT_CONFIG (ICON_SCALE : VIP ×1.2), GiftingClient (makeIcon applique ICON_SCALE, reste centrée) | — |
+| SubscriptionIcon_MAJ3 | SubscriptionPopup (taille du titre calculée pour s'arrêter avant le X, icône/titre/X alignés, liste remontée à 62 px) | — |
 | BanReplay_MAJ2 | BanReplay (action « search »), Admin client (barre de recherche + périodes) | — |
 | GiftSubscription | GIFT_CONFIG (catégorie + 2 items à ID 0), GIFT system (livraison + contrôles), GiftingClient (écran SUBSCRIPTION), TimedPasses (_G.TimedPassGift) | — |
 | TimedPass | Z New Process receip handler…, les 2 boutons x5/x10 du shop | TimedPasses, TimedPassClient |
