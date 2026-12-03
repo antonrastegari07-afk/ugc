@@ -3613,7 +3613,7 @@ return function(mode) return Core.run(SPEC, mode) end
 			<Properties>
 				<string name="Name">FinalAudit</string>
 				<ProtectedString name="Source"><![CDATA[--[[
-	🛡️ Audit avant publication : cadeau abonnement (mauvais ID), Give10K, quête groupe en double, daily en double, Try UGC anti-spam, quota DataStore du tuto  —  installeur v102
+	🛡️ Audit avant publication : cadeau abonnement (nouveaux produits 3738803826 / 3738803524), Give10K, quête groupe en double, daily en double, Try UGC anti-spam, quota DataStore du tuto  —  installeur v102
 
 	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
 		require(game.ServerStorage.INSTALLERS_v102.FinalAudit)("check")      -- vérifie sans rien changer
@@ -3622,7 +3622,7 @@ return function(mode) return Core.run(SPEC, mode) end
 ]]
 local Core = require(script.Parent._Core)
 local SPEC = {
-	id = "FinalAudit", title = "🛡️ Audit avant publication : cadeau abonnement (mauvais ID), Give10K, quête groupe en double, daily en double, Try UGC anti-spam, quota DataStore du tuto",
+	id = "FinalAudit", title = "🛡️ Audit avant publication : cadeau abonnement (nouveaux produits 3738803826 / 3738803524), Give10K, quête groupe en double, daily en double, Try UGC anti-spam, quota DataStore du tuto",
 	version = 1, marker = "[Audit v1]",
 	targets = {
 		{ path = { "ReplicatedStorage", "GIFT_CONFIG" }, class = "ModuleScript", edits = {
@@ -3630,13 +3630,13 @@ local SPEC = {
 				find = [=[
 productId = 3738659058, price = 1280, cat = "subscription"]=],
 				replace = [=[
-productId = 0, price = 1280, cat = "subscription"]=],
+productId = 3738803826, price = 1599, cat = "subscription"]=],
 			},
 			{ -- A2
 				find = [=[
 productId = 3738659296, price = 2560, cat = "subscription"]=],
 				replace = [=[
-productId = 0, price = 2560, cat = "subscription"]=],
+productId = 3738803524, price = 3199, cat = "subscription"]=],
 			},
 			{ -- A3
 				find = [=[
