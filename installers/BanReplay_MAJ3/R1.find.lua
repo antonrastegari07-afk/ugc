@@ -1,0 +1,1 @@
+		model.Name = "ReplayRig_" .. rigCount[player.UserId]

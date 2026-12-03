@@ -1,0 +1,1 @@
+		task.delay(30, function() if model.Parent and model.Parent:IsA("PlayerGui") then model:Destroy() end end)

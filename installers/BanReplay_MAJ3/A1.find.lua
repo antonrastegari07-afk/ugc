@@ -1,0 +1,1 @@
+		if #frames < 2 then watching = false ; toast("Replay vide", false) ; return end
