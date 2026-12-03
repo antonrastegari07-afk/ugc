@@ -1,0 +1,1 @@
+		hz = CFG.HZ, why = r.why, camSeen = r.camSeen,

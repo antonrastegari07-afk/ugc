@@ -85,7 +85,7 @@ Pour retirer : même ligne avec `("uninstall")`, **dans l'ordre inverse** de l'i
 | GiftStyle | GiftingClient (palette bleu nuit du menu Settings, contours adoucis, boutons 3D, petits textes en BuilderSans ; disposition identique ; interrupteur `SETTINGS_STYLE` en haut du script) | — |
 | JetpackSafety | 2× jetpack gestion (FLY/BOOST = vrai tap, UP/DOWN doivent commencer sur le bouton) + nouveau LocalScript StarterPlayerScripts/JetpackSafety (retire les forces de vol restées quand le jetpack est retiré sans nettoyage) | — |
 | JetpackSafety_MAJ2 | JetpackSafety (débranche les touches Espace/F/E/Q du jetpack restées actives, rend le bouton saut mobile) + 2× jetpack gestion (marque le bouton saut qu'il cache) | JetpackSafety |
-| BanReplay_MAJ3 | BanReplay (avatar copiable, gardé 300 s) + Admin client (streaming de la map autour du joueur du replay, 2e essai pour l'avatar) | BanReplay, BanReplay_MAJ2 |
+| BanReplay_MAJ3 | BanReplay (type de corps R6/R15 enregistré, avatar fabriqué du même type avec 2 essais par méthode, blocky par défaut en dernier recours, copiable, gardé 300 s) + Admin client (streaming de la map autour du joueur du replay, perso blocky R6 qui imite en attendant / si l'avatar échoue, animations rechargées sur le nouveau corps) | BanReplay, BanReplay_MAJ2 |
 | BanReplay_MAJ2 | BanReplay (action « search »), Admin client (barre de recherche + périodes) | — |
 | GiftSubscription | GIFT_CONFIG (catégorie + 2 items à ID 0), GIFT system (livraison + contrôles), GiftingClient (écran SUBSCRIPTION), TimedPasses (_G.TimedPassGift) | — |
 | TimedPass | Z New Process receip handler…, les 2 boutons x5/x10 du shop | TimedPasses, TimedPassClient |

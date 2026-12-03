@@ -1,1 +1,2 @@
-		local lastNear = nil
+		local function applyAnims(f, t)
+			if not animator then return end
