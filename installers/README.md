@@ -1,8 +1,21 @@
-# 🛠️ Installeurs v102 + v104 + v105 + v106 + v107
+# 🛠️ Installeurs v102 + v104 + v105 + v106 + v107 + v108
 
-## 🆕 Paquet v107 (base : whole_game.rbxl) — fichier `INSTALLERS_v107.rbxmx`
+## 🆕 Paquet v108 (base : whole_game.rbxl) — fichier `INSTALLERS_v108.rbxmx`
+Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v108.rbxmx`
+(dossier `INSTALLERS_v108`). Le prochain paquet sera v109. Jeu arrêté, Barre de commande :
+```lua
+require(game.ServerStorage.INSTALLERS_v108.StreakUI_MAJ3)()   -- APRÈS StreakUI_MAJ2 (v107)
+```
+
+| Installeur v108 | Scripts modifiés (et pourquoi) |
+|---|---|
+| StreakUI_MAJ3 | streak + Howtoplay + Settings Buttons (le badge ♾ des jours permanents devient un bandeau doré avec le mot « PERMANENT » ; message « PERMANENT Reward! » sans signe ; le ♾ reste UNE fois, dans la page « ? » : « ♾️ PERMANENT Rewards », pour faire le lien), StreakRewardsConfig (noms des récompenses : « Slap Hand (Permanent) »… comme « (1 day) ») |
+
+---
+
+## 📦 Paquet v107 (base : whole_game.rbxl) — fichier `INSTALLERS_v107.rbxmx`
 Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v107.rbxmx`
-(dossier `INSTALLERS_v107`). Le prochain paquet sera v108. Jeu arrêté, Barre de commande, une ligne à la fois :
+(dossier `INSTALLERS_v107`). Jeu arrêté, Barre de commande, une ligne à la fois :
 ```lua
 require(game.ServerStorage.INSTALLERS_v107.SettingsPlus_MAJ3)()   -- APRÈS SettingsPlus_MAJ2 (v106)
 require(game.ServerStorage.INSTALLERS_v107.StreakUI_MAJ2)()       -- APRÈS StreakUI (v106)
