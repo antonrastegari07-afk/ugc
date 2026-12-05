@@ -1,8 +1,23 @@
-# 🛠️ Installeurs v102 + v104 + v105 + v106 + v107 + v108 + v109 + v110
+# 🛠️ Installeurs v102 + v104 + v105 + v106 + v107 + v108 + v109 + v110 + v111
 
-## 🆕 Paquet v110 (base : whole_game.rbxl) — fichier `INSTALLERS_v110.rbxmx`
+## 🆕 Paquet v111 (base : whole_game.rbxl) — fichier `INSTALLERS_v111.rbxmx`
+Pour qui a DÉJÀ installé StreakUI_MAJ2 (v107) mais pas encore v108 / v109.
+Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v111.rbxmx`
+(dossier `INSTALLERS_v111`). Le prochain paquet sera v112. Jeu arrêté, Barre de commande, UNE seule ligne :
+```lua
+require(game.ServerStorage.INSTALLERS_v111.StreakUI_FIN)()   -- APRÈS StreakUI_MAJ2 (v107) ; remplace v108 + v109
+```
+Résultat identique à StreakUI_PERM (v110). Ne PAS lancer v108 / v109 / v110 en plus.
+
+| Installeur v111 | Scripts modifiés (et pourquoi) |
+|---|---|
+| StreakUI_FIN | streak + Howtoplay + Settings Buttons (bandeau doré « PERMANENT », jours permanents dorés qui scintillent, message « PERMANENT Reward! », ♾ gardé une fois dans la page « ? », bouton OK vert), StreakRewardsConfig (noms « (Permanent) ») |
+
+---
+
+## 📦 Paquet v110 (base : whole_game.rbxl) — fichier `INSTALLERS_v110.rbxmx`
 Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v110.rbxmx`
-(dossier `INSTALLERS_v110`). Le prochain paquet sera v111. Jeu arrêté, Barre de commande, UNE seule ligne :
+(dossier `INSTALLERS_v110`). Jeu arrêté, Barre de commande, UNE seule ligne :
 ```lua
 require(game.ServerStorage.INSTALLERS_v110.StreakUI_PERM)()   -- APRÈS StreakUI (v106) ; remplace v107 + v108 + v109
 ```
