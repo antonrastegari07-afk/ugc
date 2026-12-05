@@ -1,0 +1,942 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v107</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">SettingsPlus_MAJ3</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🎵 Settings MAJ3 : lecteur de musique — titre centré (plus de liste des musiques), style en petit bouton à droite du titre, 3 boutons centrés  —  installeur v107
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v107.SettingsPlus_MAJ3)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v107.SettingsPlus_MAJ3)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v107.SettingsPlus_MAJ3)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "SettingsPlus_MAJ3", title = "🎵 Settings MAJ3 : lecteur de musique — titre centré (plus de liste des musiques), style en petit bouton à droite du titre, 3 boutons centrés",
+	version = 1, marker = "[SettingsPlus v3]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SettingsUI" }, class = "LocalScript", edits = {
+			{ -- M1
+				find = [=[
+-- 🎵 Lecteur (type = "music") : UN seul cadre, simple.
+--    1) la musique en cours = une liste : clique dessus pour en choisir une autre
+--    2) barre de position (clic ou glisser)
+--    3) ◀◀  II  ▶▶  + la liste des styles (Christmas / Chill) à la place de SHUFFLE
+--    Piloté par _G.MusicCtl (script « music » du Music Player). Le style = item.key.
+function XS.music(parent, item, order)
+	local f = card(parent, order)
+	local col = cardText(f, { label = item.title or item.label }, 0)
+	local M = { dragging = false }
+	local function ctl() local c = _G.MusicCtl return type(c) == "table" and c or nil end
+	local function fmt(t)
+		t = math.max(0, math.floor(tonumber(t) or 0))
+		return string.format("%d:%02d", t // 60, t % 60)
+	end
+	M.songCfg = {
+		placeholder = "Loading music...",
+		options = function()
+			local c, out = ctl(), {}
+			if c then
+				for i, nm in ipairs(c.list()) do table.insert(out, { value = i, name = nm, icon = "🎵" }) end
+			end
+			return out
+		end,
+		get = function() local c = ctl() return c and c.index() or nil end,
+		pick = function(v) local c = ctl() if c then c.play(v) end end,
+	}
+	M.song = XS.dropdown(col, 2, M.songCfg)
+	local seek = new("TextButton", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, Text = "",
+		AutoButtonColor = false, Selectable = false, LayoutOrder = 3 }, col)
+	local track = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.new(1, 0, 0, 6), BackgroundColor3 = SWITCH_OFF, BorderSizePixel = 0 }, seek)
+	corner(track, 3)
+	M.fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = COL.green[1], BorderSizePixel = 0 }, track)
+	corner(M.fill, 3)
+	M.knob = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.fromOffset(16, 16), BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 2 }, track)
+	corner(M.knob, 8)
+	local times = new("Frame", { Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, LayoutOrder = 4 }, col)
+	M.cur = text(times, { Text = "0:00", TextSize = 13, TextColor3 = T.Sub, Size = UDim2.fromScale(0.5, 1), TextWrapped = false })
+	M.len = text(times, { Text = "0:00", TextSize = 13, TextColor3 = T.Sub, Position = UDim2.fromScale(0.5, 0),
+		Size = UDim2.fromScale(0.5, 1), TextXAlignment = Enum.TextXAlignment.Right, TextWrapped = false })
+	local row = new("Frame", { Size = UDim2.new(1, 0, 0, IS_TOUCH and 46 or 50), BackgroundTransparency = 1, LayoutOrder = 5 }, col)
+	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6),
+		SortOrder = Enum.SortOrder.LayoutOrder, VerticalAlignment = Enum.VerticalAlignment.Top }, row)
+	local W = UDim2.new(0.16, -4, 1, 0)
+	local prevB = button3D(row, "◀◀", COL.grey, W, 17, 1)
+	local playB, playL = button3D(row, "II", COL.blue, W, 19, 2)
+	local nextB = button3D(row, "▶▶", COL.grey, W, 17, 3)
+	M.style = XS.dropdown(row, 4, {   -- 🎄 / 🎵 style : la liste s'ouvre en dessous, sur toute la largeur
+		size = UDim2.new(0.52, -6, 1, 0), listParent = col, listOrder = 6, compact = true,
+		options = function() return XS.options(item) end,
+		get = function() return get(item.key) end,
+		pick = function(v)
+			if not loaded then return end
+			setValue(item.key, v, true)
+		end,
+	})
+	M.note = text(col, { Text = "Music is off: turn on \"Music\" above to hear it.", TextSize = 13, TextColor3 = WARN,
+		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 7, Visible = false })]=],
+				replace = [=[
+-- 🎵 Lecteur (type = "music") : UN seul cadre, simple.   [SettingsPlus v3]
+--    1) le titre de la musique en cours (texte centré) + à sa droite un petit bouton
+--       liste pour le style (Christmas / Chill)
+--    2) barre de position (clic ou glisser)
+--    3) ◀◀  II  ▶▶ centrés
+--    Piloté par _G.MusicCtl (script « music » du Music Player). Le style = item.key.
+function XS.music(parent, item, order)
+	local f = card(parent, order)
+	local col = cardText(f, { label = item.title or item.label }, 0)
+	local M = { dragging = false }
+	local function ctl() local c = _G.MusicCtl return type(c) == "table" and c or nil end
+	local function fmt(t)
+		t = math.max(0, math.floor(tonumber(t) or 0))
+		return string.format("%d:%02d", t // 60, t % 60)
+	end
+	local SW = IS_TOUCH and 118 or 136      -- largeur du petit bouton « style »
+	local top = new("Frame", { Size = UDim2.new(1, 0, 0, IS_TOUCH and 40 or 44), BackgroundTransparency = 1,
+		LayoutOrder = 2 }, col)
+	M.name = title(top, { Text = "Loading music...", TextSize = IS_TOUCH and 16 or 18,
+		Size = UDim2.new(1, -(SW + 10), 1, -4), TextXAlignment = Enum.TextXAlignment.Center,
+		TextTruncate = Enum.TextTruncate.AtEnd })
+	local styleHost = new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0),
+		Size = UDim2.new(0, SW, 1, 0), BackgroundTransparency = 1 }, top)
+	M.style = XS.dropdown(styleHost, 1, {   -- 🎄 / 🎵 : la liste s'ouvre en dessous, sur toute la largeur
+		size = UDim2.fromScale(1, 1), listParent = col, listOrder = 3, compact = true,
+		options = function() return XS.options(item) end,
+		get = function() return get(item.key) end,
+		pick = function(v)
+			if not loaded then return end
+			setValue(item.key, v, true)
+		end,
+	})
+	local seek = new("TextButton", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, Text = "",
+		AutoButtonColor = false, Selectable = false, LayoutOrder = 4 }, col)
+	local track = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.new(1, 0, 0, 6), BackgroundColor3 = SWITCH_OFF, BorderSizePixel = 0 }, seek)
+	corner(track, 3)
+	M.fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = COL.green[1], BorderSizePixel = 0 }, track)
+	corner(M.fill, 3)
+	M.knob = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.fromOffset(16, 16), BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 2 }, track)
+	corner(M.knob, 8)
+	local times = new("Frame", { Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, LayoutOrder = 5 }, col)
+	M.cur = text(times, { Text = "0:00", TextSize = 13, TextColor3 = T.Sub, Size = UDim2.fromScale(0.5, 1), TextWrapped = false })
+	M.len = text(times, { Text = "0:00", TextSize = 13, TextColor3 = T.Sub, Position = UDim2.fromScale(0.5, 0),
+		Size = UDim2.fromScale(0.5, 1), TextXAlignment = Enum.TextXAlignment.Right, TextWrapped = false })
+	local row = new("Frame", { Size = UDim2.new(1, 0, 0, IS_TOUCH and 46 or 50), BackgroundTransparency = 1, LayoutOrder = 6 }, col)
+	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8),
+		HorizontalAlignment = Enum.HorizontalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder }, row)
+	local W = UDim2.new(0, IS_TOUCH and 64 or 74, 1, 0)
+	local prevB = button3D(row, "◀◀", COL.grey, W, 17, 1)
+	local playB, playL = button3D(row, "II", COL.blue, W, 19, 2)
+	local nextB = button3D(row, "▶▶", COL.grey, W, 17, 3)
+	M.note = text(col, { Text = "Music is off: turn on \"Music\" above to hear it.", TextSize = 13, TextColor3 = WARN,
+		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 7, Visible = false })]=],
+			},
+			{ -- M2
+				find = [=[
+	local function full()
+		M.note.Visible = get("SettingMusicEnabled") == false
+		local c = ctl()
+		if not c then return end
+		playL.Text = c.paused() and "▶" or "II"
+		M.song.paintBar()
+		if M.song.open then M.song.build() end
+		paint()
+	end]=],
+				replace = [=[
+	local function full()
+		M.note.Visible = get("SettingMusicEnabled") == false
+		local c = ctl()
+		if not c then return end
+		playL.Text = c.paused() and "▶" or "II"
+		local nm = c.name()
+		M.name.Text = (nm ~= "" and nm) or "..."   -- [SettingsPlus v3] titre en texte, centré
+		paint()
+	end]=],
+			},
+			{ -- M3
+				find = [=[
+		local c = ctl()
+		if not c then
+			M.songCfg.placeholder = "Music player unavailable"
+			M.song.paintBar()
+			return
+		end]=],
+				replace = [=[
+		local c = ctl()
+		if not c then
+			M.name.Text = "Music player unavailable"   -- [SettingsPlus v3]
+			return
+		end]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX3">
+			<Properties>
+				<string name="Name">StreakUI_MAJ2</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🔥 Streak MAJ2 : 100 jours + récompenses PERMANENTES (gardées tant que la streak tient), bouton ? d'explication, fenêtre sans contour  —  installeur v107
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v107.StreakUI_MAJ2)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v107.StreakUI_MAJ2)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v107.StreakUI_MAJ2)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "StreakUI_MAJ2", title = "🔥 Streak MAJ2 : 100 jours + récompenses PERMANENTES (gardées tant que la streak tient), bouton ? d'explication, fenêtre sans contour",
+	version = 1, marker = "[StreakUI v2]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "streak + Howtoplay + Settings Buttons" }, class = "LocalScript", edits = {
+			{ -- K0
+				find = [=[
+	label(panel, { Name = "StreakTitle", Text = "DAILY STREAK", TextSize = 26, ZIndex = 31,
+		Position = UDim2.fromOffset(18, 6), Size = UDim2.new(1, -90, 0, 46),]=],
+				replace = [=[
+	label(panel, { Name = "StreakTitle", Text = "DAILY STREAK", TextSize = 26, ZIndex = 31,
+		Position = UDim2.fromOffset(18, 6), Size = UDim2.new(1, -140, 0, 46),   -- [StreakUI v2] place pour le bouton ?]=],
+			},
+			{ -- K1
+				find = [=[
+	panelStroke.Thickness    = 2
+	panelStroke.Transparency = 0.1]=],
+				replace = [=[
+	panelStroke.Thickness    = 0   -- [StreakUI v2] pas de contour sur la fenêtre
+	panelStroke.Transparency = 1]=],
+			},
+			{ -- K2
+				find = [=[
+	xBtn.Activated:Connect(function() closePanel() end)]=],
+				replace = [=[
+	xBtn.Activated:Connect(function() closePanel() end)
+
+	-- ❔ [StreakUI v2] bouton « ? » : explique simplement les récompenses (temporaires, permanentes,
+	--    points, spins, boosts), comment on les gagne et si on les garde
+	local qBtn = Instance.new("TextButton")
+	qBtn.Name             = "Info"
+	qBtn.Text             = ""
+	qBtn.AutoButtonColor  = false
+	qBtn.BackgroundColor3 = Color3.new(1, 1, 1)
+	qBtn.BorderSizePixel  = 0
+	qBtn.Parent           = panel
+	label(qBtn, { Text = "?", TextSize = 24, Size = UDim2.fromScale(1, 1) })
+	local qSlot, _, qGrad = make3D(qBtn, Color3.fromRGB(12, 48, 110), 10)
+	qGrad.Color       = ColorSequence.new(Color3.fromRGB(55, 145, 240), Color3.fromRGB(20, 85, 180))
+	qSlot.AnchorPoint = Vector2.new(1, 0)
+	qSlot.Position    = UDim2.new(1, -64, 0, 8)
+	qSlot.Size        = UDim2.fromOffset(44, 46)
+
+	S.info = Instance.new("ScrollingFrame")
+	S.info.Name                   = "StreakInfo"
+	S.info.Position               = UDim2.fromOffset(10, S.TOP)
+	S.info.Size                   = UDim2.new(1, -20, 1, -(S.TOP + 10))
+	S.info.BackgroundColor3       = Color3.fromRGB(9, 11, 16)
+	S.info.BackgroundTransparency = 0.02
+	S.info.BorderSizePixel        = 0
+	S.info.ScrollBarThickness     = 4
+	S.info.ScrollBarImageColor3   = Color3.fromRGB(255, 160, 30)
+	S.info.CanvasSize             = UDim2.new()
+	S.info.AutomaticCanvasSize    = Enum.AutomaticSize.Y
+	S.info.ScrollingDirection     = Enum.ScrollingDirection.Y
+	S.info.Visible                = false
+	S.info.ZIndex                 = 40
+	S.info.Parent                 = panel
+	corner(S.info, 10)
+	do
+		local l = Instance.new("UIListLayout")
+		l.Padding   = UDim.new(0, 6)
+		l.SortOrder = Enum.SortOrder.LayoutOrder
+		l.Parent    = S.info
+		local p = Instance.new("UIPadding")
+		p.PaddingTop, p.PaddingBottom = UDim.new(0, 6), UDim.new(0, 10)
+		p.PaddingLeft, p.PaddingRight = UDim.new(0, 6), UDim.new(0, 10)
+		p.Parent = S.info
+	end
+	-- une image par type de récompense (prise dans StreakRewardsConfig)
+	local IMG = {}
+	if StreakRewardsConfig and type(StreakRewardsConfig.Rewards) == "table" then
+		for day = 1, TOTAL do
+			local r = StreakRewardsConfig.Rewards[day]
+			if r and r.image and not IMG[r.type] then IMG[r.type] = r.image end
+		end
+	end
+	local function infoRow(order, icon, head, body, col)
+		local fr = Instance.new("Frame")
+		fr.Size                   = UDim2.new(1, 0, 0, 0)
+		fr.AutomaticSize          = Enum.AutomaticSize.Y
+		fr.BackgroundColor3       = Color3.new(1, 1, 1)
+		fr.BackgroundTransparency = 0.94
+		fr.BorderSizePixel        = 0
+		fr.LayoutOrder            = order
+		fr.ZIndex                 = 41
+		fr.Parent                 = S.info
+		corner(fr, 10)
+		local IC = f(36, 42)
+		if type(icon) == "string" and icon:find("rbxasset", 1, true) then
+			local im = Instance.new("ImageLabel")
+			im.BackgroundTransparency = 1
+			im.Image    = icon
+			im.Position = UDim2.fromOffset(8, 8)
+			im.Size     = UDim2.fromOffset(IC, IC)
+			im.ZIndex   = 42
+			im.Parent   = fr
+		else
+			label(fr, { Text = icon or "", TextSize = f(24, 28), Font = Enum.Font.GothamMedium,
+				Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(IC, IC), ZIndex = 42 })
+		end
+		local colF = Instance.new("Frame")
+		colF.BackgroundTransparency = 1
+		colF.Position      = UDim2.fromOffset(IC + 18, 0)
+		colF.Size          = UDim2.new(1, -(IC + 26), 0, 0)
+		colF.AutomaticSize = Enum.AutomaticSize.Y
+		colF.ZIndex        = 41
+		colF.Parent        = fr
+		local l = Instance.new("UIListLayout")
+		l.Padding   = UDim.new(0, 2)
+		l.SortOrder = Enum.SortOrder.LayoutOrder
+		l.Parent    = colF
+		local p = Instance.new("UIPadding")
+		p.PaddingTop, p.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8)
+		p.Parent = colF
+		label(colF, { Text = head, TextSize = f(16, 18), TextColor3 = col or Color3.new(1, 1, 1),
+			Size = UDim2.new(1, 0, 0, f(20, 22)), TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 1, ZIndex = 42 })
+		label(colF, { Text = body, TextSize = f(13, 15), TextColor3 = Color3.fromRGB(205, 208, 216),
+			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true,
+			TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 2, ZIndex = 42 })
+	end
+	label(S.info, { Text = "HOW IT WORKS", TextSize = 14, TextColor3 = Color3.fromRGB(255, 195, 90),
+		Size = UDim2.new(1, 0, 0, 22), TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 0, ZIndex = 42 })
+	local ORANGE, GREEN, GOLDC = Color3.fromRGB(255, 190, 60), Color3.fromRGB(120, 235, 150), Color3.fromRGB(255, 215, 70)
+	infoRow(1, ICON, "Play every day", "Join once a day: your streak goes up by 1. A new day starts at midnight (your time). Staying in the game works too.", ORANGE)
+	infoRow(2, "💔", "Missed a day?", "Your streak is lost. You can get it back the same day with Recover Streak. If not, it starts again at 1.", Color3.fromRGB(255, 110, 110))
+	infoRow(3, "🎁", "Claim your rewards", "Reach a day with a gift, then press CLAIM. No rush: a reward waits for you until you claim it.", GREEN)
+	infoRow(4, IMG.points, "Points", "Added to your points right away. They are yours forever.", GOLDC)
+	infoRow(5, IMG.spins, "Free Spins", "Added to your spins. Use them whenever you want.", GOLDC)
+	infoRow(6, IMG.boost, "Boosts", "You earn points faster (x2, x5...) for 30 minutes. After that, it stops.", GOLDC)
+	infoRow(7, IMG.tool, "1-Day Weapons  ⏳", "Yours for 1 day only. Weapons only work in 1v1 fights.", Color3.fromRGB(255, 200, 90))
+	infoRow(8, IMG.perm or "♾️", "Permanent Rewards  ♾️",
+		"Yours as long as your streak lasts! Weapons work in 1v1 fights. Slap Hand and coils go in your backpack."
+		.. " If you lose your streak, you lose them. Reach the day again to win them back.", GOLDC)
+	do
+		local okInfo = Instance.new("TextButton")
+		okInfo.Name             = "InfoOk"
+		okInfo.Text             = ""
+		okInfo.AutoButtonColor  = false
+		okInfo.BackgroundColor3 = Color3.fromRGB(40, 175, 75)
+		okInfo.BorderSizePixel  = 0
+		okInfo.Parent           = S.info
+		label(okInfo, { Text = "GOT IT", TextSize = f(17, 19), Size = UDim2.fromScale(1, 1) })
+		local okInfoSlot = make3D(okInfo, Color3.fromRGB(8, 65, 25), 10)
+		okInfoSlot.Size        = UDim2.new(1, 0, 0, f(46, 50))
+		okInfoSlot.LayoutOrder = 99
+		okInfoSlot.ZIndex      = 41
+		okInfoSlot.Edge.ZIndex = 41
+		okInfo.ZIndex          = 42
+		for _, d in ipairs(okInfo:GetDescendants()) do
+			if d:IsA("GuiObject") then d.ZIndex = 43 end
+		end
+		okInfo.Activated:Connect(function() S.info.Visible = false end)
+	end
+	qBtn.Activated:Connect(function()
+		S.info.Visible = not S.info.Visible
+		if S.info.Visible then S.info.CanvasPosition = Vector2.new(0, 0) end
+	end)
+	panel:GetPropertyChangedSignal("Visible"):Connect(function()
+		if not panel.Visible then S.info.Visible = false end
+	end)
+
+	-- ♾️ [StreakUI v2] petit badge doré sur les jours à récompense PERMANENTE
+	for day = 1, TOTAL do
+		local ref = nodeRefs[day]
+		if ref and ref.reward and ref.reward.type == "perm" then
+			local tag = label(ref.node, { Name = "PermTag", Text = "♾", TextSize = f(13, 15),
+				AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 4, 0, -4), Size = UDim2.fromOffset(f(20, 22), f(20, 22)),
+				BackgroundTransparency = 0, BackgroundColor3 = Color3.fromRGB(205, 150, 20),
+				TextColor3 = Color3.new(1, 1, 1), ZIndex = 36 })
+			corner(tag, 11)
+		end
+	end]=],
+			},
+			{ -- K3
+				find = [=[
+			if res.temp then
+				showClaimNotification("Weapon Unlocked!",]=],
+				replace = [=[
+			if res.perm then   -- [StreakUI v2] récompense permanente (tant que la streak tient)
+				showClaimNotification("Permanent Reward! ♾️",
+					(res.label or "Reward") .. " — yours as long as your streak lasts!",
+					Color3.fromRGB(255, 215, 70))
+			elseif res.temp then
+				showClaimNotification("Weapon Unlocked!",]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "Streak system (+rewards)" }, class = "Script", edits = {
+			{ -- P1
+				find = [=[
+-- ✅ API pour le système 1v1 : set des armes temporaires ACTIVES (non expirées)]=],
+				replace = [=[
+-- ♾️ [StreakUI v2] RÉCOMPENSES PERMANENTES (type "perm" dans StreakRewardsConfig)
+--    Possédées TANT QUE LA STREAK TIENT : rien de plus n'est sauvegardé, on regarde
+--    « jour réclamé » + « streak actuelle ≥ ce jour ». Pendant la fenêtre de recover
+--    (streak perdue mais récupérable aujourd'hui), on garde l'ancienne streak.
+local function permEffStreak(rec)
+	local s = rec.streak or 0
+	if rec.recoverDeadline and rec.recoverDeadline > os.time() then s = math.max(s, rec.prevStreak or 0) end
+	return s
+end
+local function permActive(rec, kind)
+	local out, s = {}, permEffStreak(rec)
+	for day, r in pairs(Config.Rewards) do
+		if r.type == "perm" and r.kind == kind and rec.claimedSet[day] and s >= day then out[r.toolName] = true end
+	end
+	return out
+end
+-- objets du sac (Slap Hand, coils) actifs · nil = données pas encore chargées
+_G.GetStreakPermGear = function(userId)
+	local rec = flameData[userId]
+	return rec and permActive(rec, "gear") or nil
+end
+-- donne / retire les objets permanents du sac (copies marquées StreakPerm, jamais celles d'un gamepass)
+_G.StreakPermSync = function(player)
+	if not player or not player.Parent then return end
+	local rec = flameData[player.UserId]
+	if not rec then return end
+	local want = permActive(rec, "gear")
+	local function hasTool(c, name)
+		if not c then return false end
+		for _, t in ipairs(c:GetChildren()) do
+			if t:IsA("Tool") and t.Name == name then return true end
+		end
+		return false
+	end
+	local removed = false
+	for _, h in ipairs({ player:FindFirstChildOfClass("Backpack"), player.Character, player:FindFirstChild("StarterGear") }) do
+		for _, c in ipairs(h and h:GetChildren() or {}) do
+			if c:IsA("Tool") and c:GetAttribute("StreakPerm") == true and not want[c.Name] then
+				if h == player.Character then
+					local hum = h:FindFirstChildOfClass("Humanoid")
+					if hum then pcall(function() hum:UnequipTools() end) end
+				end
+				c:Destroy()
+				removed = true
+			end
+		end
+	end
+	-- s'il a AUSSI le gamepass de cet objet : GamepassTools le lui redonne tout de suite
+	if removed and _G.GamepassToolsSync then task.defer(_G.GamepassToolsSync, player) end
+	local pa = _G.PlayersInArena
+	if player:GetAttribute("InArena") == true or (type(pa) == "table" and pa[player.UserId]) then return end
+	local SS = game:GetService("ServerStorage")
+	for name in pairs(want) do
+		local tpl = SS:FindFirstChild(name)
+		if tpl and tpl:IsA("Tool") then
+			local sg = player:FindFirstChild("StarterGear")
+			if sg and not hasTool(sg, name) then
+				local t = tpl:Clone() ; t:SetAttribute("StreakPerm", true) ; t.Parent = sg
+			end
+			local bp = player:FindFirstChildOfClass("Backpack")
+			if bp and not hasTool(bp, name) and not hasTool(player.Character, name) then
+				local t = tpl:Clone() ; t:SetAttribute("StreakPerm", true) ; t.Parent = bp
+			end
+		elseif not tpl then
+			warn("[Streak] Outil permanent introuvable dans ServerStorage : " .. tostring(name))
+		end
+	end
+end
+
+-- ✅ API pour le système 1v1 : set des armes temporaires ACTIVES (non expirées)]=],
+			},
+			{ -- P2
+				find = [=[
+		if exp > now then set[name] = true end
+	end
+	return set]=],
+				replace = [=[
+		if exp > now then set[name] = true end
+	end
+	for name in pairs(permActive(rec, "gun")) do set[name] = true end   -- [StreakUI v2] armes permanentes
+	return set]=],
+			},
+			{ -- P3
+				find = [=[
+		elseif reward.type == "tool" then]=],
+				replace = [=[
+		elseif reward.type == "perm" then
+			-- [StreakUI v2] permanent : le jour réclamé suffit (gardé tant que la streak ≥ ce jour)
+			granted = game:GetService("ServerStorage"):FindFirstChild(reward.toolName) ~= nil
+			if not granted then errCode = "missing_tool" end
+
+		elseif reward.type == "tool" then]=],
+			},
+			{ -- P4
+				find = [=[
+				temp       = (reward.type == "tool"),  -- arme donnée 1 jour]=],
+				replace = [=[
+				temp       = (reward.type == "tool"),  -- arme donnée 1 jour
+				perm       = (reward.type == "perm"),  -- [StreakUI v2] gardé tant que la streak tient]=],
+			},
+			{ -- P5
+				find = [=[
+	flameProcessLogin(player)  -- met à jour streak + save + attribs
+	syncToClient(player)]=],
+				replace = [=[
+	flameProcessLogin(player)  -- met à jour streak + save + attribs
+	syncToClient(player)
+	if _G.StreakPermSync then task.defer(_G.StreakPermSync, player) end   -- [StreakUI v2] objets permanents]=],
+			},
+			{ -- P6
+				find = [=[
+		player:SetAttribute("FlameRecoverResult", "success")]=],
+				replace = [==[
+		player:SetAttribute("FlameRecoverResult", "success")
+		if _G.StreakPermSync then task.defer(_G.StreakPermSync, player) end   -- [StreakUI v2]]==],
+			},
+			{ -- P7
+				find = [=[
+					if ok then syncToClient(player) end]=],
+				replace = [=[
+					if ok then
+						syncToClient(player)
+						if _G.StreakPermSync then _G.StreakPermSync(player) end   -- [StreakUI v2] streak perdue → objets retirés
+					end]=],
+			},
+			{ -- P8
+				find = [=[
+local function onPlayerAdded(player)
+	task.spawn(function()]=],
+				replace = [=[
+local function onPlayerAdded(player)
+	-- [StreakUI v2] objets permanents redonnés après chaque réapparition (après GamepassTools)
+	player.CharacterAdded:Connect(function()
+		task.delay(3.5, function()
+			if player.Parent and _G.StreakPermSync then _G.StreakPermSync(player) end
+		end)
+	end)
+	task.spawn(function()]=],
+			},
+			{ -- P9
+				find = [=[
+		print(string.format("[Streak] %s a réclamé jour %d (%s)", player.Name, day, reward.type))]=],
+				replace = [=[
+		if reward.type == "perm" and _G.StreakPermSync then task.defer(_G.StreakPermSync, player) end   -- [StreakUI v2]
+		print(string.format("[Streak] %s a réclamé jour %d (%s)", player.Name, day, reward.type))]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "StreakRewardsConfig" }, class = "ModuleScript", edits = {
+			{ -- R1
+				find = [=[
+Config.TOTAL_DAYS = 35]=],
+				replace = [=[
+Config.TOTAL_DAYS = 100   -- [StreakUI v2] 35 → 100 jours (récompenses permanentes jusqu'au jour 100)]=],
+			},
+			{ -- R2
+				find = [=[
+	[35] = { type = "points", amount = 25000,                     image = "rbxassetid://97693677869695", label = "25,000 Points" },
+}]=],
+				replace = [=[
+	[35] = { type = "points", amount = 25000,                     image = "rbxassetid://97693677869695", label = "25,000 Points" },
+
+	-- ♾️ [StreakUI v2] RÉCOMPENSES PERMANENTES : gardées TANT QUE LA STREAK TIENT.
+	--    Streak perdue (et pas récupérée) → l'objet est retiré. Il revient en atteignant ce jour à nouveau.
+	--    type = "perm" · kind = "gun"  → arme du 1v1 (comme les armes de streak 1 jour)
+	--                    kind = "gear" → objet du sac (Slap Hand, coils), redonné à chaque réapparition
+	--    toolName = nom EXACT du Tool dans ServerStorage
+	[40]  = { type = "perm", kind = "gear", toolName = "Slap Hand",    image = "rbxassetid://120851567501837", label = "Slap Hand ♾️" },
+	[50]  = { type = "perm", kind = "gun",  toolName = "ShotGun",      image = "rbxassetid://93286076885365",  label = "ShotGun ♾️" },
+	[60]  = { type = "perm", kind = "gear", toolName = "SpeedCoil",    image = "rbxassetid://99170415",        label = "Speed Coil ♾️" },
+	[75]  = { type = "perm", kind = "gun",  toolName = "AK47",         image = "rbxassetid://103303630616096", label = "AK47 ♾️" },
+	[90]  = { type = "perm", kind = "gear", toolName = "Gravity Coil", image = "rbxassetid://16619617",        label = "Gravity Coil ♾️" },
+	[100] = { type = "perm", kind = "gun",  toolName = "Minigun",      image = "rbxassetid://132199729083079", label = "Minigun ♾️" },
+}]=],
+			},
+			{ -- R3
+				find = [=[
+		assert(r.type == "points" or r.type == "boost" or r.type == "spins" or r.type == "tool",]=],
+				replace = [=[
+		assert(r.type == "points" or r.type == "boost" or r.type == "spins" or r.type == "tool" or r.type == "perm",   -- [StreakUI v2] + perm]=],
+			},
+			{ -- R4
+				find = [=[
+		if r.type == "tool"   then assert(type(r.toolName) == "string", "toolName manquant jour " .. day) end]=],
+				replace = [=[
+		if r.type == "tool"   then assert(type(r.toolName) == "string", "toolName manquant jour " .. day) end
+		if r.type == "perm"   then   -- [StreakUI v2]
+			assert(type(r.toolName) == "string", "toolName manquant jour " .. day)
+			assert(r.kind == "gun" or r.kind == "gear", "kind (gun / gear) manquant jour " .. day)
+		end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "GamepassTools" }, class = "Script", edits = {
+			{ -- G1
+				find = [=[
+				if c:IsA("Tool") and c.Name == name and c:GetAttribute("AdminLoanId") == nil
+					and c:GetAttribute("AAEventTool") == nil then]=],
+				replace = [=[
+				if c:IsA("Tool") and c.Name == name and c:GetAttribute("AdminLoanId") == nil
+					and c:GetAttribute("AAEventTool") == nil
+					and c:GetAttribute("StreakPerm") == nil then   -- [StreakUI v2] les objets de streak restent]=],
+			},
+			{ -- G2
+				find = [=[
+print("✅ GamepassTools chargé (outils de gamepass, un seul script)")]=],
+				replace = [=[
+-- [StreakUI v2] utilisé par la streak : redonne les outils de gamepass après le retrait d'un objet de streak
+_G.GamepassToolsSync = function(player)
+	if player and player.Parent then task.spawn(sync, player, false) end
+end
+
+print("✅ GamepassTools chargé (outils de gamepass, un seul script)")]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

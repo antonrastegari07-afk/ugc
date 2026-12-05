@@ -1,0 +1,16 @@
+{
+  "id": "SettingsPlus_MAJ3",
+  "title": "🎵 Settings MAJ3 : lecteur de musique — titre centré (plus de liste des musiques), style en petit bouton à droite du titre, 3 boutons centrés",
+  "version": 1,
+  "marker": "[SettingsPlus v3]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
+  "bundle": "v107",
+  "baseline": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "SettingsUI"], "folder": "SettingsPlus", "edits": ["U1", "U2", "U3", "U4", "U5", "U6", "U7"]},
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "SettingsUI"], "folder": "SettingsPlus_MAJ2", "edits": ["A1", "A2", "A3", "A4"]}
+  ],
+  "targets": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "SettingsUI"], "class": "LocalScript", "edits": ["M1", "M2", "M3"]}
+  ],
+  "creates": []
+}

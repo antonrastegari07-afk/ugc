@@ -1,8 +1,23 @@
-# 🛠️ Installeurs v102 + v104 + v105 + v106
+# 🛠️ Installeurs v102 + v104 + v105 + v106 + v107
 
-## 🆕 Paquet v106 (base : whole_game.rbxl) — fichier `INSTALLERS_v106.rbxmx`
+## 🆕 Paquet v107 (base : whole_game.rbxl) — fichier `INSTALLERS_v107.rbxmx`
+Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v107.rbxmx`
+(dossier `INSTALLERS_v107`). Le prochain paquet sera v108. Jeu arrêté, Barre de commande, une ligne à la fois :
+```lua
+require(game.ServerStorage.INSTALLERS_v107.SettingsPlus_MAJ3)()   -- APRÈS SettingsPlus_MAJ2 (v106)
+require(game.ServerStorage.INSTALLERS_v107.StreakUI_MAJ2)()       -- APRÈS StreakUI (v106)
+```
+
+| Installeur v107 | Scripts modifiés (et pourquoi) |
+|---|---|
+| SettingsPlus_MAJ3 | SettingsUI (lecteur de musique : plus de liste des musiques, le titre est un texte centré ; le style est un petit bouton liste à droite du titre ; ◀◀ II ▶▶ centrés) |
+| StreakUI_MAJ2 | streak + Howtoplay + Settings Buttons (plus de contour sur la fenêtre ; bouton « ? » qui explique simplement points, spins, boosts, armes 1 jour, récompenses permanentes ; badge ♾ sur les jours permanents ; message « Permanent Reward! »), StreakRewardsConfig (piste de 100 jours + 6 récompenses permanentes : 40 Slap Hand · 50 ShotGun · 60 Speed Coil · 75 AK47 · 90 Gravity Coil · 100 Minigun), Streak system (+rewards) (récompenses permanentes gardées tant que la streak tient, retirées si elle est perdue ; armes en 1v1, Slap Hand et coils dans le sac à chaque réapparition), GamepassTools (ne retire jamais un objet de streak ; redonne l'objet de gamepass après le retrait d'un objet de streak) |
+
+---
+
+## 📦 Paquet v106 (base : whole_game.rbxl) — fichier `INSTALLERS_v106.rbxmx`
 Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v106.rbxmx`
-(dossier `INSTALLERS_v106`). Le prochain paquet sera v107. Jeu arrêté, Barre de commande, une ligne à la fois :
+(dossier `INSTALLERS_v106`). Jeu arrêté, Barre de commande, une ligne à la fois :
 ```lua
 require(game.ServerStorage.INSTALLERS_v106.SettingsPlus_MAJ2)()      -- APRÈS SettingsPlus (v105)
 require(game.ServerStorage.INSTALLERS_v106.StreakUI)()               -- fenêtre streak + correctifs
