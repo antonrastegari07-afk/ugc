@@ -1,0 +1,68 @@
+{
+  "id": "StreakUI_MAJ4",
+  "title": "🔥 Streak MAJ4 : bouton OK vert (il ne redevient plus gris quand la streak est perdue)",
+  "version": 1,
+  "marker": "[StreakUI v4]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
+  "bundle": "v109",
+  "baseline": [
+    {
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "streak + Howtoplay + Settings Buttons"
+      ],
+      "folder": "StreakUI",
+      "edits": [
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+        "C6",
+        "C5"
+      ]
+    },
+    {
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "streak + Howtoplay + Settings Buttons"
+      ],
+      "folder": "StreakUI_MAJ2",
+      "edits": [
+        "K0",
+        "K1",
+        "K2",
+        "K3"
+      ]
+    },
+    {
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "streak + Howtoplay + Settings Buttons"
+      ],
+      "folder": "StreakUI_MAJ3",
+      "edits": [
+        "T1",
+        "T2",
+        "T3"
+      ]
+    }
+  ],
+  "targets": [
+    {
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "streak + Howtoplay + Settings Buttons"
+      ],
+      "class": "LocalScript",
+      "edits": [
+        "G1",
+        "G2"
+      ]
+    }
+  ],
+  "creates": []
+}

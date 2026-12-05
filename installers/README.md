@@ -1,8 +1,23 @@
-# 🛠️ Installeurs v102 + v104 + v105 + v106 + v107 + v108
+# 🛠️ Installeurs v102 + v104 + v105 + v106 + v107 + v108 + v109
 
-## 🆕 Paquet v108 (base : whole_game.rbxl) — fichier `INSTALLERS_v108.rbxmx`
+## 🆕 Paquet v109 (base : whole_game.rbxl) — fichier `INSTALLERS_v109.rbxmx`
+Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v109.rbxmx`
+(dossier `INSTALLERS_v109`). Le prochain paquet sera v110. Jeu arrêté, Barre de commande, dans cet ordre :
+```lua
+require(game.ServerStorage.INSTALLERS_v107.StreakUI_MAJ2)()   -- récompenses permanentes (APRÈS StreakUI v106)
+require(game.ServerStorage.INSTALLERS_v108.StreakUI_MAJ3)()   -- mot PERMANENT
+require(game.ServerStorage.INSTALLERS_v109.StreakUI_MAJ4)()   -- bouton OK vert
+```
+
+| Installeur v109 | Scripts modifiés (et pourquoi) |
+|---|---|
+| StreakUI_MAJ4 | streak + Howtoplay + Settings Buttons (le bouton OK de la fenêtre streak est vert ; il ne redevient plus gris foncé quand la streak est perdue) |
+
+---
+
+## 📦 Paquet v108 (base : whole_game.rbxl) — fichier `INSTALLERS_v108.rbxmx`
 Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v108.rbxmx`
-(dossier `INSTALLERS_v108`). Le prochain paquet sera v109. Jeu arrêté, Barre de commande :
+(dossier `INSTALLERS_v108`). Jeu arrêté, Barre de commande :
 ```lua
 require(game.ServerStorage.INSTALLERS_v108.StreakUI_MAJ3)()   -- APRÈS StreakUI_MAJ2 (v107)
 ```
