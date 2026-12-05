@@ -1,0 +1,1 @@
+		player:SetAttribute("FlameRecoverResult", "success")

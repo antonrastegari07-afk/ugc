@@ -1,8 +1,23 @@
-# 🛠️ Installeurs v102 + v104 + v105 + v106 + v107 + v108 + v109
+# 🛠️ Installeurs v102 + v104 + v105 + v106 + v107 + v108 + v109 + v110
 
-## 🆕 Paquet v109 (base : whole_game.rbxl) — fichier `INSTALLERS_v109.rbxmx`
+## 🆕 Paquet v110 (base : whole_game.rbxl) — fichier `INSTALLERS_v110.rbxmx`
+Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v110.rbxmx`
+(dossier `INSTALLERS_v110`). Le prochain paquet sera v111. Jeu arrêté, Barre de commande, UNE seule ligne :
+```lua
+require(game.ServerStorage.INSTALLERS_v110.StreakUI_PERM)()   -- APRÈS StreakUI (v106) ; remplace v107 + v108 + v109
+```
+⚠️ Installeur TOUT-EN-UN : il fait d'un coup StreakUI_MAJ2 (v107) + StreakUI_MAJ3 (v108) + StreakUI_MAJ4 (v109).
+Ne PAS lancer ces trois-là en plus (ils s'arrêteraient sans rien changer).
+
+| Installeur v110 | Scripts modifiés (et pourquoi) |
+|---|---|
+| StreakUI_PERM | streak + Howtoplay + Settings Buttons (fenêtre sans contour ; bouton « ? » d'explication ; bandeau doré « PERMANENT » + jours permanents dorés qui scintillent ; message « PERMANENT Reward! » ; bouton OK vert), StreakRewardsConfig (100 jours + 6 récompenses « (Permanent) » : 40 Slap Hand · 50 ShotGun · 60 Speed Coil · 75 AK47 · 90 Gravity Coil · 100 Minigun), Streak system (+rewards) (récompenses gardées tant que la streak tient, retirées si elle est perdue), GamepassTools (ne retire jamais un objet de streak ; redonne l'objet de gamepass) |
+
+---
+
+## 📦 Paquet v109 (base : whole_game.rbxl) — fichier `INSTALLERS_v109.rbxmx`
 Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v109.rbxmx`
-(dossier `INSTALLERS_v109`). Le prochain paquet sera v110. Jeu arrêté, Barre de commande, dans cet ordre :
+(dossier `INSTALLERS_v109`). Jeu arrêté, Barre de commande, dans cet ordre :
 ```lua
 require(game.ServerStorage.INSTALLERS_v107.StreakUI_MAJ2)()   -- récompenses permanentes (APRÈS StreakUI v106)
 require(game.ServerStorage.INSTALLERS_v108.StreakUI_MAJ3)()   -- mot PERMANENT
