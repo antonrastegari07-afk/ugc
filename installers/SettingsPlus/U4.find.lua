@@ -1,0 +1,1 @@
+	if d and d.type == "choice" then

@@ -1,0 +1,17 @@
+			{ type = "choice", key = "SettingNight", label = "Time of Day", default = false,
+				options = {
+					{ value = false, name = "Day" },
+					{ value = true,  name = "Night" },
+				} },
+			{ type = "toggle", key = "SettingExtraBillboards", label = "Head Tags", default = true },
+			{ type = "choice", key = "SettingPointStyle", label = "Points Style", default = 0,
+				watchAttrs = { "IsVIP", "NoobStyle2" },
+				options = {
+					{ value = 0, name = "Classic" },
+					{ value = 1, name = "VIP Gold",
+						locked = "Requires the VIP gamepass.",
+						owned = function(p) return p:GetAttribute("IsVIP") == true end },
+					{ value = 2, name = "Noob's Friend",
+						locked = "Help the noob finish his quests to unlock it.",
+						owned = function(p) return p:GetAttribute("NoobStyle2") == true end },
+				} },

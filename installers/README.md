@@ -1,8 +1,36 @@
-# 🛠️ Installeurs v102 + v104
+# 🛠️ Installeurs v102 + v104 + v105
 
-## 🆕 Paquet v104 (base : whole_game.rbxl) — fichier `INSTALLERS_v104.rbxmx`
+## 🆕 Paquet v105 (base : whole_game.rbxl) — fichier `INSTALLERS_v105.rbxmx`
+Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v105.rbxmx`
+(dossier `INSTALLERS_v105`). Le prochain paquet sera v106. Jeu arrêté, Barre de commande, une ligne à la fois :
+```lua
+require(game.ServerStorage.INSTALLERS_v105.StageLabelFix)()          -- texte du stage : le bon numéro dès le chargement
+require(game.ServerStorage.INSTALLERS_v105.RebirthSave)()            -- rebirth puis quitter tout de suite : bien sauvegardé
+require(game.ServerStorage.INSTALLERS_v105.SettingsPlus)()           -- Settings : musique, ciel, effets, VIP Gold, auto perf
+require(game.ServerStorage.INSTALLERS_v105.SkipButtonStyle)()        -- bouton SKIP de l'écran de chargement en style 3D
+require(game.ServerStorage.INSTALLERS_v105.Multiplicateurs_MAJ4)()   -- APRÈS Multiplicateurs_MAJ3 (v104) : favoris + x total après le nom
+```
+Vérifier sans rien changer : même ligne avec `("check")` à la fin. Retirer : `("uninstall")`.
+
+⚠️ Sécurité : un script caché (backdoor) est dans `ReplicatedStorage > AdminAbuse_Skies > Anime Sky > BloomDefect > ExtraData > Shifter > PoseLink`.
+Il charge un module externe (`require(139590959377658)`). Supprime-le :
+```lua
+game.ReplicatedStorage.AdminAbuse_Skies["Anime Sky"].BloomDefect.ExtraData:Destroy()
+```
+
+| Installeur v105 | Scripts modifiés (et pourquoi) | Créés |
+|---|---|---|
+| StageLabelFix | StarterGui > # Stage > … > update stage (lit aussi l'attribut StageNow posé par le serveur au chargement → plus « Stage » sans numéro) | — |
+| RebirthSave | time (le rebirth est appliqué tout de suite par le serveur, sans attendre un 2e message du client ; le message du client qui suit est ignoré), rebirth server system (joueur parti pendant la sauvegarde du rebirth → le rebirth du jour lui est rendu) | — |
+| SettingsPlus | SettingsConfig (Audio : style + lecteur ; Display : Sky, Atmosphere, Falling Effects ; Points Style sans « Noob's Friend », icône VIP), SettingsUI (listes déroulantes style Feedback amélioré, lecteur de musique, ciel/atmosphère, clic VIP Gold sans VIP → offre VIP, auto performance réécrite), music (pause, avancer, suivante/précédente, choix de la musique et du dossier, plus de boucle à chaque image), make pop th add (`_G.ShowVIPOffer`), time (4 nouveaux réglages sauvegardés + type « texte ») | SettingsExtras (ModuleScript), PersonalEffects (LocalScript) |
+| SkipButtonStyle | Loading screen (bouton SKIP : face en dégradé vert + socle, comme les boutons des Settings) | — |
+| Multiplicateurs_MAJ4 | Admin client (favoris = section de 👤 PLAYER PROFILE, plus de bouton séparé ; multiplicateur total écrit après le nom comme au-dessus de la tête, plus en badge) | — |
+
+---
+
+## 📦 Paquet v104 (base : whole_game.rbxl) — fichier `INSTALLERS_v104.rbxmx`
 Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v104.rbxmx`
-(dossier `INSTALLERS_v104`, à côté de l'ancien `INSTALLERS_v102`). Chaque nouveau paquet a un nouveau numéro (le prochain sera v105). Jeu arrêté, Barre de commande, une ligne à la fois :
+(dossier `INSTALLERS_v104`, à côté de l'ancien `INSTALLERS_v102`). Chaque nouveau paquet a un nouveau numéro. Jeu arrêté, Barre de commande, une ligne à la fois :
 ```lua
 require(game.ServerStorage.INSTALLERS_v104.Multiplicateurs_MAJ3)()   -- section Multiplicateurs v3 + carte BOOSTS du profil + ⭐ favoris
 require(game.ServerStorage.INSTALLERS_v104.BanReplay_MAJ7)()         -- replays : enregistrer un joueur d'un AUTRE serveur

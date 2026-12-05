@@ -1,0 +1,1 @@
+	local newGapEnd  = 0

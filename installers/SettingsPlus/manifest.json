@@ -1,0 +1,19 @@
+{
+  "id": "SettingsPlus",
+  "title": "⚙️ Settings : lecteur de musique, ciel & atmosphère, effets qui tombent, VIP Gold, auto performance",
+  "version": 1,
+  "marker": "[SettingsPlus v1]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
+  "bundle": "v105",
+  "targets": [
+    {"path": ["ReplicatedStorage", "SettingsConfig"], "class": "ModuleScript", "edits": ["K1", "K2", "K3"]},
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "SettingsUI"], "class": "LocalScript", "edits": ["U1", "U2", "U3", "U4", "U5", "U6", "U7"]},
+    {"path": ["StarterGui", "Music Player", "music"], "class": "LocalScript", "edits": ["M1"]},
+    {"path": ["StarterGui", "VIP offer", "make pop th add"], "class": "LocalScript", "edits": ["V1"]},
+    {"path": ["ServerScriptService", "time"], "class": "Script", "edits": ["S1", "S2"]}
+  ],
+  "creates": [
+    {"parent": ["ReplicatedStorage"], "name": "SettingsExtras", "class": "ModuleScript", "file": "SettingsExtras.lua"},
+    {"parent": ["StarterPlayer", "StarterPlayerScripts"], "name": "PersonalEffects", "class": "LocalScript", "file": "PersonalEffects.client.lua"}
+  ]
+}

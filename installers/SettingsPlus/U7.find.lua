@@ -1,0 +1,1 @@
+	if get("SettingPerfPreset") ~= m then setValue("SettingPerfPreset", m) end

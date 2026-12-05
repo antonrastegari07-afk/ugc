@@ -1,0 +1,1 @@
+-- Si le joueur achète le pass pendant la partie

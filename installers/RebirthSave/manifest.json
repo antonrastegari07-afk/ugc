@@ -1,0 +1,13 @@
+{
+  "id": "RebirthSave",
+  "title": "🔄 Rebirth + quitter tout de suite : le retour au checkpoint du rebirth est bien sauvegardé",
+  "version": 1,
+  "marker": "[RebirthSave v1]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
+  "bundle": "v105",
+  "targets": [
+    {"path": ["ServerScriptService", "time"], "class": "Script", "edits": ["T1", "T2"]},
+    {"path": ["ServerScriptService", "rebirth server system"], "class": "Script", "edits": ["S1", "S2", "S3"]}
+  ],
+  "creates": []
+}

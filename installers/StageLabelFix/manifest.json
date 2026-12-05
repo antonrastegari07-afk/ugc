@@ -1,0 +1,12 @@
+{
+  "id": "StageLabelFix",
+  "title": "🧭 Texte du stage : affiche le bon numéro dès le chargement (plus « Stage » avant le 1er checkpoint touché)",
+  "version": 1,
+  "marker": "[StageLabel v1]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
+  "bundle": "v105",
+  "targets": [
+    {"path": ["StarterGui", "# Stage", "Frame", "stageFrame", "update stage"], "class": "LocalScript", "edits": ["U1"]}
+  ],
+  "creates": []
+}

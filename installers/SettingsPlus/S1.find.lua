@@ -1,0 +1,1 @@
+		SettingViewConsole     = { kind = "range", min = 0, max = 2, default = 0 },

@@ -1,0 +1,2374 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v105</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">Multiplicateurs_MAJ4</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	⭐ Profil admin : favoris = section de « 👤 PLAYER PROFILE » · multiplicateur total écrit après le nom (comme au-dessus de la tête)  —  installeur v105
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v105.Multiplicateurs_MAJ4)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v105.Multiplicateurs_MAJ4)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v105.Multiplicateurs_MAJ4)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Multiplicateurs_MAJ4", title = "⭐ Profil admin : favoris = section de « 👤 PLAYER PROFILE » · multiplicateur total écrit après le nom (comme au-dessus de la tête)",
+	version = 1, marker = "[MultiReg v4]",
+	targets = {
+		{ path = { "ServerStorage", "AdminClientScripts.", "Admin client" }, class = "LocalScript", edits = {
+			{ -- F1
+				find = [=[
+	sectionLabel(body, 1, "ONLINE PLAYERS (tap to view)")
+	local listHolder = Instance.new("Frame")
+	listHolder.Size = UDim2.new(1, 0, 0, 0)
+	listHolder.AutomaticSize = Enum.AutomaticSize.Y
+	listHolder.BackgroundTransparency = 1
+	listHolder.LayoutOrder = 2]=],
+				replace = [=[
+	-- ⭐ [MultiReg v4] section FAVORIS juste sous la recherche
+	if economy.FavSection then pcall(economy.FavSection, body, 1, screenProfile) end
+	sectionLabel(body, 3, "ONLINE PLAYERS (tap to view)")
+	local listHolder = Instance.new("Frame")
+	listHolder.Size = UDim2.new(1, 0, 0, 0)
+	listHolder.AutomaticSize = Enum.AutomaticSize.Y
+	listHolder.BackgroundTransparency = 1
+	listHolder.LayoutOrder = 4]=],
+			},
+			{ -- F2
+				find = [=[
+	table.insert(ACTIONS, { id = "favorites", name = "⭐ FAVORIS", color = GOLD })
+	if economy.HOME_TABS and economy.HOME_TABS[1] and type(economy.HOME_TABS[1].ids) == "table" then
+		table.insert(economy.HOME_TABS[1].ids, "favorites")   -- onglet 👥 Joueurs
+	end]=],
+				replace = [=[
+	-- ⭐ [MultiReg v4] Les favoris sont maintenant une SECTION de « 👤 PLAYER PROFILE »
+	--    (sous la recherche, au-dessus des joueurs en ligne). Plus de bouton séparé sur l'accueil.
+	economy.FavSection = function(body, order, reopen)
+		sectionLabel(body, order, "⭐ FAVORIS (toucher = profil · ✖ = retirer)")
+		local holder = Instance.new("Frame")
+		holder.Size = UDim2.new(1, 0, 0, 0)
+		holder.AutomaticSize = Enum.AutomaticSize.Y
+		holder.BackgroundTransparency = 1
+		holder.LayoutOrder = order + 1
+		holder.ZIndex = 11
+		holder.Parent = body
+		local lay = Instance.new("UIListLayout")
+		lay.Padding = UDim.new(0, IS_MOBILE and 6 or 9)
+		lay.SortOrder = Enum.SortOrder.LayoutOrder
+		lay.Parent = holder
+		local function msg(t, col)
+			local f = Instance.new("Frame")
+			f.Size = UDim2.new(1, 0, 0, IS_MOBILE and 44 or 50) ; f.BackgroundColor3 = C.BG_DARK ; f.BorderSizePixel = 0
+			f.LayoutOrder = 1 ; f.ZIndex = 11 ; f.Parent = holder
+			corner(f, 10)
+			label(f, { text = t, size = UDim2.new(1, -16, 1, 0), position = UDim2.new(0, 8, 0, 0), color = col,
+				textSize = IS_MOBILE and 11 or 13, wrapped = true, zIndex = 12 })
+		end
+		local fill
+		fill = function()
+			if not holder.Parent then return end
+			for _, c in ipairs(holder:GetChildren()) do
+				if not c:IsA("UIListLayout") then c:Destroy() end
+			end
+			if not F.list then
+				if F.err then msg("⚠️ " .. F.err, C.ORANGE) ; F.err = nil return end   -- erreur : affichée une fois, pas de boucle
+				msg("Chargement des favoris…", C.TEXT_GREY)
+				Fav.ensure(fill)
+				return
+			end
+			if #F.list == 0 then
+				msg("Aucun favori. Ouvre le profil d'un joueur et touche « ☆ Ajouter aux favoris ».", C.TEXT_DIM)
+				return
+			end
+			local lightRow = economy.MR_lightRow
+			for i, e in ipairs(F.list) do
+				local online = game:GetService("Players"):GetPlayerByUserId(tonumber(e.u) or 0) ~= nil
+				local row = lightRow(holder, i, e.u, tostring(e.d or e.n or e.u),
+					"@" .. tostring(e.n or e.u) .. "  ·  ajouté le " .. os.date("%d/%m/%Y", tonumber(e.at) or 0),
+					online and "🟢 sur ce serveur" or "", online and C.GREEN_DARK or C.BG_DARK, GOLD,
+					function() openProfileDetail(tostring(e.u), reopen) end)
+				local x = Instance.new("TextButton")
+				x.AnchorPoint = Vector2.new(1, 0.5)
+				x.Position = UDim2.new(1, -(IS_MOBILE and 112 or 154), 0.5, 0)
+				x.Size = UDim2.new(0, IS_MOBILE and 28 or 32, 0, IS_MOBILE and 28 or 32)
+				x.BackgroundColor3 = C.RED_DARK
+				x.BorderSizePixel = 0
+				x.Font = FONT
+				x.Text = "✖"
+				x.TextColor3 = C.TEXT_WHITE
+				x.TextSize = IS_MOBILE and 12 or 14
+				x.ZIndex = 14
+				x.Parent = row
+				corner(x, 8)
+				x.Activated:Connect(function()
+					Fav.toggle(e.u, e.n, e.d, function(ok, m) toast(m, ok) ; fill() end)
+				end)
+			end
+		end
+		fill()
+	end]=],
+			},
+			{ -- M1
+				find = [=[
+				chip(strip, 1, total > 0 and ("⚡ x" .. total) or "⚡ aucun boost", total > 0 and GOLD or C.TEXT_DIM)]=],
+				replace = [=[
+				-- 🏷️ [MultiReg v4] le multiplicateur total n'est plus un badge : il est écrit APRÈS LE NOM
+				--    (x7.00 vert et penché, comme au-dessus de la tête des joueurs à côté de leurs points)
+				pcall(economy.MR_nameMult, hc, profile, total)]=],
+			},
+			{ -- M2
+				find = [=[
+	economy.ProfileExtras = function(body, profile, hc)
+		local uid = tonumber(profile and profile.userId)
+		if not uid or not body or not body.Parent then return end
+		local strip = headerStrip(hc)]=],
+				replace = [=[
+	-- ⚡ [MultiReg v4] Multiplicateur écrit juste après le nom, même look que le billboard des points
+	--    (FredokaOne, « x%.2f », vert si > 1 sinon gris, contour noir, penché de -15°).
+	--    Joueur sur ce serveur → sa vraie valeur (attribut PointsMultiplier, en direct, = au-dessus de sa tête).
+	--    Sinon → le total calculé (pass + abonnements), affiché dès qu'il est connu.
+	economy.MR_nameMult = function(hc, profile, total)
+		if typeof(hc) ~= "Instance" or not hc.Parent then return end
+		local want = profile.displayName or profile.name
+		local nameL
+		for _, c in ipairs(hc:GetChildren()) do
+			if c:IsA("TextLabel") and c.Text == want then nameL = c break end
+		end
+		if not nameL then return end
+		local m = hc:FindFirstChild("NameMult")
+		if not m then
+			m = Instance.new("TextLabel")
+			m.Name = "NameMult"
+			m.BackgroundTransparency = 1
+			m.Font = Enum.Font.FredokaOne
+			m.TextStrokeTransparency = 0.3
+			m.TextXAlignment = Enum.TextXAlignment.Left
+			m.TextSize = math.floor(nameL.TextSize * 0.85 + 0.5)
+			m.Rotation = -15
+			m.AutomaticSize = Enum.AutomaticSize.X
+			m.Size = UDim2.new(0, 0, 0, nameL.Size.Y.Offset)
+			m.ZIndex = nameL.ZIndex + 1
+			m.Text = ""
+			m.Parent = hc
+			local baseW = nameL.Size.X.Offset
+			local function place()
+				if not (nameL.Parent and m.Parent) then return end
+				-- le nom laisse la place au multiplicateur (il est coupé « … » s'il est très long)
+				nameL.Size = UDim2.new(nameL.Size.X.Scale, baseW - m.AbsoluteSize.X - 10, nameL.Size.Y.Scale, nameL.Size.Y.Offset)
+				local w = math.min(nameL.TextBounds.X, nameL.AbsoluteSize.X)
+				m.Position = UDim2.new(nameL.Position.X.Scale, nameL.Position.X.Offset + w + 8,
+					nameL.Position.Y.Scale, nameL.Position.Y.Offset)
+			end
+			m:GetPropertyChangedSignal("AbsoluteSize"):Connect(place)
+			nameL:GetPropertyChangedSignal("TextBounds"):Connect(place)
+			local plr = game:GetService("Players"):GetPlayerByUserId(tonumber(profile.userId) or 0)
+			if plr then
+				local conn = plr:GetAttributeChangedSignal("PointsMultiplier"):Connect(function()
+					if m.Parent then economy.MR_nameMult(hc, profile, m:GetAttribute("Total")) end
+				end)
+				m.Destroying:Connect(function() conn:Disconnect() end)
+			end
+			task.defer(place)
+		end
+		if total ~= nil then m:SetAttribute("Total", total) end
+		local plr = game:GetService("Players"):GetPlayerByUserId(tonumber(profile.userId) or 0)
+		local b = plr and plr:GetAttribute("PointsMultiplier")
+		if type(b) ~= "number" then
+			local t = m:GetAttribute("Total")
+			b = (type(t) == "number") and math.max(1, t) or nil
+		end
+		m.Text = b and string.format("x%.2f", b) or ""
+		m.TextColor3 = (b and b > 1) and Color3.fromRGB(0, 255, 0) or Color3.fromRGB(150, 150, 150)
+	end
+	economy.ProfileExtras = function(body, profile, hc)
+		local uid = tonumber(profile and profile.userId)
+		if not uid or not body or not body.Parent then return end
+		pcall(economy.MR_nameMult, hc, profile, nil)   -- [MultiReg v4] valeur en direct tout de suite (joueur en ligne)
+		local strip = headerStrip(hc)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX3">
+			<Properties>
+				<string name="Name">RebirthSave</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🔄 Rebirth + quitter tout de suite : le retour au checkpoint du rebirth est bien sauvegardé  —  installeur v105
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v105.RebirthSave)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v105.RebirthSave)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v105.RebirthSave)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "RebirthSave", title = "🔄 Rebirth + quitter tout de suite : le retour au checkpoint du rebirth est bien sauvegardé",
+	version = 1, marker = "[RebirthSave v1]",
+	targets = {
+		{ path = { "ServerScriptService", "time" }, class = "Script", edits = {
+			{ -- T1
+				find = [=[
+_G.authorizeRebirth = function(userId)
+	rebirthAuthorized[userId] = os.time()
+end]=],
+				replace = [=[
+_G.authorizeRebirth = function(userId)
+	rebirthAuthorized[userId] = os.time()
+	-- 🔄 [RebirthSave v1] Le rebirth est appliqué TOUT DE SUITE, ici, sur le serveur.
+	--    Avant : le serveur attendait un 2e message du client (YesRebirthEvent). Si le joueur
+	--    quittait entre les deux, le rebirth du jour était dépensé mais jamais appliqué
+	--    → au retour il était sur son ancien checkpoint.
+	--    Maintenant : retour au Checkpoint 1 + écriture de la sauvegarde dans la même seconde.
+	local p = Players:GetPlayerByUserId(userId)
+	if p and p.Parent and not dataLoading[userId] then
+		rebirthAuthorized[userId] = nil   -- usage unique : le YesRebirthEvent qui suit est ignoré
+		local ok, err = pcall(applyRebirthLogic, p)
+		if not ok then warn("[RebirthSave] " .. tostring(err)) end
+	end
+end]=],
+			},
+			{ -- T2
+				find = [=[
+	if not authTime then
+		-- Aucune autorisation : le remote a été appelé hors du parcours normal.]=],
+				replace = [=[
+	if not authTime then
+		-- 🔄 [RebirthSave v1] rebirth déjà appliqué par le serveur juste avant → normal, rien à faire
+		if player:GetAttribute("JustRebirthed") then return end
+		-- Aucune autorisation : le remote a été appelé hors du parcours normal.]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "rebirth server system" }, class = "Script", edits = {
+			{ -- S1
+				find = [=[
+	local newGapEnd  = 0]=],
+				replace = [=[
+	local newGapEnd  = 0
+	local prevLast, prevReset = 0, 0   -- 🔄 [RebirthSave v1] valeurs d'avant (pour rendre le rebirth si besoin)]=],
+			},
+			{ -- S2
+				find = [=[
+			-- Autorisation
+			wasAllowed      = true]=],
+				replace = [=[
+			-- Autorisation
+			prevLast, prevReset = d.lastRebirthAt or 0, d.resetAt or 0   -- 🔄 [RebirthSave v1]
+			wasAllowed      = true]=],
+			},
+			{ -- S3
+				find = [=[
+	-- Autoriser dans le script principal]=],
+				replace = [=[
+	-- 🔄 [RebirthSave v1] Parti PENDANT la sauvegarde (≈ 1 s) : le rebirth n'a pas pu être
+	--    appliqué → on le REND (compteur du jour remis comme avant). Jamais dépensé pour rien.
+	if not player.Parent then
+		pcall(function()
+			rebirthCountDailyStore:UpdateAsync("DailyRebirthCount_" .. userId, function(old)
+				if type(old) ~= "table" or old.lastRebirthAt ~= now then return nil end
+				old.count         = math.max(0, (old.count or 1) - 1)
+				old.lastRebirthAt = prevLast
+				old.resetAt       = prevReset
+				return old
+			end)
+		end)
+		invalidateCache(userId)
+		processing[userId] = nil
+		print("[REBIRTH] Rendu (joueur parti avant l'application): " .. player.Name)
+		return
+	end
+
+	-- Autoriser dans le script principal]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX4">
+			<Properties>
+				<string name="Name">SettingsPlus</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	⚙️ Settings : lecteur de musique, ciel & atmosphère, effets qui tombent, VIP Gold, auto performance  —  installeur v105
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v105.SettingsPlus)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v105.SettingsPlus)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v105.SettingsPlus)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "SettingsPlus", title = "⚙️ Settings : lecteur de musique, ciel & atmosphère, effets qui tombent, VIP Gold, auto performance",
+	version = 1, marker = "[SettingsPlus v1]",
+	targets = {
+		{ path = { "ReplicatedStorage", "SettingsConfig" }, class = "ModuleScript", edits = {
+			{ -- K1
+				find = [=[
+C.PerfCustomDesc  = "Custom: you changed the advanced settings below."]=],
+				replace = [=[
+C.PerfCustomDesc  = "Custom: you changed the advanced settings below."
+
+-- 🎵 [SettingsPlus v1] STYLES DE MUSIQUE (Settings > Audio > Music Style)
+--    where = "gui"       → dossier dans StarterGui > Music Player
+--    where = "workspace" → dossier dans Workspace
+--    Ajoute / retire une ligne pour proposer un autre dossier de musiques.
+C.MusicStyles = {
+	{ value = 0, name = "Christmas", icon = "🎄", where = "gui",       folder = "Music" },
+	{ value = 1, name = "Chill",     icon = "🎵", where = "workspace", folder = "music avant" },
+}
+local musicStyleOptions = {}
+for _, s in ipairs(C.MusicStyles) do
+	table.insert(musicStyleOptions, { value = s.value, name = s.name, icon = s.icon })
+end]=],
+			},
+			{ -- K2
+				find = [=[
+			{ type = "toggle", key = "SettingMusicEnabled", label = "Music", default = true },
+			{ type = "stepper", key = "SettingMusicVolume", label = "Music Volume",
+				min = 0, max = 100, step = 5, default = 10, suffix = "%" },
+		},]=],
+				replace = [=[
+			{ type = "toggle", key = "SettingMusicEnabled", label = "Music", default = true },
+			{ type = "stepper", key = "SettingMusicVolume", label = "Music Volume",
+				min = 0, max = 100, step = 5, default = 10, suffix = "%" },
+			-- 🎵 [SettingsPlus v1] lecteur : pause, avancer, musique suivante / précédente, choisir la musique
+			{ type = "header", text = "MUSIC PLAYER" },
+			{ type = "dropdown", key = "SettingMusicStyle", label = "Music Style", default = 0,
+				options = musicStyleOptions },
+			{ type = "music", label = "Now Playing" },
+		},]=],
+			},
+			{ -- K3
+				find = [=[
+			{ type = "choice", key = "SettingNight", label = "Time of Day", default = false,
+				options = {
+					{ value = false, name = "Day" },
+					{ value = true,  name = "Night" },
+				} },
+			{ type = "toggle", key = "SettingExtraBillboards", label = "Head Tags", default = true },
+			{ type = "choice", key = "SettingPointStyle", label = "Points Style", default = 0,
+				watchAttrs = { "IsVIP", "NoobStyle2" },
+				options = {
+					{ value = 0, name = "Classic" },
+					{ value = 1, name = "VIP Gold",
+						locked = "Requires the VIP gamepass.",
+						owned = function(p) return p:GetAttribute("IsVIP") == true end },
+					{ value = 2, name = "Noob's Friend",
+						locked = "Help the noob finish his quests to unlock it.",
+						owned = function(p) return p:GetAttribute("NoobStyle2") == true end },
+				} },]=],
+				replace = [=[
+			-- 🌌 [SettingsPlus v1] ciel + atmosphère (liste lue dans Lighting et AdminAbuse_Skies)
+			{ type = "header", text = "SKY" },
+			{ type = "dropdown", key = "SettingSky", label = "Sky", default = "day", options = "skyOptions" },
+			{ type = "dropdown", key = "SettingAtmo", label = "Atmosphere", default = "auto", options = "atmoOptions" },
+			-- ❄️ effets personnels (toi seul les vois)
+			{ type = "header", text = "EFFECTS" },
+			{ type = "dropdown", key = "SettingFollowFX", label = "Falling Effects", default = 0,
+				desc = "Only you see them. They pause near the start and end islands.",
+				options = {
+					{ value = 0, name = "Off",           icon = "🚫" },
+					{ value = 1, name = "Snow",          icon = "❄️" },
+					{ value = 2, name = "Autumn Leaves", icon = "🍂" },
+				} },
+			{ type = "header", text = "HUD" },
+			{ type = "toggle", key = "SettingExtraBillboards", label = "Head Tags", default = true },
+			{ type = "choice", key = "SettingPointStyle", label = "Points Style", default = 0,
+				watchAttrs = { "IsVIP" },
+				options = {
+					{ value = 0, name = "Classic" },
+					{ value = 1, name = "VIP Gold", icon = "rbxassetid://93460778559039", offer = "vip",
+						locked = "Requires the VIP gamepass.",
+						owned = function(p) return p:GetAttribute("IsVIP") == true end },
+				} },]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SettingsUI" }, class = "LocalScript", edits = {
+			{ -- U1
+				find = [=[
+		cells[i] = { lbl = lbl, grad = grad, edge = edge, opt = opt }
+		btn.Activated:Connect(function()
+			if not loaded then return end
+			if opt.owned and not opt.owned(player) then
+				note.Text = opt.locked or "Locked."]=],
+				replace = [=[
+		cells[i] = { lbl = lbl, grad = grad, edge = edge, opt = opt }
+		if opt.icon then   -- 🖼️ [SettingsPlus v1] icône dans le bouton (ex. VIP Gold)
+			new("ImageLabel", { BackgroundTransparency = 1, Image = opt.icon, ScaleType = Enum.ScaleType.Fit,
+				AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 8, 0.5, 0), Size = UDim2.fromOffset(24, 24),
+				ZIndex = 5 }, btn)
+			pad(lbl, 0, 0, 26, 0)
+		end
+		btn.Activated:Connect(function()
+			if not loaded then return end
+			if opt.owned and not opt.owned(player) then
+				-- 👑 [SettingsPlus v1] pas le VIP → l'offre VIP s'ouvre par-dessus les Settings
+				if opt.offer == "vip" and type(_G.ShowVIPOffer) == "function" then
+					task.spawn(pcall, _G.ShowVIPOffer)
+				end
+				note.Text = opt.locked or "Locked."]=],
+			},
+			{ -- U2
+				find = [=[
+---------------------------------------------------------------------
+-- 📋 LA LISTE (une section par catégorie)]=],
+				replace = [=[
+---------------------------------------------------------------------
+-- 🔽 LISTES DÉROULANTES + 🎵 LECTEUR DE MUSIQUE  [SettingsPlus v1]
+--    Même style que le choix de catégorie du Feedback, en mieux : icônes, petits
+--    titres de groupe, ✓ sur le choix actuel, une seule liste ouverte à la fois,
+--    la liste s'ouvre directement sur le choix actuel.
+---------------------------------------------------------------------
+local XS = {
+	FONT = Enum.Font.FredokaOne,
+	ACCENT = Color3.fromRGB(59, 130, 246), CARD = Color3.fromRGB(27, 29, 37),
+	SUB = Color3.fromRGB(148, 152, 162), TXT = Color3.fromRGB(238, 240, 245), SOFT = Color3.fromRGB(147, 197, 253),
+}
+do
+	local ok, mod = pcall(function() return require(ReplicatedStorage:WaitForChild("SettingsExtras", 10)) end)
+	if ok and type(mod) == "table" then XS.Extras = mod end
+end
+-- options : table · fonction · nom d'une liste de SettingsExtras (ex. "skyOptions")
+function XS.options(item)
+	local o = item.options
+	if type(o) == "string" then o = XS.Extras and XS.Extras[o] end
+	if type(o) == "function" then
+		local ok, r = pcall(o)
+		return (ok and type(r) == "table") and r or {}
+	end
+	return type(o) == "table" and o or {}
+end
+function XS.nameOf(item, v)
+	for _, o in ipairs(XS.options(item)) do
+		if not o.header and o.value == v then return o.name, o.icon end
+	end
+	return nil
+end
+-- icône : image (rbxassetid://) ou emoji
+function XS.icon(parent, ic, size, x)
+	if type(ic) ~= "string" or ic == "" then return nil end
+	local p = { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, x, 0.5, 0), Size = UDim2.fromOffset(size, size) }
+	if ic:find("rbxasset", 1, true) then
+		p.Image, p.ScaleType = ic, Enum.ScaleType.Fit
+		return new("ImageLabel", p, parent)
+	end
+	p.Text, p.TextSize, p.Font, p.TextColor3 = ic, size - 4, Enum.Font.GothamMedium, Color3.new(1, 1, 1)
+	return new("TextLabel", p, parent)
+end
+
+-- cfg = { options = fn, get = fn, pick = fn(value), placeholder = "..." }
+function XS.dropdown(parent, order, cfg)
+	local S = IS_TOUCH
+	local ROW = S and 38 or 42
+	local box = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = XS.CARD, BackgroundTransparency = 0.15, BorderSizePixel = 0,
+		ClipsDescendants = true, LayoutOrder = order }, parent)
+	corner(box, 12)
+	local boxStroke = new("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 1.5, Transparency = 1 }, box)
+	pad(box, 4, 4, 4, 4)
+	new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, box)
+	local bar = new("TextButton", { Size = UDim2.new(1, 0, 0, S and 40 or 46), BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.96, BorderSizePixel = 0, AutoButtonColor = false, Text = "", LayoutOrder = 1 }, box)
+	corner(bar, 9)
+	new("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 1.5, Transparency = 0.45 }, bar)
+	local iconBox = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, 30, 1, 0),
+		Position = UDim2.fromOffset(10, 0) }, bar)
+	local lbl = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 0),
+		Size = UDim2.new(1, -56, 1, 0), Font = XS.FONT, TextSize = S and 14 or 16, TextColor3 = XS.TXT,
+		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Text = "" }, bar)
+	local arrow = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0),
+		Size = UDim2.fromOffset(18, 14), BackgroundTransparency = 1, Rotation = 180 }, bar)
+	for _, a in ipairs({ { 45, -3.5 }, { -45, 3.5 } }) do
+		local b = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, a[2], 0.5, -1),
+			Size = UDim2.fromOffset(10, 2), Rotation = a[1], BackgroundColor3 = XS.SUB, BorderSizePixel = 0 }, arrow)
+		new("UICorner", { CornerRadius = UDim.new(1, 0) }, b)
+	end
+	local rows = new("ScrollingFrame", { Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0,
+		ScrollBarThickness = 3, ScrollBarImageColor3 = Color3.new(1, 1, 1), ScrollBarImageTransparency = 0.4,
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollingDirection = Enum.ScrollingDirection.Y, Visible = false, Selectable = false, LayoutOrder = 2 }, box)
+	new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, rows)
+
+	local D = { open = false }
+	function D.paintBar()
+		local v = cfg.get()
+		local name, ic
+		for _, o in ipairs(cfg.options()) do
+			if not o.header and o.value ~= nil and o.value == v then name, ic = o.name, o.icon break end
+		end
+		lbl.Text = name or cfg.placeholder or "Select..."
+		lbl.TextColor3 = name and XS.TXT or XS.SUB
+		iconBox:ClearAllChildren()
+		XS.icon(iconBox, ic, 24, 0)
+		lbl.Position = UDim2.fromOffset(ic and 42 or 14, 0)
+		lbl.Size = UDim2.new(1, ic and -84 or -56, 1, 0)
+	end
+	local function clear()
+		for _, c in ipairs(rows:GetChildren()) do
+			if not c:IsA("UIListLayout") then c:Destroy() end
+		end
+	end
+	function D.build()
+		clear()
+		local cur, h, sel = cfg.get(), 0, nil
+		for i, o in ipairs(cfg.options()) do
+			if o.header then
+				local hl = new("TextLabel", { Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1,
+					Text = string.upper(o.header), Font = XS.FONT, TextSize = S and 11 or 12, TextColor3 = XS.SOFT,
+					TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Bottom, LayoutOrder = i }, rows)
+				pad(hl, 0, 2, 12, 0)
+				h += 26
+			else
+				local on = (o.value == cur)
+				local row = new("TextButton", { Size = UDim2.new(1, -4, 0, ROW), BackgroundColor3 = XS.ACCENT,
+					BackgroundTransparency = on and 0.25 or 1, BorderSizePixel = 0, AutoButtonColor = false,
+					Text = "", LayoutOrder = i }, rows)
+				corner(row, 8)
+				XS.icon(row, o.icon, 22, 12)
+				local x = o.icon and 42 or 14
+				new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(x, 0),
+					Size = UDim2.new(1, -(x + 34), 1, 0), Font = XS.FONT, TextSize = S and 13 or 15,
+					TextColor3 = on and XS.TXT or XS.SUB, TextXAlignment = Enum.TextXAlignment.Left,
+					TextTruncate = Enum.TextTruncate.AtEnd, Text = tostring(o.name) }, row)
+				if on then
+					sel = row
+					new("TextLabel", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5),
+						Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(20, 20), Text = "✓",
+						Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = XS.TXT }, row)
+				elseif not S then
+					row.MouseEnter:Connect(function() row.BackgroundTransparency = 0.78 end)
+					row.MouseLeave:Connect(function() row.BackgroundTransparency = 1 end)
+				end
+				row.Activated:Connect(function()
+					D.setOpen(false)
+					cfg.pick(o.value, o)
+				end)
+				h += ROW + 2
+			end
+		end
+		rows.Size = UDim2.new(1, 0, 0, math.min(h, S and 200 or 250))
+		if sel then   -- la liste s'ouvre sur le choix actuel
+			task.defer(function()
+				if not sel.Parent then return end
+				local y = sel.AbsolutePosition.Y - rows.AbsolutePosition.Y + rows.CanvasPosition.Y
+				rows.CanvasPosition = Vector2.new(0, math.max(0, y - ROW))
+			end)
+		end
+	end
+	function D.setOpen(v)
+		if v and XS.openDD and XS.openDD ~= D then XS.openDD.setOpen(false) end
+		D.open = v
+		if v then XS.openDD = D; D.build()
+		else
+			if XS.openDD == D then XS.openDD = nil end
+			clear()   -- fermée : aucune ligne gardée en mémoire
+		end
+		rows.Visible = v
+		boxStroke.Transparency = v and 0.6 or 1
+		tween(arrow, 0.18, { Rotation = v and 0 or 180 }, Enum.EasingStyle.Quad)
+	end
+	bar.Activated:Connect(function() D.setOpen(not D.open) end)
+	D.paintBar()
+	return D
+end
+
+-- Réglage en liste déroulante (type = "dropdown")
+function XS.buildDropdown(parent, item, order)
+	local f = card(parent, order)
+	local col = cardText(f, item, 0)
+	local D = XS.dropdown(col, 3, {
+		placeholder = item.placeholder,
+		options = function() return XS.options(item) end,
+		get = function() return get(item.key) end,
+		pick = function(v)
+			if not loaded then return end
+			setValue(item.key, v, true)
+		end,
+	})
+	if item.desc then
+		text(col, { Text = item.desc, TextSize = 13, TextColor3 = T.Sub, Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 4 })
+	end
+	watch(item.key, function()
+		D.paintBar()
+		if D.open then D.build() end
+	end)
+	return f
+end
+
+-- 🎵 Lecteur (type = "music") : piloté par _G.MusicCtl (script « music » du Music Player)
+function XS.music(parent, item, order)
+	local f = card(parent, order)
+	local col = cardText(f, item, 0)
+	local M = { dragging = false }
+	local function ctl() local c = _G.MusicCtl return type(c) == "table" and c or nil end
+	local function fmt(t)
+		t = math.max(0, math.floor(tonumber(t) or 0))
+		return string.format("%d:%02d", t // 60, t % 60)
+	end
+	M.name = title(col, { Text = "Loading music...", TextSize = 18, Size = UDim2.new(1, 0, 0, 26), LayoutOrder = 2,
+		TextTruncate = Enum.TextTruncate.AtEnd })
+	local seek = new("TextButton", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, Text = "",
+		AutoButtonColor = false, Selectable = false, LayoutOrder = 3 }, col)
+	local track = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.new(1, 0, 0, 6), BackgroundColor3 = SWITCH_OFF, BorderSizePixel = 0 }, seek)
+	corner(track, 3)
+	M.fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = COL.green[1], BorderSizePixel = 0 }, track)
+	corner(M.fill, 3)
+	M.knob = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.fromOffset(16, 16), BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 2 }, track)
+	corner(M.knob, 8)
+	local times = new("Frame", { Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, LayoutOrder = 4 }, col)
+	M.cur = text(times, { Text = "0:00", TextSize = 13, TextColor3 = T.Sub, Size = UDim2.fromScale(0.5, 1), TextWrapped = false })
+	M.len = text(times, { Text = "0:00", TextSize = 13, TextColor3 = T.Sub, Position = UDim2.fromScale(0.5, 0),
+		Size = UDim2.fromScale(0.5, 1), TextXAlignment = Enum.TextXAlignment.Right, TextWrapped = false })
+	local row = new("Frame", { Size = UDim2.new(1, 0, 0, 50), BackgroundTransparency = 1, LayoutOrder = 5 }, col)
+	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6),
+		SortOrder = Enum.SortOrder.LayoutOrder }, row)
+	local W = UDim2.new(0.25, -5, 1, 0)
+	local prevB = button3D(row, "◀◀", COL.grey, W, 17, 1)
+	local playB, playL = button3D(row, "II", COL.blue, W, 19, 2)
+	local nextB = button3D(row, "▶▶", COL.grey, W, 17, 3)
+	local shufB, _, _, shufG, shufE = button3D(row, "SHUFFLE", COL.grey, W, 14, 4)
+	M.dd = XS.dropdown(col, 6, {
+		placeholder = "Choose a song",
+		options = function()
+			local c, out = ctl(), {}
+			if c then
+				for i, nm in ipairs(c.list()) do table.insert(out, { value = i, name = nm, icon = "🎵" }) end
+			end
+			return out
+		end,
+		get = function() local c = ctl() return c and c.index() or nil end,
+		pick = function(v) local c = ctl() if c then c.play(v) end end,
+	})
+	M.note = text(col, { Text = "Music is off: turn on \"Music\" above to hear it.", TextSize = 13, TextColor3 = WARN,
+		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 7, Visible = false })
+
+	local function paint()
+		local c = ctl()
+		if not c then return end
+		local pos, len = c.position(), c.length()
+		if not M.dragging then
+			local a = (len > 0) and math.clamp(pos / len, 0, 1) or 0
+			M.fill.Size = UDim2.fromScale(a, 1)
+			M.knob.Position = UDim2.new(a, 0, 0.5, 0)
+			M.cur.Text = fmt(pos)
+		end
+		M.len.Text = fmt(len)
+	end
+	local function full()
+		M.note.Visible = get("SettingMusicEnabled") == false
+		local c = ctl()
+		if not c then return end
+		local nm = c.name()
+		M.name.Text = (nm ~= "" and nm) or "..."
+		playL.Text = c.paused() and "▶" or "II"
+		recolor(shufG, shufE, c.shuffle() and COL.green or COL.grey)
+		M.dd.paintBar()
+		if M.dd.open then M.dd.build() end
+		paint()
+	end
+	prevB.Activated:Connect(function() local c = ctl() if c then c.prev() end end)
+	playB.Activated:Connect(function() local c = ctl() if c then c.toggle() end end)
+	nextB.Activated:Connect(function() local c = ctl() if c then c.next() end end)
+	shufB.Activated:Connect(function() local c = ctl() if c then c.setShuffle(not c.shuffle()) end end)
+
+	-- ⏩ Barre de position : clic ou glisser (la liste ne défile pas pendant le glisser)
+	local function at(x)
+		local a = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+		M.fill.Size = UDim2.fromScale(a, 1)
+		M.knob.Position = UDim2.new(a, 0, 0.5, 0)
+		local c = ctl()
+		if c then M.cur.Text = fmt(a * c.length()) end
+		return a
+	end
+	seek.InputBegan:Connect(function(input)
+		if not isPointer(input) then return end
+		M.dragging = true
+		list.ScrollingEnabled = false
+		at(input.Position.X)
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if M.dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch) then
+			at(input.Position.X)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if not M.dragging or not isPointer(input) then return end
+		M.dragging = false
+		list.ScrollingEnabled = true
+		local a = at(input.Position.X)
+		local c = ctl()
+		if c then c.seek(a * c.length()) end
+	end)
+
+	watch("SettingMusicEnabled", full)
+	task.spawn(function()
+		local t0 = os.clock()
+		while not ctl() and os.clock() - t0 < 60 do task.wait(0.5) end
+		local c = ctl()
+		if not c then M.name.Text = "Music player unavailable" return end
+		c.Changed:Connect(full)
+		full()
+		-- temps qui avance : seulement quand le panneau est ouvert (rien sinon)
+		while true do
+			task.wait(0.5)
+			if panelOpen and gui.Enabled then paint() end
+		end
+	end)
+	return f
+end
+
+---------------------------------------------------------------------
+-- 📋 LA LISTE (une section par catégorie)]=],
+			},
+			{ -- U3
+				find = [=[
+		elseif item.type == "advanced" then
+			buildAdvanced(body, item, nextOrder(), advGroup)
+		end]=],
+				replace = [=[
+		elseif item.type == "advanced" then
+			buildAdvanced(body, item, nextOrder(), advGroup)
+		elseif item.type == "dropdown" then   -- [SettingsPlus v1]
+			fr = XS.buildDropdown(body, item, nextOrder())
+		elseif item.type == "music" then
+			fr = XS.music(body, item, nextOrder())
+		end]=],
+			},
+			{ -- U4
+				find = [=[
+	if d and d.type == "choice" then]=],
+				replace = [=[
+	if d and d.type == "dropdown" then   -- [SettingsPlus v1] nom lisible dans « Unsaved changes »
+		local nm = XS.nameOf(d, (v == nil) and d.default or v)
+		if nm then return nm end
+	end
+	if d and d.type == "choice" then]=],
+			},
+			{ -- U5
+				find = [=[
+---------------------------------------------------------------------
+-- 🌓 DAY / NIGHT (sauvegardé maintenant)
+---------------------------------------------------------------------
+local dayObjects, nightObjects = {}, {}
+for _, obj in ipairs(Lighting:GetChildren()) do
+	local n = obj.Name:lower()
+	if n == "day" then table.insert(dayObjects, obj)
+	elseif n == "night" then table.insert(nightObjects, obj) end
+end
+local envStorage = new("Folder", { Name = "_EnvStorage" }, playerGui)
+appliers.SettingNight = function(isNight)
+	local env = (isNight == true) and "night" or "day"
+	for _, pair in ipairs({ { dayObjects, "day" }, { nightObjects, "night" } }) do
+		for _, obj in ipairs(pair[1]) do
+			local active = env == pair[2]
+			if obj:IsA("Sky") or obj:IsA("Atmosphere") then
+				obj.Parent = active and Lighting or envStorage
+			else
+				pcall(function() obj.Enabled = active end)
+			end
+		end
+	end
+end
+appliers.SettingNight(get("SettingNight"))]=],
+				replace = [=[
+---------------------------------------------------------------------
+-- 🌌 CIEL & ATMOSPHÈRE  [SettingsPlus v1]
+--    Remplace Day / Night : « Day » (défaut) et « Night » sont maintenant dans la liste
+--    des ciels, avec les ciels Halloween, Noël et AdminAbuse_Skies. 100 % local.
+---------------------------------------------------------------------
+local envStorage = new("Folder", { Name = "_EnvStorage" }, playerGui)
+if XS.Extras then
+	pcall(XS.Extras.init, envStorage)
+	appliers.SettingSky = function() pcall(XS.Extras.apply, get("SettingSky"), get("SettingAtmo")) end
+	appliers.SettingAtmo = appliers.SettingSky
+	appliers.SettingSky()
+end]=],
+			},
+			{ -- U6
+				find = [=[
+local frames, lowCount, born = 0, 0, os.clock()
+-- ⚡ AUTO PERFORMANCE dans LES DEUX SENS (0 = High · 1 = Medium · 2 = Low · 3 = Custom)
+local AP = { high = 0, changedAt = -1e9, raisedAt = -1e9, cap = 0, peak = 0 }
+RunService.RenderStepped:Connect(function() frames += 1 end)
+task.spawn(function()
+	while true do
+		task.wait(1)
+		local fps = frames
+		frames = 0
+		if hud.Enabled then
+			local ping = readPing()
+			hudLbl.Text = string.format("FPS %d", fps)
+			hudPing.Text = string.format("PING %d ms", ping)
+		end
+		if loaded and get("SettingAutoPerf") == true and os.clock() - born > 30 then
+			local cur = tonumber(get("SettingPerfPreset")) or 0
+			local t = os.clock()
+			AP.peak = math.max(AP.peak, fps)
+			local good = math.max(28, math.min(40, AP.peak * 0.85))
+			if t - AP.changedAt > 15 then
+				lowCount = (fps > 0 and fps < 22) and (lowCount + 1) or 0
+				AP.high = (fps >= good) and (AP.high + 1) or 0
+				local target
+				if lowCount >= 8 and cur ~= 2 then
+					target = (cur == 0) and 1 or 2           -- High → Medium → Low (Custom → Low)
+					if t - AP.raisedAt < 120 then AP.cap = math.max(AP.cap, target) end
+				elseif AP.high >= 60 and (cur == 1 or cur == 2) and cur - 1 >= AP.cap then
+					target = cur - 1                         -- Low → Medium → High
+					AP.raisedAt = t
+				end
+				if target then
+					lowCount, AP.high, AP.changedAt = 0, 0, t
+					applyPreset(target)
+					local name = (C.PerfPresets[target] and C.PerfPresets[target].name) or "?"
+					if target > cur or cur == 3 then
+						toast("PERFORMANCE: " .. string.upper(name), "Low FPS detected. Change it in Settings > Performance.")
+					else
+						toast("PERFORMANCE: " .. string.upper(name), "Your FPS are better: graphics turned back up.")
+					end
+				end
+			end
+		else
+			lowCount, AP.high = 0, 0
+		end
+		if panelOpen and currentSub == "stats" then refreshStats() end
+		if panelOpen and currentSub == "feedback" then fbRefresh() end
+	end
+end)]=],
+				replace = [=[
+local frames = 0
+-- ⚡ AUTO PERFORMANCE dans LES DEUX SENS (0 = High · 1 = Medium · 2 = Low · 3 = Custom)
+--    [SettingsPlus v1] réécrit : rapide, sans faux positifs, presque gratuit
+--    • Ne juge QUE les secondes « normales » : une seconde avec un pic réseau (ping qui
+--      grimpe d'un coup, gros téléchargement comme au chargement du jeu) est IGNORÉE.
+--    • Attend que le jeu soit chargé (+8 s), puis 5 s après chaque respawn ou changement.
+--    • Moyenne glissante (~3 s) : baisse en ~5 s si ça rame vraiment, remonte après 20 s fluides.
+--    • 1 petit calcul par seconde, rien d'autre.
+local AP = { ema = nil, peak = 0, bad = 0, good = 0, quietUntil = 0, raisedAt = -1e9, cap = 0,
+	ping = nil, recv = nil, was = false, readyAt = nil }
+RunService.RenderStepped:Connect(function() frames += 1 end)
+player.CharacterAdded:Connect(function() AP.quietUntil = math.max(AP.quietUntil, os.clock() + 5) end)
+task.spawn(function()
+	while true do
+		task.wait(1)
+		local fps = frames
+		frames = 0
+		local now = os.clock()
+		local on = loaded and get("SettingAutoPerf") == true
+		local ping = (hud.Enabled or on) and readPing() or 0
+		if hud.Enabled then
+			hudLbl.Text = string.format("FPS %d", fps)
+			hudPing.Text = string.format("PING %d ms", ping)
+		end
+		if on and not AP.was then   -- vient d'être activé : petite attente, mesures à zéro
+			AP.quietUntil = math.max(AP.quietUntil, now + 3)
+			AP.ema, AP.bad, AP.good = nil, 0, 0
+		end
+		AP.was = on
+		if on then
+			if not AP.readyAt and game:IsLoaded() then AP.readyAt = now + 8 end
+			local okR, recv = pcall(function() return StatsService.DataReceiveKbps end)
+			recv = (okR and type(recv) == "number") and recv or 0
+			-- pic réseau = nettement au-dessus de la moyenne lente du joueur
+			local spike = AP.ping ~= nil and ((ping > AP.ping * 1.8 and ping > AP.ping + 80)
+				or (recv > 60 and recv > AP.recv * 2.5))
+			local w = spike and 0.02 or 0.1
+			AP.ping = AP.ping and (AP.ping + (ping - AP.ping) * w) or ping
+			AP.recv = AP.recv and (AP.recv + (recv - AP.recv) * w) or recv
+			if AP.readyAt and now >= AP.readyAt and now >= AP.quietUntil and not spike and fps > 0 then
+				AP.ema = AP.ema and (AP.ema + (fps - AP.ema) * 0.35) or fps
+				AP.peak = math.max(AP.peak * 0.998, fps)
+				local low = math.min(24, AP.peak * 0.7)                    -- écran bloqué à 30 FPS → seuil adapté
+				local good = math.max(28, math.min(50, AP.peak * 0.85))
+				AP.bad = (fps < low + 2) and (AP.bad + 1) or 0
+				AP.good = (AP.ema >= good) and (AP.good + 1) or 0
+				local cur = tonumber(get("SettingPerfPreset")) or 0
+				local target
+				if AP.ema < low and AP.bad >= 4 and cur ~= 2 then
+					target = (cur == 0) and 1 or 2           -- High → Medium → Low (Custom → Low)
+					if now - AP.raisedAt < 90 then AP.cap = math.max(AP.cap, target) end
+				elseif AP.good >= 20 and (cur == 1 or cur == 2) and cur - 1 >= AP.cap then
+					target = cur - 1                         -- Low → Medium → High
+					AP.raisedAt = now
+				end
+				if target then
+					AP.ema, AP.bad, AP.good = nil, 0, 0
+					AP.quietUntil = now + 5
+					applyPreset(target)
+					local name = (C.PerfPresets[target] and C.PerfPresets[target].name) or "?"
+					if target > cur or cur == 3 then
+						toast("PERFORMANCE: " .. string.upper(name), "Low FPS detected. Change it in Settings > Performance.")
+					else
+						toast("PERFORMANCE: " .. string.upper(name), "Your FPS are better: graphics turned back up.")
+					end
+				end
+			end
+		end
+		if panelOpen and currentSub == "stats" then refreshStats() end
+		if panelOpen and currentSub == "feedback" then fbRefresh() end
+	end
+end)]=],
+			},
+			{ -- U7
+				find = [=[
+	if get("SettingPerfPreset") ~= m then setValue("SettingPerfPreset", m) end]=],
+				replace = [=[
+	if get("SettingPerfPreset") ~= m then setValue("SettingPerfPreset", m) end
+	-- [SettingsPlus v1] « Noob's Friend » retiré → style Classic
+	if get("SettingPointStyle") == 2 then setValue("SettingPointStyle", 0) end
+	-- [SettingsPlus v1] ancien réglage Night → ciel « Night » dans la nouvelle liste (une seule fois)
+	if player:GetAttribute("SettingNight") == true then
+		if get("SettingSky") == "day" then setValue("SettingSky", "night") end
+		setValue("SettingNight", false)
+	end]=],
+			},
+		} },
+		{ path = { "StarterGui", "Music Player", "music" }, class = "LocalScript", edits = {
+			{ -- M1
+				find = [=[
+-- SCRIPT GUI CLIENT - Musique personnelle qui ne s'arrête pas à la mort
+-- Placez ce LocalScript dans votre ScreenGui
+-- MODIF : écoute les attributs SettingMusicEnabled / SettingMusicVolume
+--         écrits par le panneau Settings. Le bouton Mute continue de marcher
+--         exactement comme avant, mais il met aussi à jour l'attribut pour
+--         rester synchronisé avec le panneau Settings.
+
+local icons = {
+	Playing = "rbxassetid://6813750387",
+	Muted = "rbxassetid://6813750121",
+}
+
+-- Volume de base (si aucun setting n'est défini). Correspond à l'ancien comportement.
+local DEFAULT_VOLUME = 0.10
+
+local Player = {
+	CurrentIndex = 1,
+	Songs = {},
+	Volume = DEFAULT_VOLUME,
+	PlayNext = Instance.new("BindableEvent"),
+	RandomMode = true,
+	PlayedSongs = {},
+	AvailableSongs = {},
+}
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local player = game.Players.LocalPlayer
+
+-- Créer un dossier personnel pour sauvegarder les données du joueur
+local playerData = ReplicatedStorage:FindFirstChild("PlayerMusicData_" .. player.UserId)
+if not playerData then
+	playerData = Instance.new("Folder")
+	playerData.Name = "PlayerMusicData_" .. player.UserId
+	playerData.Parent = ReplicatedStorage
+
+	local savedTime = Instance.new("NumberValue", playerData)
+	savedTime.Name = "SavedTime"
+
+	local savedSong = Instance.new("StringValue", playerData)
+	savedSong.Name = "SavedSong"
+
+	local savedIndex = Instance.new("IntValue", playerData)
+	savedIndex.Name = "SavedIndex"
+end
+
+local savedTime = playerData.SavedTime
+local savedSong = playerData.SavedSong
+local savedIndex = playerData.SavedIndex
+
+-- IMPORTANT : Créer le son dans ReplicatedStorage au lieu du script
+local song = ReplicatedStorage:FindFirstChild("PlayerSound_" .. player.UserId)
+if not song then
+	song = Instance.new("Sound")
+	song.Name = "PlayerSound_" .. player.UserId
+	song.Parent = ReplicatedStorage
+end
+
+local gui = script.Parent
+local container = gui.Frame.Container
+local buttons = container.Buttons
+
+-- ============================================================
+-- HOOK SETTINGS PANEL
+-- ============================================================
+-- On lit les attributs écrits par le script Settings :
+--   SettingMusicEnabled (bool)  → on/off
+--   SettingMusicVolume  (0-100) → volume (% de 1.0)
+-- Player.Volume est la valeur effective appliquée au son.
+-- On garde aussi une "BaseVolume" = le volume voulu quand le son n'est pas mute.
+
+local BaseVolume = DEFAULT_VOLUME
+
+local function readVolumeAttribute()
+	local v = player:GetAttribute("SettingMusicVolume")
+	if v ~= nil then
+		BaseVolume = math.clamp(tonumber(v) or 0, 0, 100) / 100
+	end
+end
+
+local function applyMusicSettings()
+	readVolumeAttribute()
+
+	local enabled = player:GetAttribute("SettingMusicEnabled")
+	if enabled == nil then enabled = true end
+
+	Player.Volume = enabled and BaseVolume or 0
+
+	-- Icône du bouton mute (même logique qu'avant)
+	if buttons and buttons:FindFirstChild("Mute") then
+		buttons.Mute.Icon.Image = Player.Volume == 0 and icons.Playing or icons.Muted
+	end
+end
+
+-- Lecture initiale + écoute des changements (depuis le panel Settings)
+applyMusicSettings()
+
+player:GetAttributeChangedSignal("SettingMusicEnabled"):Connect(applyMusicSettings)
+player:GetAttributeChangedSignal("SettingMusicVolume"):Connect(applyMusicSettings)
+
+-- ============================================================
+
+local function changeIndex(i)
+	if Player.RandomMode then
+		if #Player.PlayedSongs >= #Player.Songs then
+			Player.PlayedSongs = {}
+			Player.AvailableSongs = {}
+			for index = 1, #Player.Songs do
+				table.insert(Player.AvailableSongs, index)
+			end
+		end
+
+		if #Player.AvailableSongs == 0 then
+			for index = 1, #Player.Songs do
+				local alreadyPlayed = false
+				for _, playedIndex in ipairs(Player.PlayedSongs) do
+					if playedIndex == index then
+						alreadyPlayed = true
+						break
+					end
+				end
+				if not alreadyPlayed then
+					table.insert(Player.AvailableSongs, index)
+				end
+			end
+		end
+
+		if #Player.AvailableSongs > 0 then
+			local randomChoice = math.random(1, #Player.AvailableSongs)
+			Player.CurrentIndex = Player.AvailableSongs[randomChoice]
+			table.insert(Player.PlayedSongs, Player.CurrentIndex)
+			table.remove(Player.AvailableSongs, randomChoice)
+			savedIndex.Value = Player.CurrentIndex
+		end
+	else
+		i = tonumber(i) or 1
+		local ni = Player.CurrentIndex + i
+		local sl = #Player.Songs
+		if ni > sl then
+			ni -= sl
+		elseif ni < 1 then
+			ni += sl
+		end
+		Player.CurrentIndex = ni
+	end
+end
+
+local function fireNext()
+	Player.PlayNext:Fire()
+end
+
+song.Ended:Connect(fireNext)
+song.Stopped:Connect(fireNext)
+
+-- MUTE : même effet visuel qu'avant, mais on passe par l'attribut pour être
+-- synchronisé avec le toggle Music du panneau Settings.
+buttons.Mute.MouseButton1Click:Connect(function()
+	local current = player:GetAttribute("SettingMusicEnabled")
+	if current == nil then current = true end
+	player:SetAttribute("SettingMusicEnabled", not current)
+	-- applyMusicSettings sera déclenché par l'AttributeChangedSignal ci-dessus
+	-- et mettra à jour Player.Volume + l'icône.
+end)
+
+buttons.Next.MouseButton1Click:Connect(function()
+	song:Stop()
+end)
+
+game:GetService("RunService").Heartbeat:Connect(function()
+	container.Duration.Text = string.format("%i:%02i - %i:%02i",
+		math.floor(song.TimePosition / 60), song.TimePosition % 60,
+		math.floor(song.TimeLength / 60), song.TimeLength % 60
+	)
+	song.Playing = true
+	song.Volume = Player.Volume
+
+	if song.IsPlaying then
+		savedTime.Value = song.TimePosition
+		savedSong.Value = song.SoundId
+		savedIndex.Value = Player.CurrentIndex
+	end
+end)
+
+local musicFolder = script.Parent.Music
+
+-- Charger les musiques
+for _, asset in ipairs(musicFolder:GetChildren()) do
+	if asset:IsA("Sound") then
+		table.insert(Player.Songs, {
+			Name = asset.Name,
+			Id = asset.SoundId,
+		})
+	end
+end
+
+-- Initialiser le cache
+for index = 1, #Player.Songs do
+	table.insert(Player.AvailableSongs, index)
+end
+
+-- Restaurer l'état sauvegardé
+if savedIndex.Value > 0 and savedIndex.Value <= #Player.Songs then
+	Player.CurrentIndex = savedIndex.Value
+
+	for i = 1, Player.CurrentIndex - 1 do
+		table.insert(Player.PlayedSongs, i)
+	end
+
+	for index = 1, #Player.Songs do
+		local alreadyPlayed = false
+		for _, playedIndex in ipairs(Player.PlayedSongs) do
+			if playedIndex == index then
+				alreadyPlayed = true
+				break
+			end
+		end
+		if not alreadyPlayed and index ~= Player.CurrentIndex then
+			table.insert(Player.AvailableSongs, index)
+		end
+	end
+else
+	if #Player.AvailableSongs > 0 then
+		local randomChoice = math.random(1, #Player.AvailableSongs)
+		Player.CurrentIndex = Player.AvailableSongs[randomChoice]
+		table.insert(Player.PlayedSongs, Player.CurrentIndex)
+		table.remove(Player.AvailableSongs, randomChoice)
+		savedIndex.Value = Player.CurrentIndex
+	end
+end
+
+-- Nettoyage quand le joueur quitte
+player.AncestryChanged:Connect(function()
+	if not player:IsDescendantOf(game) then
+		if song then song:Destroy() end
+		if playerData then playerData:Destroy() end
+	end
+end)
+
+while true do
+	local currentSong = Player.Songs[Player.CurrentIndex]
+	song.SoundId = currentSong.Id
+
+	if savedSong.Value == currentSong.Id and savedTime.Value > 0 then
+		song.TimePosition = savedTime.Value
+		savedTime.Value = 0
+	end
+
+	container.SongName.Text = currentSong.Name
+	song:Play()
+	Player.PlayNext.Event:Wait()
+	changeIndex(1)
+end]=],
+				replace = [=[
+-- 🎵 SCRIPT GUI CLIENT - Musique personnelle   [SettingsPlus v1]
+-- (LocalScript dans le ScreenGui « Music Player », ResetOnSpawn = false → ne s'arrête jamais à la mort)
+--
+-- Nouveau : piloté depuis Settings > Audio
+--   • pause / reprise · musique suivante / précédente · avancer dans la musique (barre)
+--   • choisir la musique dans une liste · mode aléatoire on / off
+--   • STYLE (SettingMusicStyle) : dossier de musiques choisi dans SettingsConfig.MusicStyles
+--     (Christmas = Music Player > Music · Chill = Workspace > « music avant »)
+-- Inchangé : SettingMusicEnabled (on/off, aussi utilisé par l'Admin Abuse pour couper la
+-- musique un moment) et SettingMusicVolume. Le bouton Mute / Next du petit lecteur marche toujours.
+-- Optimisé : plus de boucle à chaque image (avant : Heartbeat forçait Playing + volume 60×/s).
+
+local Players           = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local player = Players.LocalPlayer
+local gui = script.Parent
+local container = gui.Frame.Container
+local buttons = container.Buttons
+
+local icons = {
+	Playing = "rbxassetid://6813750387",
+	Muted = "rbxassetid://6813750121",
+}
+local DEFAULT_VOLUME = 0.10
+
+local STYLES
+do
+	local ok, C = pcall(function() return require(ReplicatedStorage:WaitForChild("SettingsConfig", 10)) end)
+	STYLES = (ok and type(C) == "table" and type(C.MusicStyles) == "table" and #C.MusicStyles > 0)
+		and C.MusicStyles or { { value = 0, where = "gui", folder = "Music" } }
+end
+
+-- Le son reste dans ReplicatedStorage (comme avant) : le script « Drag » du GUI met à 0 les sons du GUI
+local song = ReplicatedStorage:FindFirstChild("PlayerSound_" .. player.UserId)
+if not song then
+	song = Instance.new("Sound")
+	song.Name = "PlayerSound_" .. player.UserId
+	song.Parent = ReplicatedStorage
+end
+song.Looped = false
+
+local changed = Instance.new("BindableEvent")
+local M = { songs = {}, index = 0, paused = false, shuffle = true, history = {}, bag = {}, style = nil, startedAt = 0 }
+
+-- 🔊 Volume : on/off + volume des Settings (appliqué seulement quand ça change)
+local function applyVolume()
+	local v = player:GetAttribute("SettingMusicVolume")
+	local base = (v ~= nil) and (math.clamp(tonumber(v) or 0, 0, 100) / 100) or DEFAULT_VOLUME
+	local enabled = player:GetAttribute("SettingMusicEnabled")
+	if enabled == nil then enabled = true end
+	song.Volume = enabled and base or 0
+	if buttons:FindFirstChild("Mute") then
+		buttons.Mute.Icon.Image = (song.Volume == 0) and icons.Playing or icons.Muted
+	end
+end
+applyVolume()
+player:GetAttributeChangedSignal("SettingMusicEnabled"):Connect(applyVolume)
+player:GetAttributeChangedSignal("SettingMusicVolume"):Connect(applyVolume)
+
+-- 📁 Musiques d'un style
+local function loadStyle(value, depth)
+	local def = STYLES[1]
+	for _, s in ipairs(STYLES) do
+		if s.value == value then def = s break end
+	end
+	local folder
+	if def.where == "workspace" then
+		folder = workspace:FindFirstChild(def.folder) or workspace:WaitForChild(def.folder, 5)
+	else
+		folder = gui:FindFirstChild(def.folder)
+	end
+	local list = {}
+	if folder then
+		for _, s in ipairs(folder:GetChildren()) do
+			if s:IsA("Sound") and s.SoundId ~= "" then table.insert(list, { Name = s.Name, Id = s.SoundId }) end
+		end
+	end
+	table.sort(list, function(a, b) return a.Name:lower() < b.Name:lower() end)
+	if #list == 0 and (depth or 0) == 0 and def ~= STYLES[1] then
+		return loadStyle(STYLES[1].value, 1)   -- dossier vide / introuvable → style par défaut
+	end
+	return list
+end
+
+-- 🔀 Aléatoire sans répétition : chaque musique passe une fois avant de revenir
+local function pickRandom()
+	local n = #M.songs
+	if n <= 1 then return 1 end
+	if #M.bag == 0 then
+		for i = 1, n do if i ~= M.index then table.insert(M.bag, i) end end
+	end
+	return table.remove(M.bag, math.random(1, #M.bag))
+end
+
+local function play(i, fromHistory)
+	local n = #M.songs
+	if n == 0 then return end
+	i = math.clamp(math.floor(tonumber(i) or 1), 1, n)
+	if not fromHistory and M.index ~= 0 and M.index ~= i then
+		table.insert(M.history, M.index)
+		if #M.history > 30 then table.remove(M.history, 1) end
+	end
+	for k, v in ipairs(M.bag) do
+		if v == i then table.remove(M.bag, k) break end
+	end
+	M.index = i
+	local s = M.songs[i]
+	song:Stop()
+	song.SoundId = s.Id
+	song.TimePosition = 0
+	M.paused = false
+	M.startedAt = os.clock()
+	song:Play()
+	container.SongName.Text = s.Name
+	changed:Fire()
+end
+
+local function nextSong()
+	local n = #M.songs
+	if n == 0 then return end
+	if M.shuffle then play(pickRandom()) else play(M.index % n + 1) end
+end
+
+local function prevSong()
+	if song.TimePosition > 3 then   -- comme partout : 1er appui = début de la musique
+		song.TimePosition = 0
+		changed:Fire()
+		return
+	end
+	local h = table.remove(M.history)
+	if h and M.songs[h] then
+		play(h, true)
+	elseif #M.songs > 0 then
+		play((M.index - 2) % #M.songs + 1, true)
+	end
+end
+
+local function setStyle(value)
+	value = tonumber(value) or STYLES[1].value
+	if value == M.style and #M.songs > 0 then return end
+	M.style = value
+	M.songs = loadStyle(value)
+	M.bag, M.history, M.index = {}, {}, 0
+	if #M.songs > 0 then
+		play(M.shuffle and pickRandom() or 1)
+	else
+		song:Stop()
+		container.SongName.Text = "No music"
+		changed:Fire()
+	end
+end
+
+song.Ended:Connect(function()
+	if not M.paused then nextSong() end
+end)
+
+-- Petit lecteur (Mute / Next) : comme avant
+buttons.Mute.MouseButton1Click:Connect(function()
+	local current = player:GetAttribute("SettingMusicEnabled")
+	if current == nil then current = true end
+	player:SetAttribute("SettingMusicEnabled", not current)
+end)
+buttons.Next.MouseButton1Click:Connect(nextSong)
+
+-- 🎛️ API pour Settings (SettingsUI)
+_G.MusicCtl = {
+	Changed  = changed.Event,
+	list     = function()
+		local t = {}
+		for i, s in ipairs(M.songs) do t[i] = s.Name end
+		return t
+	end,
+	index    = function() return M.index end,
+	name     = function() local s = M.songs[M.index] return s and s.Name or "" end,
+	play     = function(i) play(i) end,
+	next     = nextSong,
+	prev     = prevSong,
+	paused   = function() return M.paused end,
+	toggle   = function()
+		if M.paused then
+			M.paused = false
+			M.startedAt = os.clock()
+			song:Resume()
+		else
+			M.paused = true
+			song:Pause()
+		end
+		changed:Fire()
+	end,
+	seek     = function(t)
+		local len = song.TimeLength
+		if len > 0 then song.TimePosition = math.clamp(tonumber(t) or 0, 0, math.max(0, len - 0.5)) end
+		changed:Fire()
+	end,
+	position = function() return song.TimePosition end,
+	length   = function() return song.TimeLength end,
+	shuffle  = function() return M.shuffle end,
+	setShuffle = function(on)
+		M.shuffle = on == true
+		M.bag = {}
+		changed:Fire()
+	end,
+}
+
+-- ▶️ Démarrage : on attend (max 4 s) que la sauvegarde des Settings soit appliquée
+local t0 = os.clock()
+while player:GetAttribute("SettingsLoaded") ~= true and os.clock() - t0 < 4 do task.wait(0.25) end
+setStyle(player:GetAttribute("SettingMusicStyle"))
+player:GetAttributeChangedSignal("SettingMusicStyle"):Connect(function()
+	setStyle(player:GetAttribute("SettingMusicStyle"))
+end)
+
+-- ⏱️ 1 fois par seconde : texte du petit lecteur + musique bloquée (asset indisponible) → suivante
+while true do
+	task.wait(1)
+	if gui.Frame.Visible then
+		local p, l = song.TimePosition, song.TimeLength
+		container.Duration.Text = string.format("%i:%02i - %i:%02i", p // 60, p % 60, l // 60, l % 60)
+	end
+	if not M.paused and #M.songs > 0 and not song.IsPlaying and os.clock() - M.startedAt > 8 then
+		nextSong()
+	end
+end]=],
+			},
+		} },
+		{ path = { "StarterGui", "VIP offer", "make pop th add" }, class = "LocalScript", edits = {
+			{ -- V1
+				find = [=[
+-- Si le joueur achète le pass pendant la partie]=],
+				replace = [=[
+-- 👑 [SettingsPlus v1] Ouvert par Settings > Points Style > « VIP Gold » quand on n'a pas le VIP.
+--    Passe au-dessus du panneau Settings le temps de l'affichage. Ne compte pas dans
+--    la fréquence des popups automatiques.
+_G.ShowVIPOffer = function()
+	if hasGamepass() ~= false then return end   -- déjà VIP (ou vérification impossible) → rien
+	if screenGui:IsA("ScreenGui") and screenGui.DisplayOrder < 12 then
+		screenGui:SetAttribute("BaseDisplayOrder", screenGui.DisplayOrder)
+		screenGui.DisplayOrder = 12
+	end
+	showFrame()
+	task.spawn(function()
+		while frame.Visible do frame:GetPropertyChangedSignal("Visible"):Wait() end
+		local base = screenGui:GetAttribute("BaseDisplayOrder")
+		if base ~= nil then
+			screenGui.DisplayOrder = base
+			screenGui:SetAttribute("BaseDisplayOrder", nil)
+		end
+	end)
+end
+
+-- Si le joueur achète le pass pendant la partie]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "time" }, class = "Script", edits = {
+			{ -- S1
+				find = [=[
+		SettingViewConsole     = { kind = "range", min = 0, max = 2, default = 0 },]=],
+				replace = [=[
+		SettingViewConsole     = { kind = "range", min = 0, max = 2, default = 0 },
+		-- 🎵🌌❄️ [SettingsPlus v1] lecteur de musique, ciel, atmosphère, effets personnels
+		SettingMusicStyle      = { kind = "range", min = 0, max = 9, default = 0 },   -- 0 Christmas · 1 Chill
+		SettingSky             = { kind = "text", max = 80, default = "day" },
+		SettingAtmo            = { kind = "text", max = 80, default = "auto" },
+		SettingFollowFX        = { kind = "range", min = 0, max = 2, default = 0 },   -- 0 Off · 1 Snow · 2 Leaves]=],
+			},
+			{ -- S2
+				find = [=[
+	elseif spec.kind == "range" then
+		if type(value) ~= "number" or value ~= value then return nil end
+		return math.clamp(math.floor(value + 0.5), spec.min, spec.max)
+	end]=],
+				replace = [=[
+	elseif spec.kind == "range" then
+		if type(value) ~= "number" or value ~= value then return nil end
+		return math.clamp(math.floor(value + 0.5), spec.min, spec.max)
+	elseif spec.kind == "text" then   -- [SettingsPlus v1] texte court, sans caractère de contrôle
+		if type(value) ~= "string" or #value == 0 or #value > (spec.max or 60) or value:find("%c") then return nil end
+		return value
+	end]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "ReplicatedStorage" }, name = "SettingsExtras", class = "ModuleScript",
+			source = [=[
+--[[
+	SettingsExtras  (ModuleScript)   [SettingsPlus v1]
+	Emplacement : ReplicatedStorage > SettingsExtras
+
+	🌌 CIEL & ATMOSPHÈRE choisis dans Settings > Display
+	  • 100 % LOCAL : seul le joueur voit son ciel, rien n'est envoyé aux autres.
+	  • Ciels proposés (lus automatiquement, rien à configurer) :
+	      - « day » et « night » posés directement dans Lighting (défaut = day + son atmosphère)
+	      - chaque DOSSIER de Lighting (ex. « halloween », « christmas ») → ses Sky
+	      - ReplicatedStorage > AdminAbuse_Skies → ses Sky
+	    Ajoute un Sky dans un de ces dossiers : il apparaît tout seul dans la liste.
+	  • Un ciel n'est JAMAIS déplacé ni détruit : on recopie ses images sur le ciel
+	    « day » (ou « night ») déjà en place, et on remet l'original quand on revient.
+	    Les scripts cachés dans un modèle de ciel ne sont donc jamais copiés.
+]]
+
+local Lighting          = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local X = {}
+X.SKY_FOLDER = "AdminAbuse_Skies"
+
+local SKY_PROPS = {
+	"SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp",
+	"SunTextureId", "MoonTextureId", "SunAngularSize", "MoonAngularSize",
+	"StarCount", "CelestialBodiesShown", "SkyboxOrientation",
+}
+local FOLDER_ICON = { halloween = "🎃", christmas = "🎄", noel = "🎄", ["noël"] = "🎄", winter = "❄️" }
+
+local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+local function nice(s)
+	s = trim(s)
+	return s:sub(1, 1):upper() .. s:sub(2)
+end
+local function byName(a, b) return a.Name:lower() < b.Name:lower() end
+local function kids(folder, class)
+	local out = {}
+	for _, c in ipairs(folder:GetChildren()) do
+		if c:IsA(class) then table.insert(out, c) end
+	end
+	table.sort(out, byName)
+	return out
+end
+-- Dossiers de Lighting qui contiennent au moins un objet de cette classe
+local function lightingFolders(class)
+	local out = {}
+	for _, f in ipairs(Lighting:GetChildren()) do
+		if f:IsA("Folder") and f.Name:sub(1, 1) ~= "_" and #kids(f, class) > 0 then
+			table.insert(out, f)
+		end
+	end
+	table.sort(out, byName)
+	return out
+end
+
+---------------------------------------------------------------------
+-- 📋 LISTES (lues à chaque ouverture : toujours à jour)
+---------------------------------------------------------------------
+function X.skyOptions()
+	local out = {
+		{ header = "Classic" },
+		{ value = "day",   name = "Day",   icon = "☀️" },
+		{ value = "night", name = "Night", icon = "🌙" },
+	}
+	for _, f in ipairs(lightingFolders("Sky")) do
+		table.insert(out, { header = nice(f.Name) })
+		local ic = FOLDER_ICON[trim(f.Name):lower()] or "🌌"
+		for _, s in ipairs(kids(f, "Sky")) do
+			table.insert(out, { value = "L:" .. f.Name .. "/" .. s.Name, name = s.Name, icon = ic })
+		end
+	end
+	local aa = ReplicatedStorage:FindFirstChild(X.SKY_FOLDER)
+	if aa then
+		local list = kids(aa, "Sky")
+		if #list > 0 then
+			table.insert(out, { header = "Special" })
+			for _, s in ipairs(list) do
+				table.insert(out, { value = "A:" .. s.Name, name = s.Name, icon = "✨" })
+			end
+		end
+	end
+	return out
+end
+
+function X.atmoOptions()
+	local out = {
+		{ value = "auto",  name = "Auto (matches the sky)", icon = "✨" },
+		{ value = "day",   name = "Day",   icon = "☀️" },
+		{ value = "night", name = "Night", icon = "🌙" },
+	}
+	for _, f in ipairs(lightingFolders("Atmosphere")) do
+		table.insert(out, { header = nice(f.Name) })
+		for _, a in ipairs(kids(f, "Atmosphere")) do
+			table.insert(out, { value = "L:" .. f.Name .. "/" .. a.Name, name = a.Name, icon = "🌫️" })
+		end
+	end
+	table.insert(out, { value = "none", name = "None (clear air)", icon = "🚫" })
+	return out
+end
+
+---------------------------------------------------------------------
+-- 🔎 RETROUVER UN OBJET À PARTIR DE SA CLÉ
+---------------------------------------------------------------------
+local function find(key, class)
+	if type(key) ~= "string" then return nil end
+	local kind, rest = key:sub(1, 2), key:sub(3)
+	local folder, obj
+	if kind == "L:" then
+		local fname, oname = rest:match("^(.-)/(.+)$")
+		folder = fname and Lighting:FindFirstChild(fname)
+		obj = folder and folder:FindFirstChild(oname)
+	elseif kind == "A:" then
+		folder = ReplicatedStorage:FindFirstChild(X.SKY_FOLDER)
+		obj = folder and folder:FindFirstChild(rest)
+	end
+	if obj and obj:IsA(class) then return obj, folder end
+	return nil
+end
+
+---------------------------------------------------------------------
+-- 🎨 APPLIQUER
+---------------------------------------------------------------------
+local S = { base = nil, storage = nil, skyOrig = nil, skyOn = nil, atmoClone = nil }
+
+-- Objets « day » / « night » posés dans Lighting (lus UNE fois, au tout début)
+local function base()
+	if S.base then return S.base end
+	local b = { day = { others = {} }, night = { others = {} } }
+	for _, o in ipairs(Lighting:GetChildren()) do
+		local n = o.Name:lower()
+		if n == "day" or n == "night" then
+			if o:IsA("Sky") then b[n].sky = b[n].sky or o
+			elseif o:IsA("Atmosphere") then b[n].atmo = b[n].atmo or o
+			else table.insert(b[n].others, o) end
+		end
+	end
+	S.base = b
+	return b
+end
+
+-- Dossier local où on range ce qui n'est pas affiché (jamais détruit)
+function X.init(storage)
+	S.storage = storage
+	base()
+end
+
+local function park(o, show)
+	if not o then return end
+	local want = show and Lighting or S.storage
+	if want and o.Parent ~= want then pcall(function() o.Parent = want end) end
+end
+
+function X.apply(skyKey, atmoKey)
+	local b = base()
+	if type(skyKey) ~= "string" or skyKey == "" then skyKey = "day" end
+	if type(atmoKey) ~= "string" or atmoKey == "" then atmoKey = "auto" end
+
+	local custom, srcFolder = find(skyKey, "Sky")
+	local mode = (skyKey == "night") and "night" or "day"   -- un ciel perso s'affiche sur le ciel « day »
+	local carrier = b[mode].sky
+
+	-- 1) Remettre le ciel d'origine si on l'avait habillé
+	if S.skyOrig and S.skyOn then
+		local on, orig = S.skyOn, S.skyOrig
+		S.skyOrig, S.skyOn = nil, nil
+		for p, v in pairs(orig) do pcall(function() on[p] = v end) end
+	end
+	-- 2) Habiller le ciel avec celui choisi (copie des images, rien n'est déplacé)
+	if custom and carrier then
+		local orig = {}
+		for _, p in ipairs(SKY_PROPS) do
+			local ok, v = pcall(function() return carrier[p] end)
+			if ok then orig[p] = v end
+		end
+		S.skyOrig, S.skyOn = orig, carrier
+		for p in pairs(orig) do
+			pcall(function() carrier[p] = custom[p] end)
+		end
+	end
+	park(b.day.sky, mode == "day")
+	park(b.night.sky, mode == "night")
+	for _, m in ipairs({ "day", "night" }) do
+		for _, o in ipairs(b[m].others) do pcall(function() o.Enabled = (m == mode) end) end
+	end
+
+	-- 3) Atmosphère
+	local atmoMode, folderAtmo = nil, nil
+	if atmoKey == "none" then
+		atmoMode = "none"
+	elseif atmoKey == "day" or atmoKey == "night" then
+		atmoMode = atmoKey
+	elseif atmoKey ~= "auto" then
+		folderAtmo = find(atmoKey, "Atmosphere")
+		atmoMode = folderAtmo and "folder" or mode
+	else
+		-- Auto : l'atmosphère rangée avec le ciel choisi (même nom, ou la seule du dossier), sinon celle du mode
+		if custom and srcFolder then
+			folderAtmo = srcFolder:FindFirstChild(custom.Name .. " Atmosphere")
+			if not (folderAtmo and folderAtmo:IsA("Atmosphere")) then
+				local list = kids(srcFolder, "Atmosphere")
+				folderAtmo = (#list == 1) and list[1] or nil
+			end
+		end
+		atmoMode = folderAtmo and "folder" or mode
+	end
+	if S.atmoClone and (atmoMode ~= "folder" or S.atmoClone:GetAttribute("From") ~= folderAtmo:GetFullName()) then
+		S.atmoClone:Destroy()
+		S.atmoClone = nil
+	end
+	if atmoMode == "folder" and not S.atmoClone then
+		local c = folderAtmo:Clone()
+		c:ClearAllChildren()
+		c.Name = "_SettingsAtmosphere"
+		c:SetAttribute("From", folderAtmo:GetFullName())
+		c.Parent = Lighting
+		S.atmoClone = c
+	end
+	park(b.day.atmo, atmoMode == "day")
+	park(b.night.atmo, atmoMode == "night")
+end
+
+return X]=] },
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "PersonalEffects", class = "LocalScript",
+			source = [=[
+--[[
+	PersonalEffects  (LocalScript)   [SettingsPlus v1]
+	Emplacement : StarterPlayer > StarterPlayerScripts > PersonalEffects
+
+	❄️ / 🍂 Effets qui tombent autour de TOI tout le long de l'obby
+	(Settings > Display > Falling Effects). Toi seul les vois : rien n'est répliqué.
+
+	• Mêmes particules que sur les îles de début / fin (même texture, couleur, taille,
+	  rotation, vent) : neige = « Christmas map end 2026 », feuilles = « Halloween map (2026) ».
+	• Les particules tombent TOUT DROIT dans le monde : elles ne suivent pas le joueur
+	  (seul le point d'apparition, au-dessus de toi, se déplace).
+	• Coupé automatiquement près des îles qui ont déjà leurs particules (pas de doublon),
+	  quand « Particles » est désactivé (Performance) et quand tu es mort.
+	• Optimisé : 1 pièce invisible locale, déplacée 10 fois / s, vérifications 2 fois / s,
+	  durée de vie courte (les flocons disparaissent sous toi au lieu de tomber pendant 25 s).
+]]
+
+local Players    = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS        = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local KEY = "SettingFollowFX"
+
+local FX = {
+	[1] = { -- ❄️ neige (île de fin de Noël)
+		texture = "rbxassetid://137831468", color = Color3.new(1, 0.95, 0.97), light = 1,
+		rate = 14, life = NumberRange.new(12, 15),
+	},
+	[2] = { -- 🍂 feuilles (île Halloween)
+		texture = "rbxassetid://6475162564", color = Color3.new(0.816, 0.251, 0), light = 0.6,
+		rate = 9, life = NumberRange.new(12, 15),
+	},
+}
+-- Textures des particules des îles (pour couper près d'elles)
+local ISLAND_TEX = { ["137831468"] = true, ["6475162564"] = true }
+
+local AREA     = 70     -- studs : largeur de la zone où les flocons apparaissent
+local HEIGHT   = 20     -- studs au-dessus de la tête
+local UPWIND   = -12    -- le vent pousse vers +X : on décale l'apparition pour qu'ils arrivent sur toi
+local LEAD     = 2.5    -- secondes d'avance quand tu cours (apparition devant toi)
+local ISLAND_MARGIN = 30
+
+local S = { part = nil, em = nil, kind = 0, islands = setmetatable({}, { __mode = "k" }), near = false }
+
+---------------------------------------------------------------------
+-- 🏝️ Pièces à particules des îles (repérées par la texture de leur émetteur)
+---------------------------------------------------------------------
+local function texId(em)
+	local ok, t = pcall(function() return em.Texture end)
+	return ok and type(t) == "string" and t:match("(%d+)%s*$") or nil
+end
+local function noteEmitter(d)
+	if not d:IsA("ParticleEmitter") then return end
+	if S.part and d.Parent == S.part then return end
+	local id = texId(d)
+	local p = d.Parent
+	if id and ISLAND_TEX[id] and p and p:IsA("BasePart") then S.islands[p] = true end
+end
+task.spawn(function()   -- un seul passage au démarrage, étalé pour ne pas figer l'écran
+	local n = 0
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d.ClassName == "ParticleEmitter" then noteEmitter(d) end
+		n += 1
+		if n % 3000 == 0 then task.wait() end
+	end
+end)
+workspace.DescendantAdded:Connect(function(d)
+	if d.ClassName == "ParticleEmitter" then task.defer(noteEmitter, d) end
+end)
+
+local function nearIsland(pos)
+	for p in pairs(S.islands) do
+		if p.Parent and p:IsDescendantOf(workspace) then
+			local lp = p.CFrame:PointToObjectSpace(pos)
+			local sz = p.Size
+			if math.abs(lp.X) < sz.X / 2 + ISLAND_MARGIN and math.abs(lp.Z) < sz.Z / 2 + ISLAND_MARGIN
+				and lp.Y < 15 and lp.Y > -250 then
+				return true
+			end
+		else
+			S.islands[p] = nil
+		end
+	end
+	return false
+end
+
+---------------------------------------------------------------------
+-- ✨ L'émetteur local
+---------------------------------------------------------------------
+local function destroy()
+	if S.part then S.part:Destroy() end
+	S.part, S.em, S.kind = nil, nil, 0
+end
+
+local function build(kind)
+	destroy()
+	local def = FX[kind]
+	if not def then return end
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	local part = Instance.new("Part")
+	part.Name = "_PersonalEffects"
+	part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+	part.CastShadow, part.Transparency = false, 1
+	part.Size = Vector3.new(AREA, 1, AREA)
+	local em = Instance.new("ParticleEmitter")
+	em.Texture = def.texture
+	em.Color = ColorSequence.new(def.color)
+	em.LightEmission, em.LightInfluence, em.Brightness = def.light, 1, 1
+	em.Size = NumberSequence.new(0.3)
+	em.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.9), NumberSequenceKeypoint.new(0.402, 0), NumberSequenceKeypoint.new(1, 1),
+	})
+	em.Lifetime = def.life
+	em.Speed = NumberRange.new(0.5)
+	em.Acceleration = Vector3.new(2, -3, 0)
+	em.Drag = 1
+	em.SpreadAngle = Vector2.new(100, -100)
+	em.Rotation = NumberRange.new(-360, 360)
+	em.RotSpeed = NumberRange.new(-50, 50)
+	em.EmissionDirection = Enum.NormalId.Bottom
+	em.LockedToPart = false          -- 🌍 les particules restent dans le monde : elles tombent tout droit
+	em.VelocityInheritance = 0
+	em.Rate = UIS.TouchEnabled and math.ceil(def.rate * 0.6) or def.rate   -- 📱 un peu moins sur mobile
+	em.Parent = part
+	part.Parent = cam                -- Camera = 100 % local
+	S.part, S.em, S.kind = part, em, kind
+end
+
+local function wanted()
+	local k = tonumber(player:GetAttribute(KEY)) or 0
+	if not FX[k] then return 0 end
+	if player:GetAttribute("SettingPerfParticles") == false then return 0 end
+	return k
+end
+
+local function refresh()
+	local k = wanted()
+	if k == 0 then destroy() return end
+	if k ~= S.kind or not (S.part and S.part.Parent) then build(k) end
+end
+player:GetAttributeChangedSignal(KEY):Connect(refresh)
+player:GetAttributeChangedSignal("SettingPerfParticles"):Connect(refresh)
+refresh()
+
+---------------------------------------------------------------------
+-- 🚶 Suivre (10 fois / s) + couper près des îles (2 fois / s)
+---------------------------------------------------------------------
+local acc, check = 0, 0
+RunService.Heartbeat:Connect(function(dt)
+	if not S.part then return end
+	acc += dt
+	if acc < 0.1 then return end
+	acc = 0
+	local ch = player.Character
+	local root = ch and ch:FindFirstChild("HumanoidRootPart")
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	local alive = root and hum and hum.Health > 0
+	if alive then
+		local v = root.AssemblyLinearVelocity
+		local lead = Vector3.new(v.X, 0, v.Z) * LEAD
+		if lead.Magnitude > 40 then lead = lead.Unit * 40 end
+		S.part.CFrame = CFrame.new(root.Position + Vector3.new(UPWIND, HEIGHT, 0) + lead)
+	end
+	check += 1
+	if check >= 5 then
+		check = 0
+		if S.part.Parent ~= workspace.CurrentCamera then
+			S.part.Parent = workspace.CurrentCamera   -- caméra remplacée (rare)
+		end
+		S.near = alive and nearIsland(root.Position) or false
+		local on = alive and not S.near
+		if S.em.Enabled ~= on then S.em.Enabled = on end
+	end
+end)]=] },
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX5">
+			<Properties>
+				<string name="Name">SkipButtonStyle</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	⏭️ Écran de chargement : bouton SKIP au même style 3D que les boutons des Settings  —  installeur v105
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v105.SkipButtonStyle)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v105.SkipButtonStyle)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v105.SkipButtonStyle)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "SkipButtonStyle", title = "⏭️ Écran de chargement : bouton SKIP au même style 3D que les boutons des Settings",
+	version = 1, marker = "[SkipStyle v1]",
+	targets = {
+		{ path = { "ReplicatedFirst", "Loading screen" }, class = "LocalScript", edits = {
+			{ -- L1
+				find = [=[
+local SKIP_GREEN       = Color3.fromRGB(60, 195, 100)
+local SKIP_GREEN_HOVER = Color3.fromRGB(76, 215, 118)
+local SKIP_GREEN_PRESS = Color3.fromRGB(48, 170, 86)
+local SKIP_GREEN_DARK  = Color3.fromRGB(35, 130, 65)]=],
+				replace = [=[
+-- 🎨 [SkipStyle v1] même recette que les boutons des Settings : face blanche teintée par un
+--    dégradé vert, socle vert foncé dessous, texte FredokaOne blanc sans contour.
+--    (la couleur de fond MULTIPLIE le dégradé : blanc = normal, gris clair = appuyé)
+local SKIP_GREEN       = Color3.new(1, 1, 1)
+local SKIP_GREEN_HOVER = Color3.new(1, 1, 1)
+local SKIP_GREEN_PRESS = Color3.fromRGB(215, 215, 215)
+local SKIP_GREEN_DARK  = Color3.fromRGB(8, 65, 25)]=],
+			},
+			{ -- L2
+				find = [=[
+skipLabelStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+skipLabelStroke.Parent = skipLabel]=],
+				replace = [=[
+skipLabelStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+skipLabelStroke.Parent = skipLabel
+
+-- 🟩 [SkipStyle v1] Bouton 3D comme dans Settings : socle fixe + face qui s'enfonce
+do
+	local DEPTH = 4
+	skipStroke.Enabled = false            -- pas de contour (comme les boutons Settings)
+	skipLabelStroke.Enabled = false
+	skipScale.Parent = skipHolder         -- le zoom du survol agrandit face + socle ensemble
+	skipBtn.AnchorPoint = Vector2.new(0.5, 0)
+	skipBtn.Position = UDim2.new(0.5, 0, 0, 0)
+	skipBtn.Size = UDim2.new(1, 0, 1, -DEPTH)
+	local grad = Instance.new("UIGradient")
+	grad.Rotation = 90
+	grad.Color = ColorSequence.new(Color3.fromRGB(40, 185, 80), Color3.fromRGB(12, 115, 42))
+	grad.Parent = skipBtn
+	local edge = Instance.new("Frame")
+	edge.Name = "SkipEdge"
+	edge.AnchorPoint = Vector2.new(0.5, 0)
+	edge.Position = UDim2.new(0.5, 0, 0, DEPTH)
+	edge.Size = UDim2.new(1, 0, 1, -DEPTH)
+	edge.BackgroundColor3 = SKIP_GREEN_DARK
+	edge.BackgroundTransparency = 1
+	edge.BorderSizePixel = 0
+	edge.ZIndex = 1009
+	edge.Parent = skipHolder
+	local ec = Instance.new("UICorner")
+	ec.CornerRadius = UDim.new(0, 10)
+	ec.Parent = edge
+	-- le socle apparaît / disparaît en même temps que la face
+	skipBtn:GetPropertyChangedSignal("BackgroundTransparency"):Connect(function()
+		edge.BackgroundTransparency = skipBtn.BackgroundTransparency
+	end)
+	local function press(down)
+		skipBtn.Position = UDim2.new(0.5, 0, 0, down and DEPTH or 0)
+	end
+	skipBtn.MouseButton1Down:Connect(function() press(true) end)
+	skipBtn.MouseButton1Up:Connect(function() press(false) end)
+	skipBtn.MouseLeave:Connect(function() press(false) end)
+	skipBtn.InputEnded:Connect(function() press(false) end)
+end]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX6">
+			<Properties>
+				<string name="Name">StageLabelFix</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🧭 Texte du stage : affiche le bon numéro dès le chargement (plus « Stage » avant le 1er checkpoint touché)  —  installeur v105
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v105.StageLabelFix)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v105.StageLabelFix)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v105.StageLabelFix)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "StageLabelFix", title = "🧭 Texte du stage : affiche le bon numéro dès le chargement (plus « Stage » avant le 1er checkpoint touché)",
+	version = 1, marker = "[StageLabel v1]",
+	targets = {
+		{ path = { "StarterGui", "# Stage", "Frame", "stageFrame", "update stage" }, class = "LocalScript", edits = {
+			{ -- U1
+				find = [=[
+if checkpointEvent then
+	checkpointEvent.OnClientEvent:Connect(updateStage)
+else
+	warn("CheckpointUpdated event not found")
+end]=],
+				replace = [=[
+if checkpointEvent then
+	checkpointEvent.OnClientEvent:Connect(updateStage)
+else
+	warn("CheckpointUpdated event not found")
+end
+
+-- 🩹 [StageLabel v1] Au chargement (ou après une réapparition), le serveur envoie le
+--    checkpoint AVANT que ce script soit prêt : le texte restait « Stage » jusqu'au
+--    prochain checkpoint touché. On lit donc aussi l'attribut StageNow du joueur
+--    (posé par le serveur au chargement, à chaque checkpoint et avec +1 / -1 level).
+local Players = game:GetService("Players")
+local me = Players.LocalPlayer
+local function fromAttribute()
+	local n = me:GetAttribute("StageNow")
+	if type(n) == "number" and n >= 1 and textStage.Text ~= tostring(math.floor(n)) then
+		updateStage("Checkpoint" .. math.floor(n))
+	end
+end
+me:GetAttributeChangedSignal("StageNow"):Connect(fromAttribute)
+fromAttribute()
+-- secours : leaderstats ▸ Stage si l'attribut n'est pas encore là
+task.delay(3, function()
+	if textStage.Parent and not tonumber(textStage.Text) then
+		local ls = me:FindFirstChild("leaderstats")
+		local st = ls and ls:FindFirstChild("Stage")
+		if st and tonumber(st.Value) and tonumber(st.Value) >= 1 then
+			updateStage("Checkpoint" .. math.floor(tonumber(st.Value)))
+		end
+		fromAttribute()
+	end
+end)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

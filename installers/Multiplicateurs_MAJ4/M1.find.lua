@@ -1,0 +1,1 @@
+				chip(strip, 1, total > 0 and ("⚡ x" .. total) or "⚡ aucun boost", total > 0 and GOLD or C.TEXT_DIM)
