@@ -6,12 +6,12 @@ Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTA
 ```lua
 require(game.ServerStorage.INSTALLERS_v107.StreakUI_MAJ2)()   -- récompenses permanentes (APRÈS StreakUI v106)
 require(game.ServerStorage.INSTALLERS_v108.StreakUI_MAJ3)()   -- mot PERMANENT
-require(game.ServerStorage.INSTALLERS_v109.StreakUI_MAJ4)()   -- bouton OK vert
+require(game.ServerStorage.INSTALLERS_v109.StreakUI_MAJ4)()   -- bouton OK vert + jours permanents dorés
 ```
 
 | Installeur v109 | Scripts modifiés (et pourquoi) |
 |---|---|
-| StreakUI_MAJ4 | streak + Howtoplay + Settings Buttons (le bouton OK de la fenêtre streak est vert ; il ne redevient plus gris foncé quand la streak est perdue) |
+| StreakUI_MAJ4 | streak + Howtoplay + Settings Buttons (le bouton OK de la fenêtre streak est vert ; il ne redevient plus gris foncé quand la streak est perdue ; les jours à récompense permanente sont dorés façon VIP : fond doré, anneau doré avec un reflet qui tourne, petites étincelles ✦ qui scintillent — animé seulement fenêtre ouverte) |
 
 ---
 

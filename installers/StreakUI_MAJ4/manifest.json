@@ -1,6 +1,6 @@
 {
   "id": "StreakUI_MAJ4",
-  "title": "🔥 Streak MAJ4 : bouton OK vert (il ne redevient plus gris quand la streak est perdue)",
+  "title": "🔥 Streak MAJ4 : bouton OK vert + jours permanents dorés qui scintillent (style VIP)",
   "version": 1,
   "marker": "[StreakUI v4]",
   "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
@@ -60,7 +60,8 @@
       "class": "LocalScript",
       "edits": [
         "G1",
-        "G2"
+        "G2",
+        "G3"
       ]
     }
   ],
