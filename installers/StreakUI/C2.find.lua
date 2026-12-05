@@ -1,0 +1,1 @@
+-- Animation feu + pulse (Heartbeat, seulement quand le panel est ouvert)

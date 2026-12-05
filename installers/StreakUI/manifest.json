@@ -1,0 +1,13 @@
+{
+  "id": "StreakUI",
+  "title": "🔥 Fenêtre STREAK au style des Settings (mêmes couleurs) + correctifs (clic sur un jour, jour bloqué, nouveau jour en jeu, streak perdue)",
+  "version": 1,
+  "marker": "[StreakUI v1]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
+  "bundle": "v106",
+  "targets": [
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "streak + Howtoplay + Settings Buttons"], "class": "LocalScript", "edits": ["C1", "C2", "C3", "C4", "C6", "C5"]},
+    {"path": ["ServerScriptService", "Streak system (+rewards)"], "class": "Script", "edits": ["V1", "V2", "V3"]}
+  ],
+  "creates": []
+}

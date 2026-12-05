@@ -1,8 +1,26 @@
-# 🛠️ Installeurs v102 + v104 + v105
+# 🛠️ Installeurs v102 + v104 + v105 + v106
 
-## 🆕 Paquet v105 (base : whole_game.rbxl) — fichier `INSTALLERS_v105.rbxmx`
+## 🆕 Paquet v106 (base : whole_game.rbxl) — fichier `INSTALLERS_v106.rbxmx`
+Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v106.rbxmx`
+(dossier `INSTALLERS_v106`). Le prochain paquet sera v107. Jeu arrêté, Barre de commande, une ligne à la fois :
+```lua
+require(game.ServerStorage.INSTALLERS_v106.SettingsPlus_MAJ2)()      -- APRÈS SettingsPlus (v105)
+require(game.ServerStorage.INSTALLERS_v106.StreakUI)()               -- fenêtre streak + correctifs
+require(game.ServerStorage.INSTALLERS_v106.Multiplicateurs_MAJ5)()   -- APRÈS Multiplicateurs_MAJ4 (v105)
+```
+Vérifier sans rien changer : `("check")` à la fin. Retirer : `("uninstall")` (retirer les MAJ avant leur version d'avant).
+
+| Installeur v106 | Scripts modifiés (et pourquoi) |
+|---|---|
+| SettingsPlus_MAJ2 | SettingsUI (lecteur de musique en UN cadre : la musique en cours est une liste, ◀◀ II ▶▶ + liste des styles à la place de SHUFFLE ; listes déroulantes en bouton 3D gris avec flèche ▼ ; ciel sans choix d'atmosphère : jour pour tous, nuit pour « Night » ; cliquer autour du panneau ne le ferme plus), SettingsConfig (un seul élément musique, plus d'atmosphère, « Off » sans emoji, nouveau réglage « Effect Amount » 10–200 %), time (sauvegarde de Effect Amount), PersonalEffects (particules qui apparaissent dans tout un volume DEVANT toi, plus haut, plus loin devant et derrière, plus grand quand tu dézoomes, rempli d'un coup après une téléportation ; mode léger en Low) |
+| StreakUI | streak + Howtoplay + Settings Buttons (fenêtre au style des Settings avec les couleurs de la streak : titre, X rouge 3D, cartes, boutons 3D ; clic sur un jour réparé ; jour bloqué si pas de réponse du serveur → débloqué ; on peut fermer même avec des récompenses en attente), Streak system (+rewards) (la streak monte à minuit sans se reconnecter ; le jour du retour compte (1 au lieu de 0) ; ancienne streak envoyée pour la carte « streak perdue ») |
+| Multiplicateurs_MAJ5 | Admin client (carte du haut du profil : points + bouton Robux dépensés de nouveau visibles ; favoris dans une liste fermée qu'on ouvre avec « ⭐ MES FAVORIS (n) » ; section ⚡ BOOSTS simple : total + une ligne par boost, et « ▼ Plus d'infos » pour l'historique, les abonnements et les paiements) |
+
+---
+
+## 📦 Paquet v105 (base : whole_game.rbxl) — fichier `INSTALLERS_v105.rbxmx`
 Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v105.rbxmx`
-(dossier `INSTALLERS_v105`). Le prochain paquet sera v106. Jeu arrêté, Barre de commande, une ligne à la fois :
+(dossier `INSTALLERS_v105`). Jeu arrêté, Barre de commande, une ligne à la fois :
 ```lua
 require(game.ServerStorage.INSTALLERS_v105.StageLabelFix)()          -- texte du stage : le bon numéro dès le chargement
 require(game.ServerStorage.INSTALLERS_v105.RebirthSave)()            -- rebirth puis quitter tout de suite : bien sauvegardé

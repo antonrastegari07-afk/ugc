@@ -1,0 +1,2733 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v106</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">Multiplicateurs_MAJ5</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	⭐ Profil admin MAJ5 : points + Robux dépensés de nouveau visibles, liste des favoris à ouvrir, section BOOSTS simple avec « Plus d'infos »  —  installeur v106
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v106.Multiplicateurs_MAJ5)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v106.Multiplicateurs_MAJ5)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v106.Multiplicateurs_MAJ5)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Multiplicateurs_MAJ5", title = "⭐ Profil admin MAJ5 : points + Robux dépensés de nouveau visibles, liste des favoris à ouvrir, section BOOSTS simple avec « Plus d'infos »",
+	version = 1, marker = "[MultiReg v5]",
+	targets = {
+		{ path = { "ServerStorage", "AdminClientScripts.", "Admin client" }, class = "LocalScript", edits = {
+			{ -- H1
+				find = [=[
+		hc.Size = UDim2.new(1, 0, 0, y + chipH + 8)
+		local strip = Instance.new("Frame")
+		strip.Name = "BoostBadges"
+		strip.BackgroundTransparency = 1
+		strip.Position = UDim2.new(0, ix, 0, y)
+		strip.Size = UDim2.new(1, -ix - 8, 0, chipH)
+		strip.ClipsDescendants = true
+		strip.ZIndex = 13
+		strip.Parent = hc
+		local ll = Instance.new("UIListLayout")
+		ll.FillDirection = Enum.FillDirection.Horizontal
+		ll.SortOrder = Enum.SortOrder.LayoutOrder
+		ll.Padding = UDim.new(0, 4)
+		ll.Parent = strip
+		-- plusieurs lignes si les badges ne tiennent pas (téléphone) : la carte grandit avec
+		if pcall(function() ll.Wraps = true end) then
+			strip.ClipsDescendants = false
+			ll:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+				local h = math.max(chipH, math.ceil(ll.AbsoluteContentSize.Y))
+				strip.Size = UDim2.new(1, -ix - 8, 0, h)
+				if hc.Parent then hc.Size = UDim2.new(1, 0, 0, y + h + 8) end
+			end)
+		end]=],
+				replace = [=[
+		local strip = Instance.new("Frame")
+		strip.Name = "BoostBadges"
+		strip.BackgroundTransparency = 1
+		strip.Position = UDim2.new(0, ix, 0, y)
+		strip.Size = UDim2.new(1, -ix - 8, 0, chipH)
+		strip.ClipsDescendants = true
+		strip.ZIndex = 13
+		strip.Parent = hc
+		local ll = Instance.new("UIListLayout")
+		ll.FillDirection = Enum.FillDirection.Horizontal
+		ll.SortOrder = Enum.SortOrder.LayoutOrder
+		ll.Padding = UDim.new(0, 4)
+		ll.Parent = strip
+		-- 📐 [MultiReg v5] hauteur de la carte = badges + la ligne « points / Robux dépensés »
+		--    (avant : la carte était remise à une hauteur fixe → points et bouton Robux coupés / cachés)
+		local stripH = chipH
+		local function fit()
+			if not (hc.Parent and strip.Parent) then return end
+			strip.Size = UDim2.new(1, -ix - 8, 0, stripH)
+			local bottom = y + stripH + 8
+			local foot = hc:FindFirstChild("AdminCurrencyFooter")
+			if foot and foot:IsA("GuiObject") then
+				foot.Position = UDim2.fromOffset(8, y + stripH + 6)
+				bottom = y + stripH + 6 + foot.Size.Y.Offset + 6
+			end
+			hc.Size = UDim2.new(1, 0, 0, bottom)
+		end
+		hc.ChildAdded:Connect(function(c)
+			if c.Name == "AdminCurrencyFooter" then task.defer(fit) end
+		end)
+		fit()
+		-- plusieurs lignes si les badges ne tiennent pas (téléphone) : la carte grandit avec
+		if pcall(function() ll.Wraps = true end) then
+			strip.ClipsDescendants = false
+			ll:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+				stripH = math.max(chipH, math.ceil(ll.AbsoluteContentSize.Y))
+				fit()
+			end)
+		end]=],
+			},
+			{ -- FV1
+				find = [=[
+		sectionLabel(body, order, "⭐ FAVORIS (toucher = profil · ✖ = retirer)")
+		local holder = Instance.new("Frame")
+		holder.Size = UDim2.new(1, 0, 0, 0)
+		holder.AutomaticSize = Enum.AutomaticSize.Y
+		holder.BackgroundTransparency = 1
+		holder.LayoutOrder = order + 1
+		holder.ZIndex = 11
+		holder.Parent = body]=],
+				replace = [=[
+		-- ⭐ [MultiReg v5] la liste des favoris est FERMÉE par défaut : un bouton « MES FAVORIS (n) » l'ouvre
+		--    (elle ne s'affiche plus directement au milieu des profils)
+		local favWrap = Instance.new("Frame")
+		favWrap.Size = UDim2.new(1, 0, 0, IS_MOBILE and 38 or 44)
+		favWrap.BackgroundTransparency = 1
+		favWrap.LayoutOrder = order
+		favWrap.ZIndex = 11
+		favWrap.Parent = body
+		local holder = Instance.new("Frame")
+		holder.Size = UDim2.new(1, 0, 0, 0)
+		holder.AutomaticSize = Enum.AutomaticSize.Y
+		holder.BackgroundTransparency = 1
+		holder.LayoutOrder = order + 1
+		holder.ZIndex = 11
+		holder.Visible = economy.favOpen == true
+		holder.Parent = body
+		local toggleBtn = actionButton(favWrap, { color = C.BG_DARK, strokeColor = GOLD, text = "⭐ MES FAVORIS",
+			textSize = IS_MOBILE and 13 or 15, radius = 10, zIndex = 12 })
+		local function paintToggle()
+			if not toggleBtn.Parent then return end
+			local n = F.list and #F.list
+			toggleBtn.Text = "⭐ MES FAVORIS" .. (n and ("  (" .. n .. ")") or "")
+				.. (holder.Visible and "     ▲ fermer" or "     ▼ ouvrir la liste")
+		end
+		local fill
+		toggleBtn.MouseButton1Click:Connect(function()
+			holder.Visible = not holder.Visible
+			economy.favOpen = holder.Visible   -- reste ouvert / fermé la prochaine fois
+			if holder.Visible then
+				fill()
+			else
+				for _, c in ipairs(holder:GetChildren()) do
+					if not c:IsA("UIListLayout") then c:Destroy() end
+				end
+			end
+			paintToggle()
+		end)
+		Fav.ensure(paintToggle)   -- le nombre de favoris s'affiche même liste fermée]=],
+			},
+			{ -- FV2
+				find = [=[
+		local fill
+		fill = function()
+			if not holder.Parent then return end]=],
+				replace = [=[
+		fill = function()   -- [MultiReg v5] (déclaré plus haut pour le bouton ouvrir / fermer)
+			if not holder.Parent then return end
+			paintToggle()
+			if not holder.Visible then return end]=],
+			},
+			{ -- FV3
+				find = [=[
+					Fav.toggle(e.u, e.n, e.d, function(ok, m) toast(m, ok) ; fill() end)
+				end)
+			end
+		end
+		fill()
+	end]=],
+				replace = [=[
+					Fav.toggle(e.u, e.n, e.d, function(ok, m) toast(m, ok) ; fill() end)
+				end)
+			end
+		end
+		paintToggle()
+		if holder.Visible then fill() end   -- [MultiReg v5]
+	end]=],
+			},
+			{ -- BX
+				find = [=[
+		-- ⚡ carte boosts
+		local card, rows = statCard(body, 3, "⚡ BOOSTS PERMANENTS & ABONNEMENTS", GOLD)
+		statRow(rows, 1, "⏳ Lecture…", "", C.TEXT_DIM)
+		task.spawn(function()
+			local res, err = call("profile", uid)
+			if not res then
+				task.wait(1.2)
+				res, err = call("profile", uid)
+			end
+			if not card.Parent then return end
+			for _, c in ipairs(rows:GetChildren()) do if c:IsA("Frame") then c:Destroy() end end
+			if strip then for _, c in ipairs(strip:GetChildren()) do if c:IsA("TextLabel") then c:Destroy() end end end
+			if not res then
+				statRow(rows, 1, "⚠️ Lecture impossible", tostring(err), C.ORANGE)
+				if strip then chip(strip, 1, "⚠️ boosts illisibles", C.ORANGE) end
+				return
+			end
+			local now = tonumber(res.now) or os.time()
+			local passes = type(res.passes) == "table" and res.passes or {}
+			local gifted = {}
+			for _, m in ipairs(type(res.gifted) == "table" and res.gifted or {}) do gifted[tonumber(m) or -1] = true end
+			local recP = type(res.rec) == "table" and type(res.rec.p) == "table" and res.rec.p or {}
+			local subE = type(res.sub) == "table" and type(res.sub.e) == "table" and res.sub.e or {}
+			local o = 0
+			local function row(k, v, col) o += 1 ; statRow(rows, o, k, v, col) end
+			local function head(t) o += 1 ; statRow(rows, o, t, "", C.TEXT_DIM) end
+
+			-- calcul du multiplicateur (même règle que le script des points)
+			local total, parts, anyPerm = 0, {}, false
+			for _, P in ipairs(PASS) do
+				if passes[P.key] == true then total += MULT[P.key] ; table.insert(parts, P.short .. " (pass)") ; anyPerm = true end
+			end
+			if res.vipList == true and passes.vip ~= true then total += 2 ; table.insert(parts, "VIP (admin)") ; anyPerm = true end
+			for _, m in ipairs({ 2, 5, 10 }) do
+				if gifted[m] then total += m ; table.insert(parts, "x" .. m .. " (offert)") ; anyPerm = true end
+			end
+			for _, P in ipairs(SUBP) do
+				local x = tonumber(subE[tostring(MULT[P.key])])
+				local permSame = passes[P.key] == true or gifted[MULT[P.key]]
+				if x and x > now and not permSame then total += MULT[P.key] ; table.insert(parts, P.short .. " (abo)") end
+			end
+			-- 🏷️ badges de la carte du haut : multiplicateur total, chaque boost permanent, abonnements actifs
+			if strip then
+				local n = 1
+				local function add(text, col) n += 1 ; chip(strip, n, text, col) end
+				-- 🏷️ [MultiReg v4] le multiplicateur total n'est plus un badge : il est écrit APRÈS LE NOM
+				--    (x7.00 vert et penché, comme au-dessus de la tête des joueurs à côté de leurs points)
+				pcall(economy.MR_nameMult, hc, profile, total)
+				for _, P in ipairs(PASS) do
+					if passes[P.key] == true then add("🔒 " .. P.short .. " PERMANENT", P.color) end
+				end
+				if res.vipList == true and passes.vip ~= true then add("🔒 VIP (admin)", PASS[1].color) end
+				for _, P in ipairs(PASS) do
+					if P.key ~= "vip" and gifted[MULT[P.key]] then add("🎁 " .. P.short .. " PERMANENT", P.color) end
+				end
+				if not anyPerm then add("pas de boost permanent", C.TEXT_DIM) end
+				for _, P in ipairs(SUBP) do
+					local x = tonumber(subE[tostring(MULT[P.key])])
+					if x and x > now then add("🔁 " .. P.short .. " abo → " .. os.date("%d/%m", x), SUBC) end
+				end
+			end
+			row("⚡ Multiplicateur (pass + abos)", total > 0 and ("x" .. total) or "x1 (rien)", total > 0 and GOLD or C.TEXT_DIM)
+			if #parts > 0 then row("   détail", table.concat(parts, " + "), C.TEXT_GREY) end
+			row("🔒 Boost permanent ?", anyPerm and "✅ OUI" or "❌ non", anyPerm and C.GREEN or C.TEXT_DIM)
+
+			head("── 🔒 PASS PERMANENTS ──")
+			for _, P in ipairs(PASS) do
+				local how = {}
+				if passes[P.key] == true then table.insert(how, "gamepass ✅")
+				elseif passes[P.key] == nil then table.insert(how, "gamepass ❔") end
+				if P.key == "vip" and res.vipList == true and passes.vip ~= true then table.insert(how, "donné par admin ✅") end
+				if MULT[P.key] and P.key ~= "vip" and gifted[MULT[P.key]] then table.insert(how, "offert ✅") end
+				local e = recP[P.key]
+				local has = #how > 0 and not (#how == 1 and how[1] == "gamepass ❔")
+				row(P.label, has and table.concat(how, " · ") or "non", has and P.color or C.TEXT_DIM)
+				if type(e) == "table" and (e.gp or e.pb or e.vg) and tonumber(e.t) then
+					row("   depuis", day(e.t) .. " · " .. (SRC_LONG[e.s or "?"] or tostring(e.s)), C.TEXT_GREY)
+				elseif type(e) == "table" and tonumber(e.gone) then
+					row("   retiré le", day(e.gone), C.ORANGE)
+				end
+			end
+
+			head("── 🔁 ABONNEMENTS 30 JOURS ──")
+			if not res.subRead then
+				row("Abonnements", "lecture impossible (réessaie)", C.ORANGE)
+			end
+			for _, P in ipairs(SUBP) do
+				local x = tonumber(subE[tostring(MULT[P.key])])
+				if x and x > now then
+					row("🔁 " .. P.short, "🟢 actif · finit dans " .. left(x), SUBC)
+					row("   fin le", os.date("%d/%m/%Y %H:%M", x), C.TEXT_GREY)
+					local e = recP[P.key]
+					if type(e) == "table" and tonumber(e.xs) then row("   période commencée le", day(e.xs), C.TEXT_GREY) end
+					if passes[P.key] == true or gifted[MULT[P.key]] then
+						row("   ⚠️ ne compte pas", "il a déjà le " .. P.short .. " permanent", C.ORANGE)
+					end
+				elseif x then
+					row("🔁 " .. P.short, "⚫ fini le " .. day(x) .. " (il y a " .. ago(x) .. ")", C.TEXT_GREY)
+				else
+					row("🔁 " .. P.short, "jamais pris", C.TEXT_DIM)
+				end
+			end
+			local h = type(res.sub) == "table" and type(res.sub.h) == "table" and res.sub.h or {}
+			if #h > 0 then
+				head("── 🧾 PAIEMENTS D'ABONNEMENT (" .. #h .. ") ──")
+				local spent = 0
+				for i = #h, 1, -1 do
+					local e = h[i]
+					if type(e) == "table" then
+						spent += tonumber(e.r) or 0
+						local who = e.g and ("🎁 offert par " .. tostring(e.g)) or (fmt(tonumber(e.r) or 0) .. " R$")
+						row(day(e.t) .. " · x" .. tostring(e.m) .. " · " .. tostring(e.d or 30) .. " j", who,
+							e.g and Color3.fromRGB(240, 153, 215) or C.TEXT_WHITE)
+					end
+				end
+				row("💳 Total payé en abonnements", fmt(spent) .. " R$", GOLD)
+			end
+			if res.online then
+				row("🟢 En jeu : bonus offerts + abos vus par le jeu", "+" .. tostring(res.liveExtra or 0), C.GREEN)
+			end
+		end)
+	end]=],
+				replace = [=[
+		-- ⚡ carte boosts   [MultiReg v5] SIMPLE : le total, la liste de ce qu'il a (une ligne par boost,
+		--    en mots simples), puis un bouton « Plus d'infos » qui ouvre tout le détail.
+		local card, rows = statCard(body, 3, "⚡ BOOSTS", GOLD)
+		statRow(rows, 1, "⏳ Lecture…", "", C.TEXT_DIM)
+		task.spawn(function()
+			local res, err = call("profile", uid)
+			if not res then
+				task.wait(1.2)
+				res, err = call("profile", uid)
+			end
+			if not card.Parent then return end
+			for _, c in ipairs(rows:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
+			if strip then for _, c in ipairs(strip:GetChildren()) do if c:IsA("TextLabel") then c:Destroy() end end end
+			if not res then
+				statRow(rows, 1, "⚠️ Lecture impossible", tostring(err), C.ORANGE)
+				if strip then chip(strip, 1, "⚠️ boosts illisibles", C.ORANGE) end
+				return
+			end
+			local now = tonumber(res.now) or os.time()
+			local passes = type(res.passes) == "table" and res.passes or {}
+			local gifted = {}
+			for _, m in ipairs(type(res.gifted) == "table" and res.gifted or {}) do gifted[tonumber(m) or -1] = true end
+			local recP = type(res.rec) == "table" and type(res.rec.p) == "table" and res.rec.p or {}
+			local subE = type(res.sub) == "table" and type(res.sub.e) == "table" and res.sub.e or {}
+
+			-- 1) Ce qu'il a, en clair (même règle de calcul que le script des points)
+			local total, have = 0, {}
+			local function has(name, what, col, mult, short)
+				if mult then total += mult end
+				table.insert(have, { name = name, what = what, col = col, short = short })
+			end
+			for _, P in ipairs(PASS) do
+				if passes[P.key] == true then has(P.short, "à vie · gamepass acheté", P.color, MULT[P.key], P.short .. " à vie") end
+			end
+			if res.vipList == true and passes.vip ~= true then
+				has("VIP", "à vie · donné par un admin", PASS[1].color, 2, "VIP à vie")
+			end
+			for _, m in ipairs({ 2, 5, 10 }) do
+				if gifted[m] then has("x" .. m, "à vie · offert", Color3.fromRGB(240, 153, 215), m, "x" .. m .. " à vie") end
+			end
+			for _, P in ipairs(SUBP) do
+				local x = tonumber(subE[tostring(MULT[P.key])])
+				if x and x > now then
+					if passes[P.key] == true or gifted[MULT[P.key]] then
+						has(P.short, "abonnement (ne compte pas : déjà à vie)", C.TEXT_DIM, nil, nil)
+					else
+						has(P.short, "abonnement · finit dans " .. left(x), SUBC, MULT[P.key], P.short .. " abo " .. left(x))
+					end
+				end
+			end
+			-- 🏷️ multiplicateur écrit après le nom (comme au-dessus de la tête)
+			pcall(economy.MR_nameMult, hc, profile, total)
+			-- 🏷️ badges du haut : seulement ce qui compte, en très court
+			if strip then
+				local n = 0
+				for _, h in ipairs(have) do
+					if h.short then n += 1 ; chip(strip, n, h.short, h.col) end
+				end
+				if n == 0 then chip(strip, 1, "aucun boost", C.TEXT_DIM) end
+			end
+
+			local o = 0
+			local function row(k, v, col) o += 1 ; statRow(rows, o, k, v, col) end
+			row("Multiplicateur total", total > 0 and ("x" .. total) or "aucun boost", total > 0 and GOLD or C.TEXT_DIM)
+			for _, h in ipairs(have) do row("   " .. h.name, h.what, h.col) end
+			if #have == 0 then row("   rien", "ni pass, ni abonnement", C.TEXT_DIM) end
+
+			-- 2) « Plus d'infos » : tout le détail, fermé par défaut
+			o += 1
+			local more = Instance.new("TextButton")
+			more.Size = UDim2.new(1, 0, 0, IS_MOBILE and 26 or 30)
+			more.BackgroundColor3 = C.BG_LIGHT
+			more.BorderSizePixel = 0
+			more.AutoButtonColor = true
+			more.Font = FONT
+			more.TextColor3 = C.TEXT_WHITE
+			more.TextSize = IS_MOBILE and 11 or 13
+			more.LayoutOrder = o
+			more.ZIndex = 14
+			more.Parent = rows
+			corner(more, 8)
+			o += 1
+			local det = Instance.new("Frame")
+			det.Size = UDim2.new(1, 0, 0, 0)
+			det.AutomaticSize = Enum.AutomaticSize.Y
+			det.BackgroundTransparency = 1
+			det.Visible = economy.boostMoreOpen == true
+			det.LayoutOrder = o
+			det.ZIndex = 13
+			det.Parent = rows
+			local dl = Instance.new("UIListLayout")
+			dl.Padding = UDim.new(0, 2)
+			dl.SortOrder = Enum.SortOrder.LayoutOrder
+			dl.Parent = det
+			local function paintMore()
+				more.Text = det.Visible and "▲ Moins d'infos" or "▼ Plus d'infos (historique, abonnements, paiements)"
+			end
+			paintMore()
+			more.MouseButton1Click:Connect(function()
+				det.Visible = not det.Visible
+				economy.boostMoreOpen = det.Visible   -- gardé ouvert pour les profils suivants
+				paintMore()
+			end)
+			local d = 0
+			local function drow(k, v, col) d += 1 ; statRow(det, d, k, v, col) end
+			local function dhead(t) d += 1 ; statRow(det, d, t, "", C.TEXT_DIM) end
+
+			dhead("── 🔒 PASS À VIE ──")
+			for _, P in ipairs(PASS) do
+				local how = {}
+				if passes[P.key] == true then table.insert(how, "gamepass ✅")
+				elseif passes[P.key] == nil then table.insert(how, "gamepass ❔") end
+				if P.key == "vip" and res.vipList == true and passes.vip ~= true then table.insert(how, "donné par admin ✅") end
+				if MULT[P.key] and P.key ~= "vip" and gifted[MULT[P.key]] then table.insert(how, "offert ✅") end
+				local e = recP[P.key]
+				local ok = #how > 0 and not (#how == 1 and how[1] == "gamepass ❔")
+				drow(P.label, ok and table.concat(how, " · ") or "non", ok and P.color or C.TEXT_DIM)
+				if type(e) == "table" and (e.gp or e.pb or e.vg) and tonumber(e.t) then
+					drow("   depuis", day(e.t) .. " · " .. (SRC_LONG[e.s or "?"] or tostring(e.s)), C.TEXT_GREY)
+				elseif type(e) == "table" and tonumber(e.gone) then
+					drow("   retiré le", day(e.gone), C.ORANGE)
+				end
+			end
+
+			dhead("── 🔁 ABONNEMENTS 30 JOURS ──")
+			if not res.subRead then
+				drow("Abonnements", "lecture impossible (réessaie)", C.ORANGE)
+			end
+			for _, P in ipairs(SUBP) do
+				local x = tonumber(subE[tostring(MULT[P.key])])
+				if x and x > now then
+					drow("🔁 " .. P.short, "🟢 actif · fin le " .. os.date("%d/%m/%Y %H:%M", x), SUBC)
+					local e = recP[P.key]
+					if type(e) == "table" and tonumber(e.xs) then drow("   période commencée le", day(e.xs), C.TEXT_GREY) end
+				elseif x then
+					drow("🔁 " .. P.short, "⚫ fini le " .. day(x) .. " (il y a " .. ago(x) .. ")", C.TEXT_GREY)
+				else
+					drow("🔁 " .. P.short, "jamais pris", C.TEXT_DIM)
+				end
+			end
+			local h = type(res.sub) == "table" and type(res.sub.h) == "table" and res.sub.h or {}
+			if #h > 0 then
+				dhead("── 🧾 PAIEMENTS D'ABONNEMENT (" .. #h .. ") ──")
+				local spent = 0
+				for i = #h, 1, -1 do
+					local e = h[i]
+					if type(e) == "table" then
+						spent += tonumber(e.r) or 0
+						local who = e.g and ("🎁 offert par " .. tostring(e.g)) or (fmt(tonumber(e.r) or 0) .. " R$")
+						drow(day(e.t) .. " · x" .. tostring(e.m) .. " · " .. tostring(e.d or 30) .. " j", who,
+							e.g and Color3.fromRGB(240, 153, 215) or C.TEXT_WHITE)
+					end
+				end
+				drow("💳 Total payé en abonnements", fmt(spent) .. " R$", GOLD)
+			end
+			if res.online then
+				drow("🟢 En jeu : bonus offerts + abos vus par le jeu", "+" .. tostring(res.liveExtra or 0), C.GREEN)
+			end
+		end)
+	end]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX3">
+			<Properties>
+				<string name="Name">SettingsPlus_MAJ2</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	⚙️ Settings MAJ2 : lecteur de musique en un cadre, listes en bouton, ciel sans atmosphère, clic dehors ne ferme plus, effets devant toi + quantité en %  —  installeur v106
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v106.SettingsPlus_MAJ2)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v106.SettingsPlus_MAJ2)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v106.SettingsPlus_MAJ2)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "SettingsPlus_MAJ2", title = "⚙️ Settings MAJ2 : lecteur de musique en un cadre, listes en bouton, ciel sans atmosphère, clic dehors ne ferme plus, effets devant toi + quantité en %",
+	version = 1, marker = "[SettingsPlus v2]",
+	targets = {
+		{ path = { "ReplicatedStorage", "SettingsConfig" }, class = "ModuleScript", edits = {
+			{ -- B1
+				find = [=[
+			-- 🎵 [SettingsPlus v1] lecteur : pause, avancer, musique suivante / précédente, choisir la musique
+			{ type = "header", text = "MUSIC PLAYER" },
+			{ type = "dropdown", key = "SettingMusicStyle", label = "Music Style", default = 0,
+				options = musicStyleOptions },
+			{ type = "music", label = "Now Playing" },]=],
+				replace = [=[
+			-- 🎵 [SettingsPlus v1] lecteur : pause, avancer, musique suivante / précédente, choisir la musique
+			-- [SettingsPlus v2] tout dans UN cadre : la liste des styles remplace le bouton SHUFFLE
+			{ type = "music", title = "Music Player", key = "SettingMusicStyle", label = "Music Style", default = 0,
+				options = musicStyleOptions },]=],
+			},
+			{ -- B2
+				find = [=[
+			{ type = "dropdown", key = "SettingAtmo", label = "Atmosphere", default = "auto", options = "atmoOptions" },
+			-- ❄️ effets personnels (toi seul les vois)
+			{ type = "header", text = "EFFECTS" },
+			{ type = "dropdown", key = "SettingFollowFX", label = "Falling Effects", default = 0,
+				desc = "Only you see them. They pause near the start and end islands.",
+				options = {
+					{ value = 0, name = "Off",           icon = "🚫" },
+					{ value = 1, name = "Snow",          icon = "❄️" },
+					{ value = 2, name = "Autumn Leaves", icon = "🍂" },
+				} },]=],
+				replace = [=[
+			-- ❄️ effets personnels (toi seul les vois)   [SettingsPlus v2] plus de choix d'atmosphère, quantité réglable
+			{ type = "header", text = "EFFECTS" },
+			{ type = "dropdown", key = "SettingFollowFX", label = "Falling Effects", default = 0,
+				desc = "Only you see them. They pause near the start and end islands.",
+				options = {
+					{ value = 0, name = "Off" },
+					{ value = 1, name = "Snow",          icon = "❄️" },
+					{ value = 2, name = "Autumn Leaves", icon = "🍂" },
+				} },
+			{ type = "stepper", key = "SettingFollowFXAmount", label = "Effect Amount",
+				min = 10, max = 200, step = 10, default = 100, suffix = "%" },]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SettingsUI" }, class = "LocalScript", edits = {
+			{ -- A1
+				find = [=[
+-- cfg = { options = fn, get = fn, pick = fn(value), placeholder = "..." }
+function XS.dropdown(parent, order, cfg)
+	local S = IS_TOUCH
+	local ROW = S and 38 or 42
+	local box = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = XS.CARD, BackgroundTransparency = 0.15, BorderSizePixel = 0,
+		ClipsDescendants = true, LayoutOrder = order }, parent)
+	corner(box, 12)
+	local boxStroke = new("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 1.5, Transparency = 1 }, box)
+	pad(box, 4, 4, 4, 4)
+	new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, box)
+	local bar = new("TextButton", { Size = UDim2.new(1, 0, 0, S and 40 or 46), BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.96, BorderSizePixel = 0, AutoButtonColor = false, Text = "", LayoutOrder = 1 }, box)
+	corner(bar, 9)
+	new("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 1.5, Transparency = 0.45 }, bar)
+	local iconBox = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, 30, 1, 0),
+		Position = UDim2.fromOffset(10, 0) }, bar)
+	local lbl = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 0),
+		Size = UDim2.new(1, -56, 1, 0), Font = XS.FONT, TextSize = S and 14 or 16, TextColor3 = XS.TXT,
+		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Text = "" }, bar)
+	local arrow = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0),
+		Size = UDim2.fromOffset(18, 14), BackgroundTransparency = 1, Rotation = 180 }, bar)
+	for _, a in ipairs({ { 45, -3.5 }, { -45, 3.5 } }) do
+		local b = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, a[2], 0.5, -1),
+			Size = UDim2.fromOffset(10, 2), Rotation = a[1], BackgroundColor3 = XS.SUB, BorderSizePixel = 0 }, arrow)
+		new("UICorner", { CornerRadius = UDim.new(1, 0) }, b)
+	end
+	local rows = new("ScrollingFrame", { Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0,
+		ScrollBarThickness = 3, ScrollBarImageColor3 = Color3.new(1, 1, 1), ScrollBarImageTransparency = 0.4,
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollingDirection = Enum.ScrollingDirection.Y, Visible = false, Selectable = false, LayoutOrder = 2 }, box)
+	new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, rows)
+
+	local D = { open = false }
+	function D.paintBar()
+		local v = cfg.get()
+		local name, ic
+		for _, o in ipairs(cfg.options()) do
+			if not o.header and o.value ~= nil and o.value == v then name, ic = o.name, o.icon break end
+		end
+		lbl.Text = name or cfg.placeholder or "Select..."
+		lbl.TextColor3 = name and XS.TXT or XS.SUB
+		iconBox:ClearAllChildren()
+		XS.icon(iconBox, ic, 24, 0)
+		lbl.Position = UDim2.fromOffset(ic and 42 or 14, 0)
+		lbl.Size = UDim2.new(1, ic and -84 or -56, 1, 0)
+	end
+	local function clear()
+		for _, c in ipairs(rows:GetChildren()) do
+			if not c:IsA("UIListLayout") then c:Destroy() end
+		end
+	end
+	function D.build()
+		clear()
+		local cur, h, sel = cfg.get(), 0, nil
+		for i, o in ipairs(cfg.options()) do
+			if o.header then
+				local hl = new("TextLabel", { Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1,
+					Text = string.upper(o.header), Font = XS.FONT, TextSize = S and 11 or 12, TextColor3 = XS.SOFT,
+					TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Bottom, LayoutOrder = i }, rows)
+				pad(hl, 0, 2, 12, 0)
+				h += 26
+			else
+				local on = (o.value == cur)
+				local row = new("TextButton", { Size = UDim2.new(1, -4, 0, ROW), BackgroundColor3 = XS.ACCENT,
+					BackgroundTransparency = on and 0.25 or 1, BorderSizePixel = 0, AutoButtonColor = false,
+					Text = "", LayoutOrder = i }, rows)
+				corner(row, 8)
+				XS.icon(row, o.icon, 22, 12)
+				local x = o.icon and 42 or 14
+				new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(x, 0),
+					Size = UDim2.new(1, -(x + 34), 1, 0), Font = XS.FONT, TextSize = S and 13 or 15,
+					TextColor3 = on and XS.TXT or XS.SUB, TextXAlignment = Enum.TextXAlignment.Left,
+					TextTruncate = Enum.TextTruncate.AtEnd, Text = tostring(o.name) }, row)
+				if on then
+					sel = row
+					new("TextLabel", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5),
+						Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(20, 20), Text = "✓",
+						Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = XS.TXT }, row)
+				elseif not S then
+					row.MouseEnter:Connect(function() row.BackgroundTransparency = 0.78 end)
+					row.MouseLeave:Connect(function() row.BackgroundTransparency = 1 end)
+				end
+				row.Activated:Connect(function()
+					D.setOpen(false)
+					cfg.pick(o.value, o)
+				end)
+				h += ROW + 2
+			end
+		end
+		rows.Size = UDim2.new(1, 0, 0, math.min(h, S and 200 or 250))
+		if sel then   -- la liste s'ouvre sur le choix actuel
+			task.defer(function()
+				if not sel.Parent then return end
+				local y = sel.AbsolutePosition.Y - rows.AbsolutePosition.Y + rows.CanvasPosition.Y
+				rows.CanvasPosition = Vector2.new(0, math.max(0, y - ROW))
+			end)
+		end
+	end
+	function D.setOpen(v)
+		if v and XS.openDD and XS.openDD ~= D then XS.openDD.setOpen(false) end
+		D.open = v
+		if v then XS.openDD = D; D.build()
+		else
+			if XS.openDD == D then XS.openDD = nil end
+			clear()   -- fermée : aucune ligne gardée en mémoire
+		end
+		rows.Visible = v
+		boxStroke.Transparency = v and 0.6 or 1
+		tween(arrow, 0.18, { Rotation = v and 0 or 180 }, Enum.EasingStyle.Quad)
+	end
+	bar.Activated:Connect(function() D.setOpen(not D.open) end)
+	D.paintBar()
+	return D
+end
+
+-- Réglage en liste déroulante (type = "dropdown")
+function XS.buildDropdown(parent, item, order)
+	local f = card(parent, order)
+	local col = cardText(f, item, 0)
+	local D = XS.dropdown(col, 3, {
+		placeholder = item.placeholder,
+		options = function() return XS.options(item) end,
+		get = function() return get(item.key) end,
+		pick = function(v)
+			if not loaded then return end
+			setValue(item.key, v, true)
+		end,
+	})
+	if item.desc then
+		text(col, { Text = item.desc, TextSize = 13, TextColor3 = T.Sub, Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 4 })
+	end
+	watch(item.key, function()
+		D.paintBar()
+		if D.open then D.build() end
+	end)
+	return f
+end
+
+-- 🎵 Lecteur (type = "music") : piloté par _G.MusicCtl (script « music » du Music Player)
+function XS.music(parent, item, order)
+	local f = card(parent, order)
+	local col = cardText(f, item, 0)
+	local M = { dragging = false }
+	local function ctl() local c = _G.MusicCtl return type(c) == "table" and c or nil end
+	local function fmt(t)
+		t = math.max(0, math.floor(tonumber(t) or 0))
+		return string.format("%d:%02d", t // 60, t % 60)
+	end
+	M.name = title(col, { Text = "Loading music...", TextSize = 18, Size = UDim2.new(1, 0, 0, 26), LayoutOrder = 2,
+		TextTruncate = Enum.TextTruncate.AtEnd })
+	local seek = new("TextButton", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, Text = "",
+		AutoButtonColor = false, Selectable = false, LayoutOrder = 3 }, col)
+	local track = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.new(1, 0, 0, 6), BackgroundColor3 = SWITCH_OFF, BorderSizePixel = 0 }, seek)
+	corner(track, 3)
+	M.fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = COL.green[1], BorderSizePixel = 0 }, track)
+	corner(M.fill, 3)
+	M.knob = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.fromOffset(16, 16), BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 2 }, track)
+	corner(M.knob, 8)
+	local times = new("Frame", { Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, LayoutOrder = 4 }, col)
+	M.cur = text(times, { Text = "0:00", TextSize = 13, TextColor3 = T.Sub, Size = UDim2.fromScale(0.5, 1), TextWrapped = false })
+	M.len = text(times, { Text = "0:00", TextSize = 13, TextColor3 = T.Sub, Position = UDim2.fromScale(0.5, 0),
+		Size = UDim2.fromScale(0.5, 1), TextXAlignment = Enum.TextXAlignment.Right, TextWrapped = false })
+	local row = new("Frame", { Size = UDim2.new(1, 0, 0, 50), BackgroundTransparency = 1, LayoutOrder = 5 }, col)
+	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6),
+		SortOrder = Enum.SortOrder.LayoutOrder }, row)
+	local W = UDim2.new(0.25, -5, 1, 0)
+	local prevB = button3D(row, "◀◀", COL.grey, W, 17, 1)
+	local playB, playL = button3D(row, "II", COL.blue, W, 19, 2)
+	local nextB = button3D(row, "▶▶", COL.grey, W, 17, 3)
+	local shufB, _, _, shufG, shufE = button3D(row, "SHUFFLE", COL.grey, W, 14, 4)
+	M.dd = XS.dropdown(col, 6, {
+		placeholder = "Choose a song",
+		options = function()
+			local c, out = ctl(), {}
+			if c then
+				for i, nm in ipairs(c.list()) do table.insert(out, { value = i, name = nm, icon = "🎵" }) end
+			end
+			return out
+		end,
+		get = function() local c = ctl() return c and c.index() or nil end,
+		pick = function(v) local c = ctl() if c then c.play(v) end end,
+	})
+	M.note = text(col, { Text = "Music is off: turn on \"Music\" above to hear it.", TextSize = 13, TextColor3 = WARN,
+		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 7, Visible = false })
+
+	local function paint()
+		local c = ctl()
+		if not c then return end
+		local pos, len = c.position(), c.length()
+		if not M.dragging then
+			local a = (len > 0) and math.clamp(pos / len, 0, 1) or 0
+			M.fill.Size = UDim2.fromScale(a, 1)
+			M.knob.Position = UDim2.new(a, 0, 0.5, 0)
+			M.cur.Text = fmt(pos)
+		end
+		M.len.Text = fmt(len)
+	end
+	local function full()
+		M.note.Visible = get("SettingMusicEnabled") == false
+		local c = ctl()
+		if not c then return end
+		local nm = c.name()
+		M.name.Text = (nm ~= "" and nm) or "..."
+		playL.Text = c.paused() and "▶" or "II"
+		recolor(shufG, shufE, c.shuffle() and COL.green or COL.grey)
+		M.dd.paintBar()
+		if M.dd.open then M.dd.build() end
+		paint()
+	end
+	prevB.Activated:Connect(function() local c = ctl() if c then c.prev() end end)
+	playB.Activated:Connect(function() local c = ctl() if c then c.toggle() end end)
+	nextB.Activated:Connect(function() local c = ctl() if c then c.next() end end)
+	shufB.Activated:Connect(function() local c = ctl() if c then c.setShuffle(not c.shuffle()) end end)
+
+	-- ⏩ Barre de position : clic ou glisser (la liste ne défile pas pendant le glisser)
+	local function at(x)
+		local a = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+		M.fill.Size = UDim2.fromScale(a, 1)
+		M.knob.Position = UDim2.new(a, 0, 0.5, 0)
+		local c = ctl()
+		if c then M.cur.Text = fmt(a * c.length()) end
+		return a
+	end
+	seek.InputBegan:Connect(function(input)
+		if not isPointer(input) then return end
+		M.dragging = true
+		list.ScrollingEnabled = false
+		at(input.Position.X)
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if M.dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch) then
+			at(input.Position.X)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if not M.dragging or not isPointer(input) then return end
+		M.dragging = false
+		list.ScrollingEnabled = true
+		local a = at(input.Position.X)
+		local c = ctl()
+		if c then c.seek(a * c.length()) end
+	end)
+
+	watch("SettingMusicEnabled", full)
+	task.spawn(function()
+		local t0 = os.clock()
+		while not ctl() and os.clock() - t0 < 60 do task.wait(0.5) end
+		local c = ctl()
+		if not c then M.name.Text = "Music player unavailable" return end
+		c.Changed:Connect(full)
+		full()
+		-- temps qui avance : seulement quand le panneau est ouvert (rien sinon)
+		while true do
+			task.wait(0.5)
+			if panelOpen and gui.Enabled then paint() end
+		end
+	end)
+	return f
+end]=],
+				replace = [=[
+-- 🔽 [SettingsPlus v2] LISTE DÉROULANTE = un bouton 3D (socle + face qui s'enfonce, comme les
+--    autres boutons) MAIS gris ardoise, avec une « poche » sombre et une flèche ▼ à droite :
+--    on voit que c'est cliquable ET que c'est une liste.
+-- cfg = { options = fn, get = fn, pick = fn(value), placeholder = "...",
+--         size = UDim2 (taille de la barre), listParent = Frame, listOrder = n (liste ailleurs),
+--         compact = true (petite barre) }
+XS.FACE1, XS.FACE2, XS.EDGE = Color3.fromRGB(64, 70, 88), Color3.fromRGB(40, 44, 58), Color3.fromRGB(20, 22, 30)
+function XS.dropdown(parent, order, cfg)
+	local S = IS_TOUCH
+	local ROW = S and 38 or 42
+	local DEPTH = 4
+	local holder, listHost, listOrder = parent, cfg.listParent, cfg.listOrder
+	if not listHost then
+		holder = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1, LayoutOrder = order }, parent)
+		new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+		listHost, listOrder = holder, 2
+	end
+	local slot = new("Frame", { Size = cfg.size or UDim2.new(1, 0, 0, S and 46 or 50), BackgroundTransparency = 1,
+		LayoutOrder = cfg.listParent and order or 1 }, holder)
+	local edge = new("Frame", { Size = UDim2.new(1, 0, 1, -DEPTH), Position = UDim2.fromOffset(0, DEPTH),
+		BackgroundColor3 = XS.EDGE, BorderSizePixel = 0 }, slot)
+	corner(edge, 10)
+	local bar = new("TextButton", { Size = UDim2.new(1, 0, 1, -DEPTH), BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0, AutoButtonColor = false, Text = "", ZIndex = 2 }, slot)
+	corner(bar, 10)
+	new("UIGradient", { Rotation = 90, Color = ColorSequence.new(XS.FACE1, XS.FACE2) }, bar)
+	local ring = new("UIStroke", { Color = XS.ACCENT, Thickness = 2, Transparency = 1,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, bar)
+	local P = cfg.compact and (S and 26 or 28) or (S and 30 or 34)
+	local pocket = new("Frame", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -5, 0.5, 0),
+		Size = UDim2.new(0, P, 1, -10), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.55,
+		BorderSizePixel = 0 }, bar)
+	corner(pocket, 7)
+	local arrow = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(16, 12), BackgroundTransparency = 1 }, pocket)
+	for _, a in ipairs({ { 45, -3 }, { -45, 3 } }) do   -- ▼
+		local b = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, a[2], 0.5, 0),
+			Size = UDim2.fromOffset(9, 3), Rotation = a[1], BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 }, arrow)
+		new("UICorner", { CornerRadius = UDim.new(1, 0) }, b)
+	end
+	local IC = cfg.compact and 20 or 24
+	local iconBox = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, IC, 1, 0),
+		Position = UDim2.fromOffset(cfg.compact and 8 or 10, 0) }, bar)
+	local lbl = new("TextLabel", { BackgroundTransparency = 1, Font = XS.FONT,
+		TextSize = cfg.compact and (S and 13 or 15) or (S and 15 or 17), TextColor3 = XS.TXT,
+		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Text = "" }, bar)
+	local function press(down) bar.Position = UDim2.fromOffset(0, down and DEPTH or 0) end
+	bar.MouseButton1Down:Connect(function() press(true) end)
+	bar.MouseButton1Up:Connect(function() press(false) end)
+	bar.MouseLeave:Connect(function() press(false) end)
+	if not S then
+		bar.MouseEnter:Connect(function() pocket.BackgroundTransparency = 0.35 end)
+		bar.MouseLeave:Connect(function() pocket.BackgroundTransparency = 0.55 end)
+	end
+
+	local rows = new("ScrollingFrame", { Size = UDim2.new(1, 0, 0, 0), BackgroundColor3 = XS.CARD,
+		BackgroundTransparency = 0.05, BorderSizePixel = 0,
+		ScrollBarThickness = 3, ScrollBarImageColor3 = Color3.new(1, 1, 1), ScrollBarImageTransparency = 0.4,
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollingDirection = Enum.ScrollingDirection.Y, Visible = false, Selectable = false, LayoutOrder = listOrder }, listHost)
+	corner(rows, 10)
+	new("UIStroke", { Color = XS.ACCENT, Thickness = 1.5, Transparency = 0.45 }, rows)
+	pad(rows, 4, 4, 4, 4)
+	new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, rows)
+
+	local D = { open = false }
+	function D.paintBar()
+		local v = cfg.get()
+		local name, ic
+		for _, o in ipairs(cfg.options()) do
+			if not o.header and o.value ~= nil and o.value == v then name, ic = o.name, o.icon break end
+		end
+		lbl.Text = name or cfg.placeholder or "Select..."
+		lbl.TextColor3 = name and XS.TXT or XS.SUB
+		iconBox:ClearAllChildren()
+		XS.icon(iconBox, ic, IC, 0)
+		local x = ic and ((cfg.compact and 8 or 10) + IC + 8) or 12
+		lbl.Position = UDim2.fromOffset(x, 0)
+		lbl.Size = UDim2.new(1, -(x + P + 12), 1, 0)
+	end
+	local function clear()
+		for _, c in ipairs(rows:GetChildren()) do
+			if c:IsA("GuiObject") then c:Destroy() end
+		end
+	end
+	function D.build()
+		clear()
+		local cur, h, sel = cfg.get(), 8, nil
+		for i, o in ipairs(cfg.options()) do
+			if o.header then
+				local hl = new("TextLabel", { Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1,
+					Text = string.upper(o.header), Font = XS.FONT, TextSize = S and 11 or 12, TextColor3 = XS.SOFT,
+					TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Bottom, LayoutOrder = i }, rows)
+				pad(hl, 0, 2, 12, 0)
+				h += 26
+			else
+				local on = (o.value == cur)
+				local row = new("TextButton", { Size = UDim2.new(1, -4, 0, ROW), BackgroundColor3 = XS.ACCENT,
+					BackgroundTransparency = on and 0.25 or 1, BorderSizePixel = 0, AutoButtonColor = false,
+					Text = "", LayoutOrder = i }, rows)
+				corner(row, 8)
+				XS.icon(row, o.icon, 22, 12)
+				local x = o.icon and 42 or 14
+				new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(x, 0),
+					Size = UDim2.new(1, -(x + 34), 1, 0), Font = XS.FONT, TextSize = S and 13 or 15,
+					TextColor3 = on and XS.TXT or XS.SUB, TextXAlignment = Enum.TextXAlignment.Left,
+					TextTruncate = Enum.TextTruncate.AtEnd, Text = tostring(o.name) }, row)
+				if on then
+					sel = row
+					new("TextLabel", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5),
+						Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(20, 20), Text = "✓",
+						Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = XS.TXT }, row)
+				elseif not S then
+					row.MouseEnter:Connect(function() row.BackgroundTransparency = 0.78 end)
+					row.MouseLeave:Connect(function() row.BackgroundTransparency = 1 end)
+				end
+				row.Activated:Connect(function()
+					D.setOpen(false)
+					cfg.pick(o.value, o)
+				end)
+				h += ROW + 2
+			end
+		end
+		rows.Size = UDim2.new(1, 0, 0, math.min(h, S and 200 or 250))
+		if sel then   -- la liste s'ouvre sur le choix actuel
+			task.defer(function()
+				if not sel.Parent then return end
+				local y = sel.AbsolutePosition.Y - rows.AbsolutePosition.Y + rows.CanvasPosition.Y
+				rows.CanvasPosition = Vector2.new(0, math.max(0, y - ROW))
+			end)
+		end
+	end
+	function D.setOpen(v)
+		if v and XS.openDD and XS.openDD ~= D then XS.openDD.setOpen(false) end
+		D.open = v
+		if v then XS.openDD = D; D.build()
+		else
+			if XS.openDD == D then XS.openDD = nil end
+			clear()   -- fermée : aucune ligne gardée en mémoire
+		end
+		rows.Visible = v
+		ring.Transparency = v and 0.15 or 1
+		tween(arrow, 0.18, { Rotation = v and 180 or 0 }, Enum.EasingStyle.Quad)
+	end
+	bar.Activated:Connect(function()
+		task.delay(0.08, function() press(false) end)
+		D.setOpen(not D.open)
+	end)
+	D.paintBar()
+	return D
+end
+
+-- Réglage en liste déroulante (type = "dropdown")
+function XS.buildDropdown(parent, item, order)
+	local f = card(parent, order)
+	local col = cardText(f, item, 0)
+	local D = XS.dropdown(col, 3, {
+		placeholder = item.placeholder,
+		options = function() return XS.options(item) end,
+		get = function() return get(item.key) end,
+		pick = function(v)
+			if not loaded then return end
+			setValue(item.key, v, true)
+		end,
+	})
+	if item.desc then
+		text(col, { Text = item.desc, TextSize = 13, TextColor3 = T.Sub, Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 4 })
+	end
+	watch(item.key, function()
+		D.paintBar()
+		if D.open then D.build() end
+	end)
+	return f
+end
+
+-- 🎵 Lecteur (type = "music") : UN seul cadre, simple.
+--    1) la musique en cours = une liste : clique dessus pour en choisir une autre
+--    2) barre de position (clic ou glisser)
+--    3) ◀◀  II  ▶▶  + la liste des styles (Christmas / Chill) à la place de SHUFFLE
+--    Piloté par _G.MusicCtl (script « music » du Music Player). Le style = item.key.
+function XS.music(parent, item, order)
+	local f = card(parent, order)
+	local col = cardText(f, { label = item.title or item.label }, 0)
+	local M = { dragging = false }
+	local function ctl() local c = _G.MusicCtl return type(c) == "table" and c or nil end
+	local function fmt(t)
+		t = math.max(0, math.floor(tonumber(t) or 0))
+		return string.format("%d:%02d", t // 60, t % 60)
+	end
+	M.songCfg = {
+		placeholder = "Loading music...",
+		options = function()
+			local c, out = ctl(), {}
+			if c then
+				for i, nm in ipairs(c.list()) do table.insert(out, { value = i, name = nm, icon = "🎵" }) end
+			end
+			return out
+		end,
+		get = function() local c = ctl() return c and c.index() or nil end,
+		pick = function(v) local c = ctl() if c then c.play(v) end end,
+	}
+	M.song = XS.dropdown(col, 2, M.songCfg)
+	local seek = new("TextButton", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, Text = "",
+		AutoButtonColor = false, Selectable = false, LayoutOrder = 3 }, col)
+	local track = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.new(1, 0, 0, 6), BackgroundColor3 = SWITCH_OFF, BorderSizePixel = 0 }, seek)
+	corner(track, 3)
+	M.fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = COL.green[1], BorderSizePixel = 0 }, track)
+	corner(M.fill, 3)
+	M.knob = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.fromOffset(16, 16), BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 2 }, track)
+	corner(M.knob, 8)
+	local times = new("Frame", { Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, LayoutOrder = 4 }, col)
+	M.cur = text(times, { Text = "0:00", TextSize = 13, TextColor3 = T.Sub, Size = UDim2.fromScale(0.5, 1), TextWrapped = false })
+	M.len = text(times, { Text = "0:00", TextSize = 13, TextColor3 = T.Sub, Position = UDim2.fromScale(0.5, 0),
+		Size = UDim2.fromScale(0.5, 1), TextXAlignment = Enum.TextXAlignment.Right, TextWrapped = false })
+	local row = new("Frame", { Size = UDim2.new(1, 0, 0, IS_TOUCH and 46 or 50), BackgroundTransparency = 1, LayoutOrder = 5 }, col)
+	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6),
+		SortOrder = Enum.SortOrder.LayoutOrder, VerticalAlignment = Enum.VerticalAlignment.Top }, row)
+	local W = UDim2.new(0.16, -4, 1, 0)
+	local prevB = button3D(row, "◀◀", COL.grey, W, 17, 1)
+	local playB, playL = button3D(row, "II", COL.blue, W, 19, 2)
+	local nextB = button3D(row, "▶▶", COL.grey, W, 17, 3)
+	M.style = XS.dropdown(row, 4, {   -- 🎄 / 🎵 style : la liste s'ouvre en dessous, sur toute la largeur
+		size = UDim2.new(0.52, -6, 1, 0), listParent = col, listOrder = 6, compact = true,
+		options = function() return XS.options(item) end,
+		get = function() return get(item.key) end,
+		pick = function(v)
+			if not loaded then return end
+			setValue(item.key, v, true)
+		end,
+	})
+	M.note = text(col, { Text = "Music is off: turn on \"Music\" above to hear it.", TextSize = 13, TextColor3 = WARN,
+		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 7, Visible = false })
+
+	local function paint()
+		local c = ctl()
+		if not c then return end
+		local pos, len = c.position(), c.length()
+		if not M.dragging then
+			local a = (len > 0) and math.clamp(pos / len, 0, 1) or 0
+			M.fill.Size = UDim2.fromScale(a, 1)
+			M.knob.Position = UDim2.new(a, 0, 0.5, 0)
+			M.cur.Text = fmt(pos)
+		end
+		M.len.Text = fmt(len)
+	end
+	local function full()
+		M.note.Visible = get("SettingMusicEnabled") == false
+		local c = ctl()
+		if not c then return end
+		playL.Text = c.paused() and "▶" or "II"
+		M.song.paintBar()
+		if M.song.open then M.song.build() end
+		paint()
+	end
+	prevB.Activated:Connect(function() local c = ctl() if c then c.prev() end end)
+	playB.Activated:Connect(function() local c = ctl() if c then c.toggle() end end)
+	nextB.Activated:Connect(function() local c = ctl() if c then c.next() end end)
+
+	-- ⏩ Barre de position : clic ou glisser (la liste ne défile pas pendant le glisser)
+	local function at(x)
+		local a = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+		M.fill.Size = UDim2.fromScale(a, 1)
+		M.knob.Position = UDim2.new(a, 0, 0.5, 0)
+		local c = ctl()
+		if c then M.cur.Text = fmt(a * c.length()) end
+		return a
+	end
+	seek.InputBegan:Connect(function(input)
+		if not isPointer(input) then return end
+		M.dragging = true
+		list.ScrollingEnabled = false
+		at(input.Position.X)
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if M.dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch) then
+			at(input.Position.X)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if not M.dragging or not isPointer(input) then return end
+		M.dragging = false
+		list.ScrollingEnabled = true
+		local a = at(input.Position.X)
+		local c = ctl()
+		if c then c.seek(a * c.length()) end
+	end)
+
+	watch("SettingMusicEnabled", full)
+	watch(item.key, function()
+		M.style.paintBar()
+		if M.style.open then M.style.build() end
+	end)
+	task.spawn(function()
+		local t0 = os.clock()
+		while not ctl() and os.clock() - t0 < 60 do task.wait(0.5) end
+		local c = ctl()
+		if not c then
+			M.songCfg.placeholder = "Music player unavailable"
+			M.song.paintBar()
+			return
+		end
+		c.Changed:Connect(full)
+		full()
+		-- temps qui avance : seulement quand le panneau est ouvert (rien sinon)
+		while true do
+			task.wait(0.5)
+			if panelOpen and gui.Enabled then paint() end
+		end
+	end)
+	return f
+end]=],
+			},
+			{ -- A2
+				find = [=[
+dim.Activated:Connect(function() requestClose() end)]=],
+				replace = [=[
+-- [SettingsPlus v2] cliquer sur l'écran autour du panneau ne ferme plus les Settings (bouton X seulement)]=],
+			},
+			{ -- A3
+				find = [=[
+	appliers.SettingSky = function() pcall(XS.Extras.apply, get("SettingSky"), get("SettingAtmo")) end
+	appliers.SettingAtmo = appliers.SettingSky]=],
+				replace = [=[
+	-- [SettingsPlus v2] plus de choix d'atmosphère : celle du jour (défaut) pour tous les ciels, celle de la nuit pour « Night »
+	appliers.SettingSky = function()
+		local sky = get("SettingSky")
+		pcall(XS.Extras.apply, sky, (sky == "night") and "night" or "day")
+	end]=],
+			},
+			{ -- A4
+				find = [=[
+	if d and d.type == "dropdown" then   -- [SettingsPlus v1] nom lisible dans « Unsaved changes »]=],
+				replace = [==[
+	if d and (d.type == "dropdown" or d.type == "music") then   -- [SettingsPlus v1] nom lisible dans « Unsaved changes » [SettingsPlus v2]]==],
+			},
+		} },
+		{ path = { "ServerScriptService", "time" }, class = "Script", edits = {
+			{ -- S1
+				find = [=[
+		SettingFollowFX        = { kind = "range", min = 0, max = 2, default = 0 },   -- 0 Off · 1 Snow · 2 Leaves]=],
+				replace = [=[
+		SettingFollowFX        = { kind = "range", min = 0, max = 2, default = 0 },   -- 0 Off · 1 Snow · 2 Leaves
+		SettingFollowFXAmount  = { kind = "range", min = 10, max = 200, default = 100 }, -- [SettingsPlus v2] quantité d'effets (%)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "PersonalEffects" }, class = "LocalScript", edits = {
+			{ -- E1
+				find = [=[
+--[[
+	PersonalEffects  (LocalScript)   [SettingsPlus v1]
+	Emplacement : StarterPlayer > StarterPlayerScripts > PersonalEffects
+
+	❄️ / 🍂 Effets qui tombent autour de TOI tout le long de l'obby
+	(Settings > Display > Falling Effects). Toi seul les vois : rien n'est répliqué.
+
+	• Mêmes particules que sur les îles de début / fin (même texture, couleur, taille,
+	  rotation, vent) : neige = « Christmas map end 2026 », feuilles = « Halloween map (2026) ».
+	• Les particules tombent TOUT DROIT dans le monde : elles ne suivent pas le joueur
+	  (seul le point d'apparition, au-dessus de toi, se déplace).
+	• Coupé automatiquement près des îles qui ont déjà leurs particules (pas de doublon),
+	  quand « Particles » est désactivé (Performance) et quand tu es mort.
+	• Optimisé : 1 pièce invisible locale, déplacée 10 fois / s, vérifications 2 fois / s,
+	  durée de vie courte (les flocons disparaissent sous toi au lieu de tomber pendant 25 s).
+]]
+
+local Players    = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS        = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local KEY = "SettingFollowFX"
+
+local FX = {
+	[1] = { -- ❄️ neige (île de fin de Noël)
+		texture = "rbxassetid://137831468", color = Color3.new(1, 0.95, 0.97), light = 1,
+		rate = 14, life = NumberRange.new(12, 15),
+	},
+	[2] = { -- 🍂 feuilles (île Halloween)
+		texture = "rbxassetid://6475162564", color = Color3.new(0.816, 0.251, 0), light = 0.6,
+		rate = 9, life = NumberRange.new(12, 15),
+	},
+}
+-- Textures des particules des îles (pour couper près d'elles)
+local ISLAND_TEX = { ["137831468"] = true, ["6475162564"] = true }
+
+local AREA     = 70     -- studs : largeur de la zone où les flocons apparaissent
+local HEIGHT   = 20     -- studs au-dessus de la tête
+local UPWIND   = -12    -- le vent pousse vers +X : on décale l'apparition pour qu'ils arrivent sur toi
+local LEAD     = 2.5    -- secondes d'avance quand tu cours (apparition devant toi)
+local ISLAND_MARGIN = 30
+
+local S = { part = nil, em = nil, kind = 0, islands = setmetatable({}, { __mode = "k" }), near = false }
+
+---------------------------------------------------------------------
+-- 🏝️ Pièces à particules des îles (repérées par la texture de leur émetteur)
+---------------------------------------------------------------------
+local function texId(em)
+	local ok, t = pcall(function() return em.Texture end)
+	return ok and type(t) == "string" and t:match("(%d+)%s*$") or nil
+end
+local function noteEmitter(d)
+	if not d:IsA("ParticleEmitter") then return end
+	if S.part and d.Parent == S.part then return end
+	local id = texId(d)
+	local p = d.Parent
+	if id and ISLAND_TEX[id] and p and p:IsA("BasePart") then S.islands[p] = true end
+end
+task.spawn(function()   -- un seul passage au démarrage, étalé pour ne pas figer l'écran
+	local n = 0
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d.ClassName == "ParticleEmitter" then noteEmitter(d) end
+		n += 1
+		if n % 3000 == 0 then task.wait() end
+	end
+end)
+workspace.DescendantAdded:Connect(function(d)
+	if d.ClassName == "ParticleEmitter" then task.defer(noteEmitter, d) end
+end)
+
+local function nearIsland(pos)
+	for p in pairs(S.islands) do
+		if p.Parent and p:IsDescendantOf(workspace) then
+			local lp = p.CFrame:PointToObjectSpace(pos)
+			local sz = p.Size
+			if math.abs(lp.X) < sz.X / 2 + ISLAND_MARGIN and math.abs(lp.Z) < sz.Z / 2 + ISLAND_MARGIN
+				and lp.Y < 15 and lp.Y > -250 then
+				return true
+			end
+		else
+			S.islands[p] = nil
+		end
+	end
+	return false
+end
+
+---------------------------------------------------------------------
+-- ✨ L'émetteur local
+---------------------------------------------------------------------
+local function destroy()
+	if S.part then S.part:Destroy() end
+	S.part, S.em, S.kind = nil, nil, 0
+end
+
+local function build(kind)
+	destroy()
+	local def = FX[kind]
+	if not def then return end
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	local part = Instance.new("Part")
+	part.Name = "_PersonalEffects"
+	part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+	part.CastShadow, part.Transparency = false, 1
+	part.Size = Vector3.new(AREA, 1, AREA)
+	local em = Instance.new("ParticleEmitter")
+	em.Texture = def.texture
+	em.Color = ColorSequence.new(def.color)
+	em.LightEmission, em.LightInfluence, em.Brightness = def.light, 1, 1
+	em.Size = NumberSequence.new(0.3)
+	em.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.9), NumberSequenceKeypoint.new(0.402, 0), NumberSequenceKeypoint.new(1, 1),
+	})
+	em.Lifetime = def.life
+	em.Speed = NumberRange.new(0.5)
+	em.Acceleration = Vector3.new(2, -3, 0)
+	em.Drag = 1
+	em.SpreadAngle = Vector2.new(100, -100)
+	em.Rotation = NumberRange.new(-360, 360)
+	em.RotSpeed = NumberRange.new(-50, 50)
+	em.EmissionDirection = Enum.NormalId.Bottom
+	em.LockedToPart = false          -- 🌍 les particules restent dans le monde : elles tombent tout droit
+	em.VelocityInheritance = 0
+	em.Rate = UIS.TouchEnabled and math.ceil(def.rate * 0.6) or def.rate   -- 📱 un peu moins sur mobile
+	em.Parent = part
+	part.Parent = cam                -- Camera = 100 % local
+	S.part, S.em, S.kind = part, em, kind
+end
+
+local function wanted()
+	local k = tonumber(player:GetAttribute(KEY)) or 0
+	if not FX[k] then return 0 end
+	if player:GetAttribute("SettingPerfParticles") == false then return 0 end
+	return k
+end
+
+local function refresh()
+	local k = wanted()
+	if k == 0 then destroy() return end
+	if k ~= S.kind or not (S.part and S.part.Parent) then build(k) end
+end
+player:GetAttributeChangedSignal(KEY):Connect(refresh)
+player:GetAttributeChangedSignal("SettingPerfParticles"):Connect(refresh)
+refresh()
+
+---------------------------------------------------------------------
+-- 🚶 Suivre (10 fois / s) + couper près des îles (2 fois / s)
+---------------------------------------------------------------------
+local acc, check = 0, 0
+RunService.Heartbeat:Connect(function(dt)
+	if not S.part then return end
+	acc += dt
+	if acc < 0.1 then return end
+	acc = 0
+	local ch = player.Character
+	local root = ch and ch:FindFirstChild("HumanoidRootPart")
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	local alive = root and hum and hum.Health > 0
+	if alive then
+		local v = root.AssemblyLinearVelocity
+		local lead = Vector3.new(v.X, 0, v.Z) * LEAD
+		if lead.Magnitude > 40 then lead = lead.Unit * 40 end
+		S.part.CFrame = CFrame.new(root.Position + Vector3.new(UPWIND, HEIGHT, 0) + lead)
+	end
+	check += 1
+	if check >= 5 then
+		check = 0
+		if S.part.Parent ~= workspace.CurrentCamera then
+			S.part.Parent = workspace.CurrentCamera   -- caméra remplacée (rare)
+		end
+		S.near = alive and nearIsland(root.Position) or false
+		local on = alive and not S.near
+		if S.em.Enabled ~= on then S.em.Enabled = on end
+	end
+end)]=],
+				replace = [=[
+--[[
+	PersonalEffects  (LocalScript)   [SettingsPlus v2]
+	Emplacement : StarterPlayer > StarterPlayerScripts > PersonalEffects
+
+	❄️ / 🍂 Effets qui tombent autour de TOI tout le long de l'obby
+	(Settings > Display > Falling Effects + Effect Amount en %). Toi seul les vois.
+
+	• Mêmes particules que sur les îles de début / fin (texture, couleur, taille, rotation, vent).
+	• Les particules restent dans le monde et tombent TOUT DROIT (elles ne suivent pas le joueur).
+	• v2 : elles apparaissent DANS tout un volume autour de toi (pas seulement au-dessus de ta tête),
+	  surtout DEVANT toi, dans le sens où tu cours : quand tu arrives, il neige déjà.
+	  Le volume grandit quand tu dézoomes (plus de bord visible) et se remplit d'un coup après
+	  une téléportation (checkpoint, respawn).
+	• Coupé près des îles qui ont déjà leurs particules (pas de doublon) et quand tu es mort.
+	• Optimisé : 1 pièce invisible locale, déplacée 10 fois / s (5 en Low), vérifications 2 fois / s.
+	  Performance « Low » (ou Particles désactivé) : mode léger, petit volume et ~3 fois moins de particules.
+]]
+
+local Players    = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS        = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local KEY, AMOUNT_KEY = "SettingFollowFX", "SettingFollowFXAmount"
+
+local FX = {
+	[1] = { -- ❄️ neige (île de fin de Noël)
+		texture = "rbxassetid://137831468", color = Color3.new(1, 0.95, 0.97), light = 1, rate = 45,
+	},
+	[2] = { -- 🍂 feuilles (île Halloween)
+		texture = "rbxassetid://6475162564", color = Color3.new(0.816, 0.251, 0), light = 0.6, rate = 30,
+	},
+}
+-- Textures des particules des îles (pour couper près d'elles)
+local ISLAND_TEX = { ["137831468"] = true, ["6475162564"] = true }
+
+local CFG = {
+	BOX      = Vector3.new(100, 60, 150),   -- largeur, hauteur, profondeur (dans le sens de la course)
+	LITE_BOX = Vector3.new(70, 42, 105),    -- mode léger (Low)
+	UP       = 14,     -- centre du volume au-dessus de toi (il descend jusqu'à tes pieds)
+	AHEAD    = 24,     -- le volume est décalé devant toi
+	LEAD     = 3,      -- + 3 secondes de course d'avance
+	LEAD_MAX = 60,
+	UPWIND   = -8,     -- le vent pousse vers +X
+	LIFE     = NumberRange.new(9, 11),
+	MAX_RATE = 140,
+	ISLAND_MARGIN = 30,
+}
+
+local S = { part = nil, em = nil, kind = 0, islands = setmetatable({}, { __mode = "k" }), near = false,
+	lite = false, scale = 1, rate = 0, last = nil }
+
+---------------------------------------------------------------------
+-- 🏝️ Pièces à particules des îles (repérées par la texture de leur émetteur)
+---------------------------------------------------------------------
+local function texId(em)
+	local ok, t = pcall(function() return em.Texture end)
+	return ok and type(t) == "string" and t:match("(%d+)%s*$") or nil
+end
+local function noteEmitter(d)
+	if not d:IsA("ParticleEmitter") then return end
+	if S.part and d.Parent == S.part then return end
+	local id = texId(d)
+	local p = d.Parent
+	if id and ISLAND_TEX[id] and p and p:IsA("BasePart") then S.islands[p] = true end
+end
+task.spawn(function()   -- un seul passage au démarrage, étalé pour ne pas figer l'écran
+	local n = 0
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d.ClassName == "ParticleEmitter" then noteEmitter(d) end
+		n += 1
+		if n % 3000 == 0 then task.wait() end
+	end
+end)
+workspace.DescendantAdded:Connect(function(d)
+	if d.ClassName == "ParticleEmitter" then task.defer(noteEmitter, d) end
+end)
+
+local function nearIsland(pos)
+	for p in pairs(S.islands) do
+		if p.Parent and p:IsDescendantOf(workspace) then
+			local lp = p.CFrame:PointToObjectSpace(pos)
+			local sz = p.Size
+			if math.abs(lp.X) < sz.X / 2 + CFG.ISLAND_MARGIN and math.abs(lp.Z) < sz.Z / 2 + CFG.ISLAND_MARGIN
+				and lp.Y < 15 and lp.Y > -250 then
+				return true
+			end
+		else
+			S.islands[p] = nil
+		end
+	end
+	return false
+end
+
+---------------------------------------------------------------------
+-- ⚙️ Réglages du joueur
+---------------------------------------------------------------------
+local function isLite()
+	return player:GetAttribute("SettingPerfPreset") == 2
+		or player:GetAttribute("SettingPerfMode") == true
+		or player:GetAttribute("SettingPerfParticles") == false
+end
+local function amount()
+	return math.clamp(tonumber(player:GetAttribute(AMOUNT_KEY)) or 100, 10, 200) / 100
+end
+
+-- Taille du volume + nombre de particules (même densité quel que soit le zoom)
+local function applyLook()
+	if not S.em then return end
+	local def = FX[S.kind]
+	local box = (S.lite and CFG.LITE_BOX or CFG.BOX) * S.scale
+	if S.part.Size ~= box then S.part.Size = box end
+	local r = def.rate * amount() * S.scale * S.scale
+	if UIS.TouchEnabled then r *= 0.6 end      -- 📱 un peu moins sur mobile
+	if S.lite then r *= 0.35 end               -- 🐢 Low : mode léger
+	r = math.clamp(math.floor(r + 0.5), 1, CFG.MAX_RATE)
+	S.rate = r
+	if S.em.Rate ~= r then S.em.Rate = r end
+end
+
+---------------------------------------------------------------------
+-- ✨ L'émetteur local
+---------------------------------------------------------------------
+local function destroy()
+	if S.part then S.part:Destroy() end
+	S.part, S.em, S.kind, S.last = nil, nil, 0, nil
+end
+
+local function build(kind)
+	destroy()
+	local def = FX[kind]
+	if not def then return end
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	local part = Instance.new("Part")
+	part.Name = "_PersonalEffects"
+	part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+	part.CastShadow, part.Transparency = false, 1
+	part.Size = CFG.BOX
+	local em = Instance.new("ParticleEmitter")
+	em.Texture = def.texture
+	em.Color = ColorSequence.new(def.color)
+	em.LightEmission, em.LightInfluence, em.Brightness = def.light, 1, 1
+	em.Size = NumberSequence.new(0.3)
+	em.Transparency = NumberSequence.new({   -- apparaît en douceur (pas de « pop »)
+		NumberSequenceKeypoint.new(0, 0.9), NumberSequenceKeypoint.new(0.402, 0), NumberSequenceKeypoint.new(1, 1),
+	})
+	em.Lifetime = CFG.LIFE
+	em.Speed = NumberRange.new(0.5)
+	em.Acceleration = Vector3.new(2, -3, 0)
+	em.Drag = 1
+	em.SpreadAngle = Vector2.new(100, -100)
+	em.Rotation = NumberRange.new(-360, 360)
+	em.RotSpeed = NumberRange.new(-50, 50)
+	em.EmissionDirection = Enum.NormalId.Bottom
+	em.Shape = Enum.ParticleEmitterShape.Box            -- 📦 apparaissent DANS tout le volume
+	em.ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume
+	em.ShapeInOut = Enum.ParticleEmitterShapeInOut.Outward
+	em.LockedToPart = false          -- 🌍 les particules restent dans le monde : elles tombent tout droit
+	em.VelocityInheritance = 0
+	em.Rate = 1
+	em.Parent = part
+	part.Parent = cam                -- Camera = 100 % local
+	S.part, S.em, S.kind = part, em, kind
+	S.lite = isLite()
+	applyLook()
+end
+
+local function wanted()
+	local k = tonumber(player:GetAttribute(KEY)) or 0
+	return FX[k] and k or 0
+end
+
+local function refresh()
+	local k = wanted()
+	if k == 0 then destroy() return end
+	if k ~= S.kind or not (S.part and S.part.Parent) then build(k) return end
+	S.lite = isLite()
+	applyLook()
+end
+for _, a in ipairs({ KEY, AMOUNT_KEY, "SettingPerfParticles", "SettingPerfPreset", "SettingPerfMode" }) do
+	player:GetAttributeChangedSignal(a):Connect(refresh)
+end
+refresh()
+
+---------------------------------------------------------------------
+-- 🚶 Placer le volume devant toi (10 fois / s, 5 en léger) + îles / zoom (2 fois / s)
+---------------------------------------------------------------------
+local acc, check = 0, 0
+RunService.Heartbeat:Connect(function(dt)
+	if not S.part then return end
+	acc += dt
+	if acc < (S.lite and 0.2 or 0.1) then return end
+	acc = 0
+	local cam = workspace.CurrentCamera
+	local ch = player.Character
+	local root = ch and ch:FindFirstChild("HumanoidRootPart")
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	local alive = root and hum and hum.Health > 0
+	if alive and cam then
+		local v = root.AssemblyLinearVelocity
+		local flat = Vector3.new(v.X, 0, v.Z)
+		local dir
+		if flat.Magnitude > 4 then
+			dir = flat.Unit                                  -- sens de la course
+		else
+			local lv = cam.CFrame.LookVector
+			local fl = Vector3.new(lv.X, 0, lv.Z)
+			dir = fl.Magnitude > 0.05 and fl.Unit or Vector3.new(0, 0, -1)   -- là où tu regardes
+		end
+		local lead = flat * CFG.LEAD
+		if lead.Magnitude > CFG.LEAD_MAX then lead = lead.Unit * CFG.LEAD_MAX end
+		local center = root.Position + dir * (CFG.AHEAD * S.scale) + lead
+			+ Vector3.new(CFG.UPWIND, CFG.UP * S.scale, 0)
+		S.part.CFrame = CFrame.lookAt(center, center + dir)
+		-- Téléportation / respawn : on remplit le nouveau volume tout de suite
+		if S.last and (center - S.last).Magnitude > 80 and S.em.Enabled then
+			S.em:Emit(math.floor(S.rate * 4))
+		end
+		S.last = center
+	end
+	check += 1
+	if check >= (S.lite and 3 or 5) then
+		check = 0
+		if cam and S.part.Parent ~= cam then
+			S.part.Parent = cam   -- caméra remplacée (rare)
+		end
+		-- 🔭 Dézoom : volume plus grand (même densité) pour ne pas voir ses bords
+		if cam and not S.lite then
+			local d = (cam.CFrame.Position - cam.Focus.Position).Magnitude
+			local sc = 1 + 0.5 * math.clamp((d - 15) / 50, 0, 1)
+			sc = math.floor(sc * 4 + 0.5) / 4
+			if sc ~= S.scale then S.scale = sc; applyLook() end
+		elseif S.scale ~= 1 then
+			S.scale = 1; applyLook()
+		end
+		S.near = alive and nearIsland(root.Position) or false
+		local on = alive and not S.near
+		if S.em.Enabled ~= on then
+			S.em.Enabled = on
+			if on then S.em:Emit(math.floor(S.rate * 4)) end   -- il neige déjà quand ça reprend
+		end
+	end
+end)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX4">
+			<Properties>
+				<string name="Name">StreakUI</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🔥 Fenêtre STREAK au style des Settings (mêmes couleurs) + correctifs (clic sur un jour, jour bloqué, nouveau jour en jeu, streak perdue)  —  installeur v106
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v106.StreakUI)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v106.StreakUI)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v106.StreakUI)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "StreakUI", title = "🔥 Fenêtre STREAK au style des Settings (mêmes couleurs) + correctifs (clic sur un jour, jour bloqué, nouveau jour en jeu, streak perdue)",
+	version = 1, marker = "[StreakUI v1]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "streak + Howtoplay + Settings Buttons" }, class = "LocalScript", edits = {
+			{ -- C1
+				find = [=[
+			if ref and ref.claimable and not ref.pending and srClaim then
+				ref.pending   = true   -- verrou local immédiat
+				ref.claimable = false
+				refreshTrack()         -- retire le pulse tout de suite
+				srClaim:FireServer(day)
+			end]=],
+				replace = [=[
+			if ref and ref.claimable and not ref.pending and srClaim then
+				ref.pending   = true   -- verrou local immédiat
+				ref.claimable = false
+				-- [StreakUI v1] refreshTrack est déclaré plus bas : l'appeler ici plantait le clic
+				-- (le claim d'un jour n'était JAMAIS envoyé au serveur et le jour restait bloqué)
+				if nodeRefs.refresh then nodeRefs.refresh() end
+				srClaim:FireServer(day)
+				task.delay(6, function()   -- pas de réponse du serveur → on débloque le jour et on redemande l'état
+					local r = nodeRefs[day]
+					if r and r.pending then
+						r.pending = nil
+						if nodeRefs.refresh then nodeRefs.refresh() end
+						if srRequest then pcall(function() srRequest:FireServer() end) end
+					end
+				end)
+			end]=],
+			},
+			{ -- C2
+				find = [=[
+-- Animation feu + pulse (Heartbeat, seulement quand le panel est ouvert)]=],
+				replace = [=[
+nodeRefs.refresh = refreshTrack   -- [StreakUI v1] utilisé par le clic sur un jour (déclaré avant refreshTrack)
+
+-- Animation feu + pulse (Heartbeat, seulement quand le panel est ouvert)]=],
+			},
+			{ -- C3
+				find = [=[
+		task.wait(0.6)
+		nodeRefs.claimingAll = false]=],
+				replace = [=[
+		task.wait(0.6)
+		nodeRefs.claimingAll = false
+		-- [StreakUI v1] jours restés sans réponse du serveur → débloqués (sinon plus de bouton CLAIM)
+		task.wait(5)
+		local stuck = false
+		for _, d in ipairs(days) do
+			if nodeRefs[d] and nodeRefs[d].pending then nodeRefs[d].pending = nil; stuck = true end
+		end
+		if stuck then
+			refreshTrack()
+			if srRequest then pcall(function() srRequest:FireServer() end) end
+		end]=],
+			},
+			{ -- C4
+				find = [=[
+		nextDayLabel.Text      = "🔥 Reconnect now to extend your streak!"]=],
+				replace = [=[
+		nextDayLabel.Text      = "🔥 New day!\nYour streak goes up now"   -- [StreakUI v1] plus besoin de se reconnecter]=],
+			},
+			{ -- C6
+				find = [=[
+		nextDayLabel.Text      = "🔥 Reconnect in " .. fmtCountdown(remaining) .. " to extend your streak"]=],
+				replace = [==[
+		nextDayLabel.Text      = "🔥 Next day in\n" .. fmtCountdown(remaining)   -- [StreakUI v1]]==],
+			},
+			{ -- C5
+				find = [=[
+;(function()
+
+	-- ────────────────────────────────────────────────────────
+	-- Helpers de style
+	-- ────────────────────────────────────────────────────────
+
+	--  Relief : clair en haut, sombre en bas. Multiplié par la couleur
+	--  du bouton, donc valable pour le vert du claim, le vert du
+	--  recover et le gris du OK, sans une seule ligne par cas.
+	local function relief(inst, bottom)
+		local g = Instance.new("UIGradient")
+		g.Rotation = 90
+		g.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 255, 255)),
+			ColorSequenceKeypoint.new(0.52, Color3.fromRGB(236, 236, 236)),
+			ColorSequenceKeypoint.new(1.00, Color3.new(bottom, bottom, bottom)),
+		})
+		g.Parent = inst
+		return g
+	end
+
+	--  Reflet qui balaie le bouton. Il vit sur un calque enfant : un
+	--  GuiObject ne peut porter qu'UN seul UIGradient, et celui du
+	--  bouton sert déjà au relief.
+	local function sheenOn(btn, radius, zIndex)
+		btn.ClipsDescendants = true
+		local layer = Instance.new("Frame")
+		layer.Name                   = "Sheen"
+		layer.Size                   = UDim2.new(1, 0, 1, 0)
+		layer.BackgroundColor3       = Color3.fromRGB(255, 255, 255)
+		layer.BorderSizePixel        = 0
+		layer.ZIndex                 = zIndex
+		layer.Parent                 = btn
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0, radius)
+		c.Parent = layer
+		local g = Instance.new("UIGradient")
+		g.Rotation = 18
+		g.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0.00, 1),
+			NumberSequenceKeypoint.new(0.40, 1),
+			NumberSequenceKeypoint.new(0.50, 0.80),
+			NumberSequenceKeypoint.new(0.60, 1),
+			NumberSequenceKeypoint.new(1.00, 1),
+		})
+		g.Offset = Vector2.new(-1.2, 0)
+		g.Parent = layer
+		return g
+	end
+
+	--  Survol + enfoncement.
+	--
+	--  Le survol passe par un VOILE BLANC posé sur le bouton, jamais par
+	--  BackgroundColor3 ni par le UIStroke. C'est ce qui lui permet de
+	--  coexister avec tout le reste sans une seule condition : le pulse
+	--  vert du Heartbeat écrit la couleur de fond en continu, paintOk
+	--  écrit la couleur du contour, et le recover a déjà ses propres
+	--  handlers de couleur. Le voile se superpose à tout ça.
+	--
+	--  L'échelle passe par UIScale : la mise en page du panneau n'est
+	--  jamais recalculée.
+	local function interactive(btn, radius, zIndex, low, high)
+		local veil = Instance.new("Frame")
+		veil.Name                   = "HoverVeil"
+		veil.Size                   = UDim2.new(1, 0, 1, 0)
+		veil.BackgroundColor3       = Color3.fromRGB(255, 255, 255)
+		veil.BackgroundTransparency = 1
+		veil.BorderSizePixel        = 0
+		veil.ZIndex                 = zIndex
+		veil.Parent                 = btn
+		local vc = Instance.new("UICorner")
+		vc.CornerRadius = UDim.new(0, radius)
+		vc.Parent = veil
+
+		local s = btn:FindFirstChildOfClass("UIScale") or Instance.new("UIScale")
+		s.Parent = btn
+
+		local function to(scale, veilT)
+			local i = TweenInfo.new(0.11, Enum.EasingStyle.Quad)
+			TweenService:Create(s,    i, { Scale = scale }):Play()
+			TweenService:Create(veil, i, { BackgroundTransparency = veilT }):Play()
+		end
+
+		--  MouseEnter ne se déclenche pas au doigt. Au relâchement on
+		--  revient donc au repos sur mobile (le curseur n'est nulle part)
+		--  et à l'état survolé sur PC (le curseur est encore dessus) —
+		--  sans ça, un bouton tapé sur mobile restait éclairci pour
+		--  toujours, MouseLeave n'arrivant jamais.
+		btn.MouseEnter:Connect(function() to(high, 0.88) end)
+		btn.MouseLeave:Connect(function() to(1, 1) end)
+		btn.MouseButton1Down:Connect(function() to(low, 0.78) end)
+		btn.MouseButton1Up:Connect(function()
+			if isMobile then to(1, 1) else to(high, 0.88) end
+		end)
+		return s
+	end
+
+	-- ────────────────────────────────────────────────────────
+	-- 1. RECOVER STREAK
+	-- ────────────────────────────────────────────────────────
+
+	--  Le message remonte pour laisser la place au badge de streak
+	--  perdue, qui vient se loger juste au-dessus du bouton.
+	msgLabel.Position   = UDim2.new(0, 14, 1, -f(230, 260))
+	msgLabel.Size       = UDim2.new(1, -28, 0, f(44, 48))
+	msgLabel.TextSize   = f(15, 17)
+
+	recoverBtn.Size     = UDim2.new(1, -32, 0, f(58, 66))
+	recoverBtn.Position = UDim2.new(0, 16, 1, -f(122, 138))
+
+	local recCorner = recoverBtn:FindFirstChildOfClass("UICorner")
+	if recCorner then recCorner.CornerRadius = UDim.new(0, 16) end
+
+	recoverStroke.Color        = Color3.fromRGB(150, 245, 170)
+	recoverStroke.Thickness    = 1.5
+	recoverStroke.Transparency = 0.25
+
+	relief(recoverBtn, 0.70)
+	--  Ordre des calques dans le bouton : reflet (31) < voile de survol
+	--  (32) < contenu (33+). Deux calques au même ZIndex se départagent
+	--  par l'ordre de création — on ne laisse pas ça au hasard.
+	local recSheen = sheenOn(recoverBtn, 16, 31)
+	interactive(recoverBtn, 16, 32, 0.975, 1.012)
+
+	--  L'icône reçoit une pastille sombre : elle reste lisible quelle
+	--  que soit la couleur de l'image, et le bouton gagne un point
+	--  d'ancrage visuel à gauche.
+	local chipSize = f(44, 50)
+	local chip = Instance.new("Frame")
+	chip.Name                   = "IconChip"
+	chip.AnchorPoint            = Vector2.new(0, 0.5)
+	chip.Position               = UDim2.new(0, f(7, 9), 0.5, 0)
+	chip.Size                   = UDim2.new(0, chipSize, 0, chipSize)
+	chip.BackgroundColor3       = Color3.fromRGB(0, 0, 0)
+	chip.BackgroundTransparency = 0.72
+	chip.BorderSizePixel        = 0
+	chip.ZIndex                 = 33
+	chip.Parent                 = recoverBtn
+	local chipC = Instance.new("UICorner")
+	chipC.CornerRadius = UDim.new(0, 12)
+	chipC.Parent = chip
+
+	recoverIconImg.Size        = UDim2.new(0, chipSize - f(8, 10), 0, chipSize - f(8, 10))
+	recoverIconImg.Position    = UDim2.new(0.5, 0, 0.5, 0)
+	recoverIconImg.AnchorPoint = Vector2.new(0.5, 0.5)
+	recoverIconImg.ZIndex      = 34
+	recoverIconImg.Parent      = chip
+
+	--  Titre resserré + sous-titre : on dit ce que ça fait, pas juste
+	--  le nom du bouton.
+	local textX = f(7, 9) + chipSize + f(10, 12)
+	recoverText.Position       = UDim2.new(0, textX, 0, f(9, 11))
+	recoverText.Size           = UDim2.new(1, -(textX + f(30, 34)), 0, f(22, 25))
+	recoverText.TextSize       = f(18, 21)
+	recoverText.TextYAlignment = Enum.TextYAlignment.Center
+	recoverText.ZIndex         = 33
+
+	local recSub = Instance.new("TextLabel")
+	recSub.Name                   = "RecoverSub"
+	recSub.BackgroundTransparency = 1
+	recSub.Position               = UDim2.new(0, textX, 0, f(30, 35))
+	recSub.Size                   = UDim2.new(1, -(textX + f(30, 34)), 0, f(18, 20))
+	recSub.Text                   = "Get your streak back instantly"
+	recSub.Font                   = Enum.Font.FredokaOne
+	recSub.TextSize               = f(11, 13)
+	recSub.TextColor3             = Color3.fromRGB(200, 255, 210)
+	recSub.TextXAlignment         = Enum.TextXAlignment.Left
+	recSub.TextTruncate           = Enum.TextTruncate.AtEnd
+	recSub.ZIndex                 = 33
+	recSub.Parent                 = recoverBtn
+
+	--  Chevron dessiné (2 barres) : FredokaOne n'a pas le glyphe ›,
+	--  comme pour la flèche du sélecteur de feedback.
+	local chev = Instance.new("Frame")
+	chev.AnchorPoint            = Vector2.new(1, 0.5)
+	chev.Position               = UDim2.new(1, -f(14, 16), 0.5, 0)
+	chev.Size                   = UDim2.new(0, 14, 0, 18)
+	chev.BackgroundTransparency = 1
+	chev.ZIndex                 = 33
+	chev.Parent                 = recoverBtn
+	for _, cfg in ipairs({ { 45, -4 }, { -45, 4 } }) do
+		local bar = Instance.new("Frame")
+		bar.AnchorPoint      = Vector2.new(0.5, 0.5)
+		bar.Position         = UDim2.new(0.5, 0, 0.5, cfg[2])
+		bar.Size             = UDim2.new(0, 11, 0, 3)
+		bar.Rotation         = cfg[1]
+		bar.BackgroundColor3 = Color3.fromRGB(220, 255, 228)
+		bar.BorderSizePixel  = 0
+		bar.ZIndex           = 34
+		bar.Parent           = chev
+		local bc = Instance.new("UICorner")
+		bc.CornerRadius = UDim.new(1, 0)
+		bc.Parent = bar
+	end
+
+	-- ────────────────────────────────────────────────────────
+	-- 2. BADGE « STREAK PERDUE » (au-dessus du bouton recover)
+	-- ────────────────────────────────────────────────────────
+	--  L'icône de streak, éteinte par un dégradé gris, avec le nombre
+	--  perdu écrit dessus. C'est ce que le joueur récupère s'il paie :
+	--  il doit le voir, pas le déduire du texte.
+	--
+	--  Il est parenté au PANEL et non au bouton : recoverBtn est passé
+	--  en ClipsDescendants pour le reflet, un enfant qui dépasse serait
+	--  rogné.
+	local LOST = f(48, 58)
+
+	local lostWrap = Instance.new("Frame")
+	lostWrap.Name                   = "LostStreakBadge"
+	lostWrap.AnchorPoint            = Vector2.new(0.5, 1)
+	lostWrap.Position               = UDim2.new(0.5, 0, 1, -f(130, 146))
+	lostWrap.Size                   = UDim2.new(0, LOST, 0, LOST)
+	lostWrap.BackgroundTransparency = 1
+	lostWrap.Visible                = false
+	lostWrap.ZIndex                 = 32
+	lostWrap.Parent                 = panel
+
+	local lostIcon = Instance.new("ImageLabel")
+	lostIcon.Name                   = "LostIcon"
+	lostIcon.Size                   = UDim2.new(1, 0, 1, 0)
+	lostIcon.BackgroundTransparency = 1
+	lostIcon.Image                  = ICON
+	lostIcon.ZIndex                 = 32
+	lostIcon.Parent                 = lostWrap
+
+	--  🩶 LE dégradé gris : il multiplie la couleur de l'image, donc la
+	--  flamme devient cendre sans avoir besoin d'une deuxième texture.
+	local lostGrad = Instance.new("UIGradient")
+	lostGrad.Rotation = 90
+	lostGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0.00, Color3.fromRGB(198, 198, 206)),
+		ColorSequenceKeypoint.new(0.55, Color3.fromRGB(136, 136, 146)),
+		ColorSequenceKeypoint.new(1.00, Color3.fromRGB( 84,  84,  94)),
+	})
+	lostGrad.Parent = lostIcon
+
+	local lostNum = Instance.new("TextLabel")
+	lostNum.Name                   = "LostNumber"
+	lostNum.Size                   = UDim2.new(1, 0, 1, 0)
+	lostNum.BackgroundTransparency = 1
+	lostNum.Text                   = "0"
+	lostNum.Font                   = Enum.Font.FredokaOne
+	lostNum.TextSize               = f(22, 27)
+	lostNum.TextColor3             = Color3.fromRGB(245, 245, 250)
+	lostNum.TextStrokeColor3       = Color3.fromRGB(0, 0, 0)
+	lostNum.TextStrokeTransparency = 0.15
+	lostNum.ZIndex                 = 33
+	lostNum.Parent                 = lostWrap
+
+	--  D'où vient le nombre ? On essaie les noms d'attribut les plus
+	--  probables avant de retomber sur le record. Si ton serveur expose
+	--  la streak perdue sous un autre nom, ajoute-le en tête de liste —
+	--  c'est la seule ligne à changer.
+	local function lostStreakValue()
+		for _, attr in ipairs({
+			"FlameLostStreak", "FlameRecoverStreak",
+			"FlamePendingStreak", "FlameLastStreak",
+			}) do
+			local v = tonumber(player:GetAttribute(attr))
+			if v and v > 0 then return v end
+		end
+		local cur = tonumber(player:GetAttribute("FlameStreak")) or 0
+		if cur > 0 then return cur end
+		return tonumber(player:GetAttribute("FlameHighScore")) or 0
+	end
+
+	-- ────────────────────────────────────────────────────────
+	-- 3. OK / CLAIM
+	-- ────────────────────────────────────────────────────────
+
+	okBtn.Size     = UDim2.new(1, -32, 0, f(48, 54))
+	okBtn.Position = UDim2.new(0, 16, 1, -f(56, 64))
+
+	local okCorner = okBtn:FindFirstChildOfClass("UICorner")
+	if okCorner then okCorner.CornerRadius = UDim.new(0, 14) end
+
+	relief(okBtn, 0.74)
+	local okSheen = sheenOn(okBtn, 14, 31)
+	interactive(okBtn, 14, 32, 0.97, 1.015)
+
+	--  okText passe au-dessus du reflet et gagne un contour noir léger :
+	--  en mode CLAIM le fond pulse, le texte doit rester net à chaque
+	--  image du pulse.
+	okText.ZIndex                 = 34
+	okText.TextSize               = f(17, 20)
+	okText.TextStrokeColor3       = Color3.fromRGB(0, 0, 0)
+	okText.TextStrokeTransparency = 0.7
+
+	--  Le compte à rebours remonte : le bouton OK a grandi.
+	nextDayLabel.Position = UDim2.new(0.5, 0, 1, -f(62, 72))
+
+	--  Un seul endroit décide de l'allure du bouton, pour les trois
+	--  situations : OK, CLAIM, et streak perdue (où refreshUI force OK).
+	--  Avant, la couleur était écrite à trois endroits différents et
+	--  ils finissaient toujours par diverger.
+	local function paintOk()
+		if claimMode then
+			local n = #claimableList
+			okText.Text            = (n > 1) and ("✓  CLAIM ALL   (" .. n .. ")") or "✓  CLAIM"
+			okText.TextColor3      = Color3.fromRGB(255, 255, 255)
+			okBtn.BackgroundColor3 = Color3.fromRGB(40, 175, 75)
+			okStroke.Color         = Color3.fromRGB(150, 255, 180)
+			okStroke.Transparency  = 0
+			okStroke.Thickness     = 2.5
+		else
+			okText.Text            = "OK"
+			okText.TextColor3      = Color3.fromRGB(238, 238, 242)
+			okBtn.BackgroundColor3 = Color3.fromRGB(46, 46, 52)
+			--  Contour BLANC franc : à 1,5 px et 35 % de transparence, le
+			--  bouton se noyait dans le fond du panneau. Blanc pur, opaque
+			--  et 2,5 px, il se détache sans avoir besoin d'un fond plus
+			--  clair — et le gris du fond reste sombre, donc le contraste
+			--  vient entièrement du contour.
+			okStroke.Color         = Color3.fromRGB(255, 255, 255)
+			okStroke.Transparency  = 0
+			okStroke.Thickness     = 2.5
+		end
+	end
+
+	--  On remplace updateClaimButton : `claimMode` et `okText` sont des
+	--  upvalues, la réassignation est vue par refreshTrack qui l'appelle.
+	updateClaimButton = function()
+		if not okBtn then return end
+		claimMode = #claimableList > 0
+		paintOk()
+	end
+
+	-- ────────────────────────────────────────────────────────
+	-- 4. BADGE TOPBAR : juste "Lost"
+	-- ────────────────────────────────────────────────────────
+	--  Le badge fait 65 px de large sur mobile : "Streak lost!" +
+	--  "tap to recover" y rentraient en TextScaled minuscule. Un seul
+	--  mot, en grand, sur toute la hauteur.
+	--
+	--  La géométrie normale est capturée au vol plutôt que lue au
+	--  chargement : le bloc "LOOK NATIF TOPBAR", en fin de script,
+	--  repositionne ces labels APRÈS nous. En capturant à la première
+	--  bascule, on restaure toujours les bonnes valeurs, quel que soit
+	--  l'ordre d'exécution.
+	local badgeGeo = nil
+	local function setBadgeLost(lost)
+		if lost then
+			if not badgeGeo then
+				badgeGeo = { streakLabel.Position, streakLabel.Size, subLabel.Visible }
+			end
+			subLabel.Visible = false
+			streakLabel.Position = UDim2.new(
+				streakLabel.Position.X.Scale, streakLabel.Position.X.Offset, 0, 0)
+			streakLabel.Size = UDim2.new(
+				streakLabel.Size.X.Scale, streakLabel.Size.X.Offset, 1, 0)
+			streakLabel.Text       = "Lost"
+			streakLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
+		elseif badgeGeo then
+			streakLabel.Position = badgeGeo[1]
+			streakLabel.Size     = badgeGeo[2]
+			subLabel.Visible     = badgeGeo[3]
+			badgeGeo = nil
+		end
+	end
+
+	-- ────────────────────────────────────────────────────────
+	-- 5. BRANCHEMENT
+	-- ────────────────────────────────────────────────────────
+	--  refreshUI repeint OK « à la main » dans la branche streak perdue
+	--  et écrit "Streak lost!" dans le badge. On le laisse faire, puis
+	--  on repasse derrière : mode recover et mode normal partagent ainsi
+	--  exactement le même bouton.
+	local realRefreshUI = refreshUI
+	refreshUI = function()
+		realRefreshUI()
+
+		local lost = player:GetAttribute("FlameCanRecover") == true
+		if lost then
+			local n = lostStreakValue()
+			lostNum.Text     = tostring(n)
+			lostNum.TextSize = (n >= 100) and f(18, 22) or f(22, 27)
+		end
+		lostWrap.Visible = lost
+
+		setBadgeLost(lost)
+		paintOk()
+	end
+
+	--  Si le serveur publie la streak perdue après coup, le badge se met
+	--  à jour tout seul au lieu d'afficher un chiffre périmé.
+	player.AttributeChanged:Connect(function(attr)
+		if type(attr) == "string" and attr:sub(1, 5) == "Flame" and lostWrap.Visible then
+			lostNum.Text = tostring(lostStreakValue())
+		end
+	end)
+
+	-- ────────────────────────────────────────────────────────
+	-- 6. REFLETS ANIMÉS
+	-- ────────────────────────────────────────────────────────
+	--  Une seule boucle pour les deux boutons, et elle ne tourne que
+	--  quand le panneau est ouvert : rien ne s'anime en arrière-plan
+	--  pendant que le joueur joue.
+	task.spawn(function()
+		while true do
+			task.wait(2.6)
+			if panel.Visible then
+				local info = TweenInfo.new(0.85, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+				if claimMode then
+					okSheen.Offset = Vector2.new(-1.2, 0)
+					TweenService:Create(okSheen, info, { Offset = Vector2.new(1.2, 0) }):Play()
+				end
+				if recoverBtn.Visible then
+					recSheen.Offset = Vector2.new(-1.2, 0)
+					TweenService:Create(recSheen, info, { Offset = Vector2.new(1.2, 0) }):Play()
+				end
+			end
+		end
+	end)
+
+	paintOk()
+	refreshUI()]=],
+				replace = [=[
+;(function()
+	-- ============================================================
+	-- 🔥 [StreakUI v1] FENÊTRE STREAK AU STYLE DES SETTINGS
+	--    Même construction que le panneau Settings : titre en haut à gauche,
+	--    bouton X rouge en 3D, cartes claires, petits titres de section soulignés,
+	--    boutons 3D (socle sombre + face qui s'enfonce).
+	--    Les COULEURS de la streak sont gardées : orange (feu), vert (claim /
+	--    recover), rouge (streak perdue). Aucun nouveau local au niveau du script.
+	-- ============================================================
+	local S = { DEPTH = 4 }
+	S.TOP     = 58
+	S.HEADH   = HEAD_H + 16
+	S.BTN     = f(50, 56)
+	S.SEC_Y   = S.TOP + S.HEADH + 8
+	S.TRACK_Y = S.SEC_Y + 30
+	S.TRACKH  = TRACK_H + 12
+	S.LOSTH   = f(70, 78)
+	PH = S.TRACK_Y + S.TRACKH + 12 + S.BTN + 14      -- openPanel relit PH à chaque ouverture
+	panel.Size = UDim2.new(0, panel.Size.X.Offset, 0, PH)
+
+	-- Panneau : même fond que les Settings, filet orange (rouge si la streak est perdue)
+	panel.BackgroundColor3       = Color3.fromRGB(9, 11, 16)
+	panel.BackgroundTransparency = 0.3
+	local pc = panel:FindFirstChildOfClass("UICorner")
+	if pc then pc.CornerRadius = UDim.new(0, 12) end
+	panelStroke.Thickness    = 2
+	panelStroke.Transparency = 0.1
+
+	local function corner(o, r)
+		local c = o:FindFirstChildOfClass("UICorner") or Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0, r)
+		c.Parent = o
+		return c
+	end
+	local function card(props)
+		local fr = Instance.new("Frame")
+		fr.BackgroundColor3       = Color3.new(1, 1, 1)
+		fr.BackgroundTransparency = 0.94
+		fr.BorderSizePixel        = 0
+		fr.ZIndex                 = 31
+		for k, v in pairs(props) do fr[k] = v end
+		fr.Parent = panel
+		corner(fr, 10)
+		return fr
+	end
+	-- Bouton 3D (recette des Settings). La face garde SA couleur : le dégradé assombrit juste le bas,
+	-- donc les couleurs posées ailleurs (pulse vert du CLAIM, survol du recover) marchent toujours.
+	local function make3D(btn, edgeColor, radius)
+		local slot = Instance.new("Frame")
+		slot.Name                   = btn.Name .. "Slot"
+		slot.BackgroundTransparency = 1
+		slot.ZIndex                 = 32
+		slot.Visible                = btn.Visible
+		slot.Parent                 = btn.Parent
+		local edge = Instance.new("Frame")
+		edge.Name             = "Edge"
+		edge.Size             = UDim2.new(1, 0, 1, -S.DEPTH)
+		edge.Position         = UDim2.fromOffset(0, S.DEPTH)
+		edge.BackgroundColor3 = edgeColor
+		edge.BorderSizePixel  = 0
+		edge.ZIndex           = 32
+		edge.Parent           = slot
+		corner(edge, radius)
+		btn.AnchorPoint = Vector2.new(0, 0)
+		btn.Size        = UDim2.new(1, 0, 1, -S.DEPTH)
+		btn.Position    = UDim2.fromOffset(0, 0)
+		btn.ZIndex      = 33
+		btn.Parent      = slot
+		corner(btn, radius)
+		for _, d in ipairs(btn:GetDescendants()) do
+			if d:IsA("GuiObject") and d.ZIndex < 34 then d.ZIndex = 34 end
+		end
+		local g = Instance.new("UIGradient")
+		g.Rotation = 90
+		g.Color    = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(150, 150, 150))
+		g.Parent   = btn
+		local function press(down) btn.Position = UDim2.fromOffset(0, down and S.DEPTH or 0) end
+		btn.MouseButton1Down:Connect(function() press(true) end)
+		btn.MouseButton1Up:Connect(function() press(false) end)
+		btn.MouseLeave:Connect(function() press(false) end)
+		btn.Activated:Connect(function() task.delay(0.08, function() press(false) end) end)
+		-- le socle suit la visibilité du bouton (refreshUI cache / montre le bouton)
+		btn:GetPropertyChangedSignal("Visible"):Connect(function() slot.Visible = btn.Visible end)
+		return slot, edge, g
+	end
+	local function label(parent, props)
+		local l = Instance.new("TextLabel")
+		l.BackgroundTransparency = 1
+		l.Font       = Enum.Font.FredokaOne
+		l.TextColor3 = Color3.new(1, 1, 1)
+		l.ZIndex     = 34
+		for k, v in pairs(props) do l[k] = v end
+		l.Parent = parent
+		return l
+	end
+
+	-- ── Titre + bouton X (fermer, même quand des récompenses attendent) ──
+	label(panel, { Name = "StreakTitle", Text = "DAILY STREAK", TextSize = 26, ZIndex = 31,
+		Position = UDim2.fromOffset(18, 6), Size = UDim2.new(1, -90, 0, 46),
+		TextXAlignment = Enum.TextXAlignment.Left })
+	local xBtn = Instance.new("TextButton")
+	xBtn.Name             = "Close"
+	xBtn.Text             = ""
+	xBtn.AutoButtonColor  = false
+	xBtn.BackgroundColor3 = Color3.new(1, 1, 1)
+	xBtn.BorderSizePixel  = 0
+	xBtn.Parent           = panel
+	label(xBtn, { Text = "X", TextSize = 22, Size = UDim2.fromScale(1, 1) })
+	local xSlot, _, xGrad = make3D(xBtn, Color3.fromRGB(105, 12, 22), 10)
+	xGrad.Color      = ColorSequence.new(Color3.fromRGB(245, 70, 65), Color3.fromRGB(180, 25, 35))
+	xSlot.AnchorPoint = Vector2.new(1, 0)
+	xSlot.Position    = UDim2.new(1, -12, 0, 8)
+	xSlot.Size        = UDim2.fromOffset(44, 46)
+	xBtn.Activated:Connect(function() closePanel() end)
+
+	-- ── Carte du haut : icône · « 12 days streak » · Best · compte à rebours ──
+	S.head = card({ Name = "StreakHeader", Position = UDim2.fromOffset(14, S.TOP), Size = UDim2.new(1, -28, 0, S.HEADH) })
+	bigIcon.AnchorPoint = Vector2.new(0, 0.5)
+	bigIcon.Position    = UDim2.new(0, 10, 0.5, 0)
+	bigIcon.Parent      = S.head
+	S.tx = HEAD_H + 22
+	panelStreak.Position = UDim2.new(0, S.tx, 0, f(8, 10))
+	panelStreak.Size     = UDim2.new(0.6, -S.tx, 0, f(30, 36))
+	panelStreak.TextTruncate = Enum.TextTruncate.AtEnd
+	panelStreak.Parent   = S.head
+	bestLabel.Position = UDim2.new(0, S.tx, 0, f(38, 46))
+	bestLabel.Size     = UDim2.new(0.6, -S.tx, 0, f(20, 24))
+	bestLabel.Parent   = S.head
+	nextDayLabel.AnchorPoint    = Vector2.new(1, 0.5)
+	nextDayLabel.Position       = UDim2.new(1, -12, 0.5, 0)
+	nextDayLabel.Size           = UDim2.new(0.4, -12, 1, -12)
+	nextDayLabel.TextXAlignment = Enum.TextXAlignment.Right
+	nextDayLabel.TextSize       = f(13, 15)
+	nextDayLabel.ZIndex         = 32
+	nextDayLabel.Parent         = S.head
+
+	-- ── Petit titre de section souligné (comme dans les Settings) ──
+	rewardTitle.Position       = UDim2.fromOffset(18, S.SEC_Y)
+	rewardTitle.Size           = UDim2.new(1, -36, 0, 24)
+	rewardTitle.TextYAlignment = Enum.TextYAlignment.Bottom
+	local line = Instance.new("Frame")
+	line.AnchorPoint            = Vector2.new(0, 1)
+	line.Position               = UDim2.new(0, 0, 1, 4)
+	line.Size                   = UDim2.new(1, 0, 0, 1)
+	line.BackgroundColor3       = Color3.new(1, 1, 1)
+	line.BackgroundTransparency = 0.85
+	line.BorderSizePixel        = 0
+	line.ZIndex                 = 31
+	line.Parent                 = rewardTitle
+
+	-- ── Carte de la piste des récompenses (barre de défilement orange sur PC) ──
+	S.trackCard = card({ Name = "StreakTrackCard", Position = UDim2.fromOffset(14, S.TRACK_Y), Size = UDim2.new(1, -28, 0, S.TRACKH) })
+	track.Parent   = S.trackCard
+	track.Position = UDim2.fromOffset(4, 2)
+	track.Size     = UDim2.new(1, -8, 1, -4)
+	track.ScrollBarThickness         = isMobile and 0 or 5
+	track.ScrollBarImageColor3       = Color3.fromRGB(255, 160, 30)
+	track.ScrollBarImageTransparency = 0.3
+	track.HorizontalScrollBarInset   = Enum.ScrollBarInset.ScrollBar
+
+	-- ── Carte « streak perdue » : icône grise + numéro de l'ancienne streak + message ──
+	S.lost = card({ Name = "StreakLostCard", Position = UDim2.fromOffset(14, S.SEC_Y), Size = UDim2.new(1, -28, 0, S.LOSTH), Visible = false })
+	local LOST = S.LOSTH - 16
+	local lostIcon = Instance.new("ImageLabel")
+	lostIcon.Name                   = "LostIcon"
+	lostIcon.AnchorPoint            = Vector2.new(0, 0.5)
+	lostIcon.Position               = UDim2.new(0, 10, 0.5, 0)
+	lostIcon.Size                   = UDim2.fromOffset(LOST, LOST)
+	lostIcon.BackgroundTransparency = 1
+	lostIcon.Image                  = ICON
+	lostIcon.ZIndex                 = 32
+	lostIcon.Parent                 = S.lost
+	local lostGrad = Instance.new("UIGradient")
+	lostGrad.Rotation = 90
+	lostGrad.Color = ColorSequence.new(Color3.fromRGB(198, 198, 206), Color3.fromRGB(84, 84, 94))
+	lostGrad.Parent = lostIcon
+	local lostNum = label(lostIcon, { Name = "LostNumber", Text = "0", TextSize = f(22, 27),
+		Size = UDim2.fromScale(1, 1), TextColor3 = Color3.fromRGB(245, 245, 250),
+		TextStrokeColor3 = Color3.new(0, 0, 0), TextStrokeTransparency = 0.15 })
+	msgLabel.Parent         = S.lost
+	msgLabel.Position       = UDim2.new(0, LOST + 24, 0, 0)
+	msgLabel.Size           = UDim2.new(1, -(LOST + 34), 1, 0)
+	msgLabel.TextXAlignment = Enum.TextXAlignment.Left
+	msgLabel.TextSize       = f(15, 17)
+
+	-- ── Bouton RECOVER en 3D (vert de la streak) ──
+	local recCorner = recoverBtn:FindFirstChildOfClass("UICorner")
+	if recCorner then recCorner:Destroy() end
+	recoverStroke.Transparency = 1
+	local recSlot = make3D(recoverBtn, Color3.fromRGB(12, 62, 26), 12)
+	recSlot.Position = UDim2.fromOffset(14, S.SEC_Y + S.LOSTH + 12)
+	recSlot.Size     = UDim2.new(1, -28, 0, f(60, 66))
+	local IC = f(40, 46)
+	recoverIconImg.AnchorPoint = Vector2.new(0, 0.5)
+	recoverIconImg.Position    = UDim2.new(0, 10, 0.5, 0)
+	recoverIconImg.Size        = UDim2.fromOffset(IC, IC)
+	S.rx = IC + 22
+	recoverText.Position       = UDim2.new(0, S.rx, 0, f(7, 9))
+	recoverText.Size           = UDim2.new(1, -(S.rx + 12), 0, f(24, 27))
+	recoverText.TextSize       = f(19, 22)
+	label(recoverBtn, { Name = "RecoverSub", Text = "Get your streak back instantly",
+		Position = UDim2.new(0, S.rx, 0, f(31, 36)), Size = UDim2.new(1, -(S.rx + 12), 0, f(18, 20)),
+		TextSize = f(12, 14), TextColor3 = Color3.fromRGB(200, 255, 210),
+		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
+
+	-- ── Bouton OK / CLAIM en 3D (en bas, toute la largeur) ──
+	local okCorner = okBtn:FindFirstChildOfClass("UICorner")
+	if okCorner then okCorner:Destroy() end
+	local okSlot, okEdge = make3D(okBtn, Color3.fromRGB(28, 30, 40), 12)
+	okSlot.AnchorPoint = Vector2.new(0, 1)
+	okSlot.Position    = UDim2.new(0, 14, 1, -14)
+	okSlot.Size        = UDim2.new(1, -28, 0, S.BTN)
+	okText.TextSize    = f(18, 21)
+
+	local function paintOk()
+		okStroke.Transparency = 1
+		okText.TextColor3 = Color3.new(1, 1, 1)
+		if claimMode then
+			local n = #claimableList
+			okText.Text            = (n > 1) and ("CLAIM ALL (" .. n .. ")") or "CLAIM"
+			okBtn.BackgroundColor3 = Color3.fromRGB(40, 175, 75)
+			okEdge.BackgroundColor3 = Color3.fromRGB(8, 65, 25)
+		else
+			okText.Text            = "OK"
+			okBtn.BackgroundColor3 = Color3.fromRGB(88, 94, 112)
+			okEdge.BackgroundColor3 = Color3.fromRGB(28, 30, 40)
+		end
+	end
+	updateClaimButton = function()   -- (local du script : refreshTrack voit la nouvelle version)
+		if not okBtn then return end
+		claimMode = #claimableList > 0
+		paintOk()
+	end
+
+	-- ── Badge du haut de l'écran en mode « Lost » ──
+	local badgeGeo = nil
+	local function setBadgeLost(lost)
+		if lost then
+			if not badgeGeo then
+				badgeGeo = { streakLabel.Position, streakLabel.Size, subLabel.Visible }
+			end
+			subLabel.Visible = false
+			streakLabel.Position = UDim2.new(streakLabel.Position.X.Scale, streakLabel.Position.X.Offset, 0, 0)
+			streakLabel.Size = UDim2.new(streakLabel.Size.X.Scale, streakLabel.Size.X.Offset, 1, 0)
+			streakLabel.Text       = "Lost"
+			streakLabel.TextColor3 = Color3.fromRGB(255, 90, 90)
+		elseif badgeGeo then
+			streakLabel.Position = badgeGeo[1]
+			streakLabel.Size     = badgeGeo[2]
+			subLabel.Visible     = badgeGeo[3]
+			badgeGeo = nil
+		end
+	end
+	-- Ancienne streak (donnée par le serveur : FlameLostStreak), sinon la meilleure
+	local function lostStreakValue()
+		local v = tonumber(player:GetAttribute("FlameLostStreak"))
+		if v and v > 0 then return v end
+		return tonumber(player:GetAttribute("FlameHighScore")) or 0
+	end
+
+	local realRefreshUI = refreshUI
+	refreshUI = function()
+		realRefreshUI()
+		local lost = player:GetAttribute("FlameCanRecover") == true
+		if lost then
+			local n = lostStreakValue()
+			lostNum.Text     = tostring(n)
+			lostNum.TextSize = (n >= 100) and f(18, 22) or f(22, 27)
+			msgLabel.Text    = "You missed a day!\nGet your " .. n .. " day streak back before midnight."
+		end
+		S.lost.Visible      = lost
+		S.trackCard.Visible = not lost
+		setBadgeLost(lost)
+		paintOk()
+	end
+
+	paintOk()
+	refreshUI()]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "Streak system (+rewards)" }, class = "Script", edits = {
+			{ -- V1
+				find = [=[
+			rec.streak   = 0
+			rec.lastDate = today]=],
+				replace = [=[
+			-- [StreakUI v1] le jour du retour compte : streak = 1 (avant : 0 toute la journée,
+			-- le joueur perdait un jour). Le recover donne toujours ancienne streak + 1.
+			rec.streak   = 1
+			rec.lastDate = today]=],
+			},
+			{ -- V2
+				find = [=[
+	player:SetAttribute("FlameCanRecover", rec.recoverDeadline ~= nil and rec.recoverDeadline > os.time())]=],
+				replace = [=[
+	player:SetAttribute("FlameCanRecover", rec.recoverDeadline ~= nil and rec.recoverDeadline > os.time())
+	-- [StreakUI v1] ancienne streak affichée sur la carte « streak perdue » (avant : un mauvais nombre)
+	player:SetAttribute("FlameLostStreak",
+		(rec.recoverDeadline ~= nil and rec.recoverDeadline > os.time()) and (rec.prevStreak or 0) or nil)]=],
+			},
+			{ -- V3
+				find = [=[
+game:BindToClose(function()]=],
+				replace = [=[
+-- 🌅 [StreakUI v1] Nouveau jour PENDANT la partie : la streak monte sans devoir se reconnecter
+--    (avant : il fallait quitter et revenir après minuit). 1 vérification / minute, très léger.
+task.spawn(function()
+	while true do
+		task.wait(60)
+		for _, player in ipairs(Players:GetPlayers()) do
+			local rec = flameData[player.UserId]
+			if rec and rec.lastDate ~= "" and not claimLock[player.UserId] then
+				local today = os.date("!%Y-%m-%d", os.time() + (rec.tzOffset or 0))
+				if today ~= rec.lastDate then
+					local ok = pcall(flameProcessLogin, player)
+					if ok then syncToClient(player) end
+				end
+			end
+		end
+	end
+end)
+
+game:BindToClose(function()]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

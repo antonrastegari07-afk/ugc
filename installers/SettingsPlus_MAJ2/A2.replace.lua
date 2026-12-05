@@ -1,0 +1,1 @@
+-- [SettingsPlus v2] cliquer sur l'écran autour du panneau ne ferme plus les Settings (bouton X seulement)
