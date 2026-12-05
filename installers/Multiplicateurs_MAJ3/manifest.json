@@ -1,0 +1,16 @@
+{
+  "id": "Multiplicateurs_MAJ3",
+  "title": "⚡ Multiplicateurs v3 : filtre « Abonnement » réparé, abonnements avec dates de fin, onglet 🔁 Abos, carte BOOSTS dans le profil admin, ⭐ favoris",
+  "version": 3,
+  "marker": "[MultiReg v3]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
+  "bundle": "v103",
+  "targets": [
+    {"path": ["ServerScriptService", "MultiplierRegistry"], "class": "Script", "edits": ["R1", "R2", "R3", "R6", "R4", "R5"]},
+    {"path": ["ServerScriptService", "TimedPasses"], "class": "Script", "edits": ["T1"]},
+    {"path": ["ServerStorage", "AdminClientScripts.", "Admin client"], "class": "LocalScript", "edits": ["P1", "P2", "A1"]}
+  ],
+  "creates": [
+    {"parent": ["ServerScriptService"], "name": "AdminFavorites", "class": "Script", "file": "AdminFavorites.server.lua"}
+  ]
+}

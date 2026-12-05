@@ -1,0 +1,13 @@
+{
+  "id": "ChatNotifFix",
+  "title": "💬 Messages d'achat / cadeau / UGC dans le chat : plus jamais en double (identifiant unique par annonce)",
+  "version": 1,
+  "marker": "[ChatNotif v4]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
+  "bundle": "v103",
+  "targets": [
+    {"path": ["ServerScriptService", "notif chat "], "class": "Script", "edits": ["N1"]},
+    {"path": ["StarterPlayer", "StarterPlayerScripts", "suite notif chat "], "class": "LocalScript", "edits": ["C1"]}
+  ],
+  "creates": []
+}

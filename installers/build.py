@@ -113,7 +113,7 @@ def test(m, extracted, outdir):
 def lua_list(xs):
     return "{ " + ", ".join(json.dumps(x, ensure_ascii=False) for x in xs) + " }"
 
-def module_source(m):
+def module_source(m, VERSION=VERSION):
     o = []
     o.append("--[[")
     o.append(f"\t{m['title']}  —  installeur {VERSION}")
@@ -173,24 +173,29 @@ def main():
         if only and d not in only: continue
         m = load(os.path.join(HERE, d))
         test(m, extracted, outdir)
-        src = module_source(m)
+        ver = m.get("bundle", VERSION)
+        src = module_source(m, ver)
         op = os.path.join(outdir, "module__" + m["id"] + ".lua")
         open(op, "w", encoding="utf-8").write(src)
         assert syntax_ok(op), "generated module syntax"
-        mods.append((m["id"], src))
+        mods.append((m["id"], src, ver))
     core = rd(os.path.join(HERE, "core", "_Core.lua"))
     cp = os.path.join(outdir, "core.lua"); open(cp, "w").write(core); assert syntax_ok(cp)
-    x = ['<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
-         'xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">\n',
-         '\t<Item class="Folder" referent="RBX0">\n\t\t<Properties>\n'
-         f'\t\t\t<string name="Name">INSTALLERS_{VERSION}</string>\n\t\t</Properties>\n']
-    x.append(item("ModuleScript", "_Core", core, 1))
-    for i, (mid, src) in enumerate(mods):
-        x.append(item("ModuleScript", mid, src, i + 2))
-    x.append("\t</Item>\n</roblox>\n")
-    out = os.path.join(HERE, f"INSTALLERS_{VERSION}.rbxmx")
-    open(out, "w", encoding="utf-8").write("".join(x))
-    print(f"📦 {out} ({os.path.getsize(out)//1024} KB, {len(mods)} installeur(s))")
+    # Un fichier par paquet : INSTALLERS_v102 (anciens) et INSTALLERS_<bundle> (manifest "bundle").
+    # Build partiel (ids donnés) : écrit dans le dossier de test, ne touche pas aux fichiers livrés.
+    for ver in sorted(set(v for _, _, v in mods)):
+        part = [(mid, src) for mid, src, v in mods if v == ver]
+        x = ['<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+             'xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">\n',
+             '\t<Item class="Folder" referent="RBX0">\n\t\t<Properties>\n'
+             f'\t\t\t<string name="Name">INSTALLERS_{ver}</string>\n\t\t</Properties>\n']
+        x.append(item("ModuleScript", "_Core", core, 1))
+        for i, (mid, src) in enumerate(part):
+            x.append(item("ModuleScript", mid, src, i + 2))
+        x.append("\t</Item>\n</roblox>\n")
+        out = os.path.join(outdir if only else HERE, f"INSTALLERS_{ver}.rbxmx")
+        open(out, "w", encoding="utf-8").write("".join(x))
+        print(f"📦 {out} ({os.path.getsize(out)//1024} KB, {len(part)} installeur(s))")
 
 if __name__ == "__main__":
     main()
