@@ -1,7 +1,7 @@
 <roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
 	<Item class="Folder" referent="RBX0">
 		<Properties>
-			<string name="Name">INSTALLERS_v103</string>
+			<string name="Name">INSTALLERS_v104</string>
 		</Properties>
 		<Item class="ModuleScript" referent="RBX1">
 			<Properties>
@@ -336,12 +336,12 @@ return Core]]></ProtectedString>
 			<Properties>
 				<string name="Name">BanReplay_MAJ7</string>
 				<ProtectedString name="Source"><![CDATA[--[[
-	🎬 Replays anti-triche : enregistrer un joueur qui est sur un AUTRE serveur (recherche par pseudo / ID), voir / sauver / arrêter à distance  —  installeur v103
+	🎬 Replays anti-triche : enregistrer un joueur qui est sur un AUTRE serveur (recherche par pseudo / ID), voir / sauver / arrêter à distance  —  installeur v104
 
 	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
-		require(game.ServerStorage.INSTALLERS_v103.BanReplay_MAJ7)("check")      -- vérifie sans rien changer
-		require(game.ServerStorage.INSTALLERS_v103.BanReplay_MAJ7)()               -- installe
-		require(game.ServerStorage.INSTALLERS_v103.BanReplay_MAJ7)("uninstall")  -- retire
+		require(game.ServerStorage.INSTALLERS_v104.BanReplay_MAJ7)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v104.BanReplay_MAJ7)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v104.BanReplay_MAJ7)("uninstall")  -- retire
 ]]
 local Core = require(script.Parent._Core)
 local SPEC = {
@@ -749,12 +749,12 @@ return function(mode) return Core.run(SPEC, mode) end
 			<Properties>
 				<string name="Name">ChatLag_MAJ2</string>
 				<ProtectedString name="Source"><![CDATA[--[[
-	📱 Lag en envoyant un message sur téléphone : les glows ne se reconstruisent plus quand le clavier s'ouvre / se ferme + sonde de mesure pour admins  —  installeur v103
+	📱 Lag en envoyant un message sur téléphone : les glows ne se reconstruisent plus quand le clavier s'ouvre / se ferme + sonde de mesure pour admins  —  installeur v104
 
 	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
-		require(game.ServerStorage.INSTALLERS_v103.ChatLag_MAJ2)("check")      -- vérifie sans rien changer
-		require(game.ServerStorage.INSTALLERS_v103.ChatLag_MAJ2)()               -- installe
-		require(game.ServerStorage.INSTALLERS_v103.ChatLag_MAJ2)("uninstall")  -- retire
+		require(game.ServerStorage.INSTALLERS_v104.ChatLag_MAJ2)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v104.ChatLag_MAJ2)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v104.ChatLag_MAJ2)("uninstall")  -- retire
 ]]
 local Core = require(script.Parent._Core)
 local SPEC = {
@@ -970,12 +970,12 @@ return function(mode) return Core.run(SPEC, mode) end
 			<Properties>
 				<string name="Name">ChatNotifFix</string>
 				<ProtectedString name="Source"><![CDATA[--[[
-	💬 Messages d'achat / cadeau / UGC dans le chat : plus jamais en double (identifiant unique par annonce)  —  installeur v103
+	💬 Messages d'achat / cadeau / UGC dans le chat : plus jamais en double (identifiant unique par annonce)  —  installeur v104
 
 	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
-		require(game.ServerStorage.INSTALLERS_v103.ChatNotifFix)("check")      -- vérifie sans rien changer
-		require(game.ServerStorage.INSTALLERS_v103.ChatNotifFix)()               -- installe
-		require(game.ServerStorage.INSTALLERS_v103.ChatNotifFix)("uninstall")  -- retire
+		require(game.ServerStorage.INSTALLERS_v104.ChatNotifFix)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v104.ChatNotifFix)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v104.ChatNotifFix)("uninstall")  -- retire
 ]]
 local Core = require(script.Parent._Core)
 local SPEC = {
@@ -1251,12 +1251,12 @@ return function(mode) return Core.run(SPEC, mode) end
 			<Properties>
 				<string name="Name">Multiplicateurs_MAJ3</string>
 				<ProtectedString name="Source"><![CDATA[--[[
-	⚡ Multiplicateurs v3 : filtre « Abonnement » réparé, abonnements avec dates de fin, onglet 🔁 Abos, carte BOOSTS dans le profil admin, ⭐ favoris  —  installeur v103
+	⚡ Multiplicateurs v3 : filtre « Abonnement » réparé, abonnements avec dates de fin, onglet 🔁 Abos, carte BOOSTS dans le profil admin, ⭐ favoris  —  installeur v104
 
 	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
-		require(game.ServerStorage.INSTALLERS_v103.Multiplicateurs_MAJ3)("check")      -- vérifie sans rien changer
-		require(game.ServerStorage.INSTALLERS_v103.Multiplicateurs_MAJ3)()               -- installe
-		require(game.ServerStorage.INSTALLERS_v103.Multiplicateurs_MAJ3)("uninstall")  -- retire
+		require(game.ServerStorage.INSTALLERS_v104.Multiplicateurs_MAJ3)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v104.Multiplicateurs_MAJ3)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v104.Multiplicateurs_MAJ3)("uninstall")  -- retire
 ]]
 local Core = require(script.Parent._Core)
 local SPEC = {
@@ -1864,9 +1864,9 @@ end]=],
 				replace = [=[
 	quickBtn(6, "🧹 Clear test log", Color3.fromRGB(90, 90, 110), C.BORDER_BRIGHT,
 		function() adminEvent:FireServer("clearflytestlog", uname); toast("Cleared test log", true) end)
-	-- ⚡ [MultiReg v3] carte « BOOSTS PERMANENTS & ABONNEMENTS » + bouton ⭐ favori (en haut du profil)
+	-- ⚡ [MultiReg v3] boosts dans la carte du haut (photo + nom), carte « BOOSTS PERMANENTS & ABONNEMENTS », bouton ⭐ favori
 	if economy.ProfileExtras then
-		local okX, errX = pcall(economy.ProfileExtras, body, profile)
+		local okX, errX = pcall(economy.ProfileExtras, body, profile, hc)
 		if not okX then warn("[Profil] carte boosts : " .. tostring(errX)) end
 	end
 end]=],
@@ -3002,9 +3002,62 @@ end)()]=],
 	local SRC_LONG = { buy = "🛒 acheté en jeu", site = "🌐 acheté hors du jeu", gift = "🎁 offert (cadeau)",
 		admin = "🛠️ donné par un admin", before = "📦 déjà possédé avant le registre", sub = "🔁 abonnement",
 		["?"] = "❔ source inconnue" }
-	economy.ProfileExtras = function(body, profile)
+	-- 🏷️ ligne de badges ajoutée dans la carte du haut (photo + nom) : boosts permanents + abonnements
+	local function headerStrip(hc)
+		if typeof(hc) ~= "Instance" or not hc:IsA("Frame") or not hc.Parent then return nil end
+		local avSize = IS_MOBILE and 66 or 96
+		local ix = 10 + avSize + 12
+		local chipH = IS_MOBILE and 18 or 22
+		local y = (IS_MOBILE and 62 or 80) + chipH + 4   -- sous le badge ONLINE / BANNED
+		hc.Size = UDim2.new(1, 0, 0, y + chipH + 8)
+		local strip = Instance.new("Frame")
+		strip.Name = "BoostBadges"
+		strip.BackgroundTransparency = 1
+		strip.Position = UDim2.new(0, ix, 0, y)
+		strip.Size = UDim2.new(1, -ix - 8, 0, chipH)
+		strip.ClipsDescendants = true
+		strip.ZIndex = 13
+		strip.Parent = hc
+		local ll = Instance.new("UIListLayout")
+		ll.FillDirection = Enum.FillDirection.Horizontal
+		ll.SortOrder = Enum.SortOrder.LayoutOrder
+		ll.Padding = UDim.new(0, 4)
+		ll.Parent = strip
+		-- plusieurs lignes si les badges ne tiennent pas (téléphone) : la carte grandit avec
+		if pcall(function() ll.Wraps = true end) then
+			strip.ClipsDescendants = false
+			ll:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+				local h = math.max(chipH, math.ceil(ll.AbsoluteContentSize.Y))
+				strip.Size = UDim2.new(1, -ix - 8, 0, h)
+				if hc.Parent then hc.Size = UDim2.new(1, 0, 0, y + h + 8) end
+			end)
+		end
+		return strip
+	end
+	local function chip(strip, order, text, col)
+		local t = Instance.new("TextLabel")
+		t.AutomaticSize = Enum.AutomaticSize.X
+		t.Size = UDim2.new(0, 0, 0, IS_MOBILE and 18 or 22)   -- hauteur fixe (même sur 2 lignes)
+		t.BackgroundColor3 = col:Lerp(Color3.new(0, 0, 0), 0.45)
+		t.BorderSizePixel = 0
+		t.Font = FONT
+		t.Text = text
+		t.TextColor3 = C.TEXT_WHITE
+		t.TextSize = IS_MOBILE and 9 or 11
+		t.LayoutOrder = order
+		t.ZIndex = 14
+		local pd = Instance.new("UIPadding")
+		pd.PaddingLeft = UDim.new(0, 5) ; pd.PaddingRight = UDim.new(0, 5)
+		pd.Parent = t
+		t.Parent = strip
+		corner(t, 5) ; stroke(t, col, 1)
+		return t
+	end
+	economy.ProfileExtras = function(body, profile, hc)
 		local uid = tonumber(profile and profile.userId)
 		if not uid or not body or not body.Parent then return end
+		local strip = headerStrip(hc)
+		if strip then chip(strip, 1, "⏳ boosts…", C.TEXT_DIM) end
 		-- place en haut du profil (juste sous l'en-tête) : on décale le reste de 2 crans
 		for _, c in ipairs(body:GetChildren()) do
 			if c:IsA("GuiObject") and c.LayoutOrder >= 2 then c.LayoutOrder += 2 end
@@ -3050,8 +3103,10 @@ end)()]=],
 			end
 			if not card.Parent then return end
 			for _, c in ipairs(rows:GetChildren()) do if c:IsA("Frame") then c:Destroy() end end
+			if strip then for _, c in ipairs(strip:GetChildren()) do if c:IsA("TextLabel") then c:Destroy() end end end
 			if not res then
 				statRow(rows, 1, "⚠️ Lecture impossible", tostring(err), C.ORANGE)
+				if strip then chip(strip, 1, "⚠️ boosts illisibles", C.ORANGE) end
 				return
 			end
 			local now = tonumber(res.now) or os.time()
@@ -3077,6 +3132,24 @@ end)()]=],
 				local x = tonumber(subE[tostring(MULT[P.key])])
 				local permSame = passes[P.key] == true or gifted[MULT[P.key]]
 				if x and x > now and not permSame then total += MULT[P.key] ; table.insert(parts, P.short .. " (abo)") end
+			end
+			-- 🏷️ badges de la carte du haut : multiplicateur total, chaque boost permanent, abonnements actifs
+			if strip then
+				local n = 1
+				local function add(text, col) n += 1 ; chip(strip, n, text, col) end
+				chip(strip, 1, total > 0 and ("⚡ x" .. total) or "⚡ aucun boost", total > 0 and GOLD or C.TEXT_DIM)
+				for _, P in ipairs(PASS) do
+					if passes[P.key] == true then add("🔒 " .. P.short .. " PERMANENT", P.color) end
+				end
+				if res.vipList == true and passes.vip ~= true then add("🔒 VIP (admin)", PASS[1].color) end
+				for _, P in ipairs(PASS) do
+					if P.key ~= "vip" and gifted[MULT[P.key]] then add("🎁 " .. P.short .. " PERMANENT", P.color) end
+				end
+				if not anyPerm then add("pas de boost permanent", C.TEXT_DIM) end
+				for _, P in ipairs(SUBP) do
+					local x = tonumber(subE[tostring(MULT[P.key])])
+					if x and x > now then add("🔁 " .. P.short .. " abo → " .. os.date("%d/%m", x), SUBC) end
+				end
 			end
 			row("⚡ Multiplicateur (pass + abos)", total > 0 and ("x" .. total) or "x1 (rien)", total > 0 and GOLD or C.TEXT_DIM)
 			if #parts > 0 then row("   détail", table.concat(parts, " + "), C.TEXT_GREY) end

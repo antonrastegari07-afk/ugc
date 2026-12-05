@@ -4,7 +4,7 @@
   "version": 1,
   "marker": "[GlowFix v1]",
   "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
-  "bundle": "v103",
+  "bundle": "v104",
   "targets": [
     {"path": ["ReplicatedStorage", "GlowEngine"], "class": "ModuleScript", "edits": ["G0", "G1", "G2"]}
   ],

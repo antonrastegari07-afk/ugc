@@ -1,19 +1,19 @@
-# 🛠️ Installeurs v102 + v103
+# 🛠️ Installeurs v102 + v104
 
-## 🆕 Paquet v103 (base : whole_game.rbxl) — fichier `INSTALLERS_v103.rbxmx`
-Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v103.rbxmx`
-(dossier `INSTALLERS_v103`, à côté de l'ancien `INSTALLERS_v102`). Jeu arrêté, Barre de commande, une ligne à la fois :
+## 🆕 Paquet v104 (base : whole_game.rbxl) — fichier `INSTALLERS_v104.rbxmx`
+Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v104.rbxmx`
+(dossier `INSTALLERS_v104`, à côté de l'ancien `INSTALLERS_v102`). Chaque nouveau paquet a un nouveau numéro (le prochain sera v105). Jeu arrêté, Barre de commande, une ligne à la fois :
 ```lua
-require(game.ServerStorage.INSTALLERS_v103.Multiplicateurs_MAJ3)()   -- section Multiplicateurs v3 + carte BOOSTS du profil + ⭐ favoris
-require(game.ServerStorage.INSTALLERS_v103.BanReplay_MAJ7)()         -- replays : enregistrer un joueur d'un AUTRE serveur
-require(game.ServerStorage.INSTALLERS_v103.ChatNotifFix)()           -- messages d'achat dans le chat : plus de doublons
-require(game.ServerStorage.INSTALLERS_v103.ChatLag_MAJ2)()           -- lag mobile en envoyant un message + sonde admin
+require(game.ServerStorage.INSTALLERS_v104.Multiplicateurs_MAJ3)()   -- section Multiplicateurs v3 + carte BOOSTS du profil + ⭐ favoris
+require(game.ServerStorage.INSTALLERS_v104.BanReplay_MAJ7)()         -- replays : enregistrer un joueur d'un AUTRE serveur
+require(game.ServerStorage.INSTALLERS_v104.ChatNotifFix)()           -- messages d'achat dans le chat : plus de doublons
+require(game.ServerStorage.INSTALLERS_v104.ChatLag_MAJ2)()           -- lag mobile en envoyant un message + sonde admin
 ```
 Vérifier sans rien changer : même ligne avec `("check")` à la fin. Retirer : `("uninstall")`.
 
-| Installeur v103 | Scripts modifiés (et pourquoi) | Créés |
+| Installeur v104 | Scripts modifiés (et pourquoi) | Créés |
 |---|---|---|
-| Multiplicateurs_MAJ3 | MultiplierRegistry (abonnements enregistrés avec leur date de fin → filtre « Abonnement » réparé, plus de faux « retiré », migration 1 fois des anciens abonnements, action `profile`), TimedPasses (envoie les dates d'abonnement au registre), Admin client (Bloc 18 refait : onglets Résumé / Liste / 🔁 Abos / Récents / VIP, clic sur une ligne = profil ; carte « ⚡ BOOSTS PERMANENTS & ABONNEMENTS » + bouton ⭐ dans le profil ; écran ⭐ FAVORIS) | AdminFavorites (Script) |
+| Multiplicateurs_MAJ3 | MultiplierRegistry (abonnements enregistrés avec leur date de fin → filtre « Abonnement » réparé, plus de faux « retiré », migration 1 fois des anciens abonnements, action `profile`), TimedPasses (envoie les dates d'abonnement au registre), Admin client (Bloc 18 refait : onglets Résumé / Liste / 🔁 Abos / Récents / VIP, clic sur une ligne = profil ; badges des boosts permanents / abonnements dans la carte du haut du profil (photo + nom) ; carte « ⚡ BOOSTS PERMANENTS & ABONNEMENTS » + bouton ⭐ dans le profil ; écran ⭐ FAVORIS) | AdminFavorites (Script) |
 | BanReplay_MAJ7 | BanReplay (ordre « enregistrer / sauver / arrêter / liste » envoyé aux autres serveurs par MessagingService ; sauvegarde auto à la fin des 10 min ou au départ du joueur), Admin client (Bloc 19 : recherche pseudo / ID dans « ➕ Enregistrer », section 🌍 Autres serveurs dans « 🔴 En cours ») | — |
 | ChatNotifFix | notif chat (identifiant unique par annonce, abonnement MessagingService protégé contre le double abonnement), suite notif chat (n'affiche jamais 2 fois la même annonce) | — |
 | ChatLag_MAJ2 | GlowEngine (les 22 glows ne se reconstruisent plus quand le clavier du téléphone s'ouvre / se ferme ; vrai changement d'écran = 1 reconstruction après 0,4 s) | ChatLagProbe (LocalScript, admins seulement : mesure le lag dans la console F9) |

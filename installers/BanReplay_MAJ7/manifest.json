@@ -4,7 +4,7 @@
   "version": 1,
   "marker": "[BanReplay v7]",
   "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
-  "bundle": "v103",
+  "bundle": "v104",
   "targets": [
     {"path": ["ServerScriptService", "BanReplay"], "class": "Script", "edits": ["X1", "X2", "X3"]},
     {"path": ["ServerStorage", "AdminClientScripts.", "Admin client"], "class": "LocalScript", "edits": ["B1"]}

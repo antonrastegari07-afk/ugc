@@ -4,7 +4,7 @@
   "version": 3,
   "marker": "[MultiReg v3]",
   "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
-  "bundle": "v103",
+  "bundle": "v104",
   "targets": [
     {"path": ["ServerScriptService", "MultiplierRegistry"], "class": "Script", "edits": ["R1", "R2", "R3", "R6", "R4", "R5"]},
     {"path": ["ServerScriptService", "TimedPasses"], "class": "Script", "edits": ["T1"]},

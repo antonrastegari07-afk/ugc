@@ -4,7 +4,7 @@
   "version": 1,
   "marker": "[ChatNotif v4]",
   "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
-  "bundle": "v103",
+  "bundle": "v104",
   "targets": [
     {"path": ["ServerScriptService", "notif chat "], "class": "Script", "edits": ["N1"]},
     {"path": ["StarterPlayer", "StarterPlayerScripts", "suite notif chat "], "class": "LocalScript", "edits": ["C1"]}

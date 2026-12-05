@@ -627,9 +627,62 @@
 	local SRC_LONG = { buy = "🛒 acheté en jeu", site = "🌐 acheté hors du jeu", gift = "🎁 offert (cadeau)",
 		admin = "🛠️ donné par un admin", before = "📦 déjà possédé avant le registre", sub = "🔁 abonnement",
 		["?"] = "❔ source inconnue" }
-	economy.ProfileExtras = function(body, profile)
+	-- 🏷️ ligne de badges ajoutée dans la carte du haut (photo + nom) : boosts permanents + abonnements
+	local function headerStrip(hc)
+		if typeof(hc) ~= "Instance" or not hc:IsA("Frame") or not hc.Parent then return nil end
+		local avSize = IS_MOBILE and 66 or 96
+		local ix = 10 + avSize + 12
+		local chipH = IS_MOBILE and 18 or 22
+		local y = (IS_MOBILE and 62 or 80) + chipH + 4   -- sous le badge ONLINE / BANNED
+		hc.Size = UDim2.new(1, 0, 0, y + chipH + 8)
+		local strip = Instance.new("Frame")
+		strip.Name = "BoostBadges"
+		strip.BackgroundTransparency = 1
+		strip.Position = UDim2.new(0, ix, 0, y)
+		strip.Size = UDim2.new(1, -ix - 8, 0, chipH)
+		strip.ClipsDescendants = true
+		strip.ZIndex = 13
+		strip.Parent = hc
+		local ll = Instance.new("UIListLayout")
+		ll.FillDirection = Enum.FillDirection.Horizontal
+		ll.SortOrder = Enum.SortOrder.LayoutOrder
+		ll.Padding = UDim.new(0, 4)
+		ll.Parent = strip
+		-- plusieurs lignes si les badges ne tiennent pas (téléphone) : la carte grandit avec
+		if pcall(function() ll.Wraps = true end) then
+			strip.ClipsDescendants = false
+			ll:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+				local h = math.max(chipH, math.ceil(ll.AbsoluteContentSize.Y))
+				strip.Size = UDim2.new(1, -ix - 8, 0, h)
+				if hc.Parent then hc.Size = UDim2.new(1, 0, 0, y + h + 8) end
+			end)
+		end
+		return strip
+	end
+	local function chip(strip, order, text, col)
+		local t = Instance.new("TextLabel")
+		t.AutomaticSize = Enum.AutomaticSize.X
+		t.Size = UDim2.new(0, 0, 0, IS_MOBILE and 18 or 22)   -- hauteur fixe (même sur 2 lignes)
+		t.BackgroundColor3 = col:Lerp(Color3.new(0, 0, 0), 0.45)
+		t.BorderSizePixel = 0
+		t.Font = FONT
+		t.Text = text
+		t.TextColor3 = C.TEXT_WHITE
+		t.TextSize = IS_MOBILE and 9 or 11
+		t.LayoutOrder = order
+		t.ZIndex = 14
+		local pd = Instance.new("UIPadding")
+		pd.PaddingLeft = UDim.new(0, 5) ; pd.PaddingRight = UDim.new(0, 5)
+		pd.Parent = t
+		t.Parent = strip
+		corner(t, 5) ; stroke(t, col, 1)
+		return t
+	end
+	economy.ProfileExtras = function(body, profile, hc)
 		local uid = tonumber(profile and profile.userId)
 		if not uid or not body or not body.Parent then return end
+		local strip = headerStrip(hc)
+		if strip then chip(strip, 1, "⏳ boosts…", C.TEXT_DIM) end
 		-- place en haut du profil (juste sous l'en-tête) : on décale le reste de 2 crans
 		for _, c in ipairs(body:GetChildren()) do
 			if c:IsA("GuiObject") and c.LayoutOrder >= 2 then c.LayoutOrder += 2 end
@@ -675,8 +728,10 @@
 			end
 			if not card.Parent then return end
 			for _, c in ipairs(rows:GetChildren()) do if c:IsA("Frame") then c:Destroy() end end
+			if strip then for _, c in ipairs(strip:GetChildren()) do if c:IsA("TextLabel") then c:Destroy() end end end
 			if not res then
 				statRow(rows, 1, "⚠️ Lecture impossible", tostring(err), C.ORANGE)
+				if strip then chip(strip, 1, "⚠️ boosts illisibles", C.ORANGE) end
 				return
 			end
 			local now = tonumber(res.now) or os.time()
@@ -702,6 +757,24 @@
 				local x = tonumber(subE[tostring(MULT[P.key])])
 				local permSame = passes[P.key] == true or gifted[MULT[P.key]]
 				if x and x > now and not permSame then total += MULT[P.key] ; table.insert(parts, P.short .. " (abo)") end
+			end
+			-- 🏷️ badges de la carte du haut : multiplicateur total, chaque boost permanent, abonnements actifs
+			if strip then
+				local n = 1
+				local function add(text, col) n += 1 ; chip(strip, n, text, col) end
+				chip(strip, 1, total > 0 and ("⚡ x" .. total) or "⚡ aucun boost", total > 0 and GOLD or C.TEXT_DIM)
+				for _, P in ipairs(PASS) do
+					if passes[P.key] == true then add("🔒 " .. P.short .. " PERMANENT", P.color) end
+				end
+				if res.vipList == true and passes.vip ~= true then add("🔒 VIP (admin)", PASS[1].color) end
+				for _, P in ipairs(PASS) do
+					if P.key ~= "vip" and gifted[MULT[P.key]] then add("🎁 " .. P.short .. " PERMANENT", P.color) end
+				end
+				if not anyPerm then add("pas de boost permanent", C.TEXT_DIM) end
+				for _, P in ipairs(SUBP) do
+					local x = tonumber(subE[tostring(MULT[P.key])])
+					if x and x > now then add("🔁 " .. P.short .. " abo → " .. os.date("%d/%m", x), SUBC) end
+				end
 			end
 			row("⚡ Multiplicateur (pass + abos)", total > 0 and ("x" .. total) or "x1 (rien)", total > 0 and GOLD or C.TEXT_DIM)
 			if #parts > 0 then row("   détail", table.concat(parts, " + "), C.TEXT_GREY) end
