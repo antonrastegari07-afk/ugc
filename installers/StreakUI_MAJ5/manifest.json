@@ -1,0 +1,114 @@
+{
+  "id": "StreakUI_MAJ5",
+  "title": "🔴 Streak MAJ5 : point rouge sur le bouton streak quand une récompense attend + fin du « loading… » à l'infini",
+  "version": 1,
+  "marker": "[StreakUI v7]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
+  "bundle": "v112",
+  "baseline": [
+    {
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "streak + Howtoplay + Settings Buttons"
+      ],
+      "folder": "StreakUI",
+      "edits": [
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+        "C6",
+        "C5"
+      ]
+    },
+    {
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "streak + Howtoplay + Settings Buttons"
+      ],
+      "folder": "StreakUI_MAJ2",
+      "edits": [
+        "K0",
+        "K1",
+        "K2",
+        "K3"
+      ]
+    },
+    {
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "streak + Howtoplay + Settings Buttons"
+      ],
+      "folder": "StreakUI_FIN",
+      "edits": [
+        "T1",
+        "T2",
+        "T3",
+        "O1",
+        "O2",
+        "O3"
+      ]
+    },
+    {
+      "path": [
+        "ServerScriptService",
+        "Streak system (+rewards)"
+      ],
+      "folder": "StreakUI",
+      "edits": [
+        "V1",
+        "V2",
+        "V3"
+      ]
+    },
+    {
+      "path": [
+        "ServerScriptService",
+        "Streak system (+rewards)"
+      ],
+      "folder": "StreakUI_MAJ2",
+      "edits": [
+        "P1",
+        "P2",
+        "P3",
+        "P4",
+        "P5",
+        "P6",
+        "P7",
+        "P8",
+        "P9"
+      ]
+    }
+  ],
+  "targets": [
+    {
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "streak + Howtoplay + Settings Buttons"
+      ],
+      "class": "LocalScript",
+      "edits": [
+        "D1",
+        "D2"
+      ]
+    },
+    {
+      "path": [
+        "ServerScriptService",
+        "Streak system (+rewards)"
+      ],
+      "class": "Script",
+      "edits": [
+        "W1",
+        "W2",
+        "W3",
+        "W4"
+      ]
+    }
+  ],
+  "creates": []
+}

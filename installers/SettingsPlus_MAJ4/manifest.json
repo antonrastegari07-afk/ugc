@@ -1,0 +1,117 @@
+{
+  "id": "SettingsPlus_MAJ4",
+  "title": "❄️ Settings MAJ4 : quantité de particules (Effect Amount) à 60 % par défaut",
+  "version": 1,
+  "marker": "[SettingsPlus v4]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted20",
+  "bundle": "v112",
+  "baseline": [
+    {
+      "path": [
+        "ReplicatedStorage",
+        "SettingsConfig"
+      ],
+      "folder": "SettingsPlus",
+      "edits": [
+        "K1",
+        "K2",
+        "K3"
+      ]
+    },
+    {
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "SettingsUI"
+      ],
+      "folder": "SettingsPlus",
+      "edits": [
+        "U1",
+        "U2",
+        "U3",
+        "U4",
+        "U5",
+        "U6",
+        "U7"
+      ]
+    },
+    {
+      "path": [
+        "ServerScriptService",
+        "time"
+      ],
+      "folder": "SettingsPlus",
+      "edits": [
+        "S1",
+        "S2"
+      ]
+    },
+    {
+      "path": [
+        "ReplicatedStorage",
+        "SettingsConfig"
+      ],
+      "folder": "SettingsPlus_MAJ2",
+      "edits": [
+        "B1",
+        "B2"
+      ]
+    },
+    {
+      "path": [
+        "ServerScriptService",
+        "time"
+      ],
+      "folder": "SettingsPlus_MAJ2",
+      "edits": [
+        "S1"
+      ]
+    },
+    {
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "PersonalEffects"
+      ],
+      "folder": "SettingsPlus_MAJ2",
+      "edits": [
+        "E1"
+      ]
+    }
+  ],
+  "targets": [
+    {
+      "path": [
+        "ReplicatedStorage",
+        "SettingsConfig"
+      ],
+      "class": "ModuleScript",
+      "edits": [
+        "Q1"
+      ]
+    },
+    {
+      "path": [
+        "ServerScriptService",
+        "time"
+      ],
+      "class": "Script",
+      "edits": [
+        "Q2"
+      ]
+    },
+    {
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "PersonalEffects"
+      ],
+      "class": "LocalScript",
+      "edits": [
+        "Q3"
+      ],
+      "testsource": "SettingsPlus/PersonalEffects.client.lua"
+    }
+  ],
+  "creates": []
+}

@@ -1,9 +1,24 @@
-# 🛠️ Installeurs v102 + v104 + v105 + v106 + v107 + v108 + v109 + v110 + v111
+# 🛠️ Installeurs v102 + v104 + v105 + v106 + v107 + v108 + v109 + v110 + v111 + v112
 
-## 🆕 Paquet v111 (base : whole_game.rbxl) — fichier `INSTALLERS_v111.rbxmx`
+## 🆕 Paquet v112 (base : whole_game.rbxl) — fichier `INSTALLERS_v112.rbxmx`
+Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v112.rbxmx`
+(dossier `INSTALLERS_v112`). Le prochain paquet sera v113. Jeu arrêté, Barre de commande, une ligne à la fois :
+```lua
+require(game.ServerStorage.INSTALLERS_v112.StreakUI_MAJ5)()       -- APRÈS StreakUI_FIN (v111) ou StreakUI_PERM (v110)
+require(game.ServerStorage.INSTALLERS_v112.SettingsPlus_MAJ4)()   -- APRÈS SettingsPlus_MAJ2 (v106)
+```
+
+| Installeur v112 | Scripts modifiés (et pourquoi) |
+|---|---|
+| StreakUI_MAJ5 | streak + Howtoplay + Settings Buttons (point rouge qui pulse sur le bouton streak quand une récompense attend, comme la pastille des mises à jour ; si la streak n'arrive pas, le jeu la redemande toutes les 5 s), Streak system (+rewards) (fin du « loading… » à l'infini : la streak est renvoyée quand on revient sur le même serveur en moins de 20 s, quand une erreur arrive au chargement, ou quand le client la redemande ; elle est envoyée avant la sauvegarde) |
+| SettingsPlus_MAJ4 | SettingsConfig, time, PersonalEffects (« Effect Amount » des particules à 60 % par défaut au lieu de 100 %) |
+
+---
+
+## 📦 Paquet v111 (base : whole_game.rbxl) — fichier `INSTALLERS_v111.rbxmx`
 Pour qui a DÉJÀ installé StreakUI_MAJ2 (v107) mais pas encore v108 / v109.
 Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v111.rbxmx`
-(dossier `INSTALLERS_v111`). Le prochain paquet sera v112. Jeu arrêté, Barre de commande, UNE seule ligne :
+(dossier `INSTALLERS_v111`). Jeu arrêté, Barre de commande, UNE seule ligne :
 ```lua
 require(game.ServerStorage.INSTALLERS_v111.StreakUI_FIN)()   -- APRÈS StreakUI_MAJ2 (v107) ; remplace v108 + v109
 ```
