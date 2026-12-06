@@ -41,8 +41,17 @@ en **1re personne** (viewmodel) et en **3e personne** (vu par les autres joueurs
 | `ReplicatedStorage ▸ AnimLive` | Si rien n'est publié dans l'Anim Studio pour une nouvelle arme, la visée **et la fenêtre d'éjection** calculées à la fabrication sont gardées (avant : effacées) |
 | `ServerScriptService ▸ tp1v1 new gestion` | L'arène trouve aussi les armes dans `ServerStorage ▸ NewGuns` |
 
+## 3 bis. 🗑️ Supprimer le gros modèle « new guns and regen coil. » (après l'installation)
+L'installeur garde une **copie des 3 modèles** utiles dans `ServerStorage ▸ NewGunsAnim_Sources` (jamais retirée, même à la désinstallation) : les armes fabriquées n'ont plus besoin de Workspace.
+Quand les 3 armes marchent :
+1. Si tu veux garder le **Regen Coil** pour plus tard : glisse `Workspace ▸ new guns and regen coil. ▸ RegenCoil` dans `ServerStorage` **avant**.
+2. Supprime `Workspace ▸ new guns and regen coil.` (les 126 autres armes partent avec).
+3. Réinstaller plus tard reste possible : l'installeur prend alors la copie de `NewGunsAnim_Sources`.
+
+**À retirer aussi** : les 129 armes de la v113 que tu avais mises dans `StarterPack` pour les tests (dont un ancien « Honeybadger », « Mk47 mutant » et « Barrett M82A1 » **sans animation**, qui se mélangeraient aux nouveaux). Elles ne servent plus.
+
 ## 4. Ce qui est SUPPRIMÉ
-**Rien.** Les modèles de `Workspace ▸ new guns and regen coil.` ne sont pas touchés.
+**Rien.** Les modèles de `Workspace ▸ new guns and regen coil.` ne sont pas touchés (ils peuvent être directement dedans ou dans son sous-dossier `Model`).
 À la désinstallation, le dossier d'animations retourne dans `ServerStorage ▸ GUNANIMS_v114` (pas effacé).
 
 ## 5. Comment ça marche (et pourquoi pas de lag / pas d'exploit)

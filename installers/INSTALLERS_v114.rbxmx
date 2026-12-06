@@ -2192,10 +2192,8 @@ local LABEL = { PISTOL = "Pistolet", MPISTOL = "Pistolet automatique", REVOLVER 
 	AUTOSG = "Fusil à pompe automatique", LMG = "Mitrailleuse", LAUNCHER = "Lance-roquette" }
 
 local function srcRoot() return workspace:FindFirstChild("new guns and regen coil.") end
-local function srcContainer()
-	local r = srcRoot()
-	return r and r:FindFirstChild("Model")
-end
+-- copie des 3 modèles gardée par l'installeur : tu peux supprimer le gros modèle de Workspace ensuite
+local SOURCES = "NewGunsAnim_Sources"
 local function meshIdOf(p)
 	local ok, v = pcall(function() return p.MeshId end)
 	if ok and type(v) == "string" and v ~= "" then return v end
@@ -2221,6 +2219,24 @@ local function findSrc(container, row)
 	end
 	local m = container:FindFirstChild(row.Src)
 	return (m and m:IsA("Model")) and m or nil
+end
+-- cherche le modèle d'une arme : copie gardée (ServerStorage), puis Workspace ▸ « new guns and regen coil. »
+-- (directement dedans, ou dans son sous-dossier « Model » comme avant)
+local function findSrcAny(row)
+	local list = {}
+	local saved = SS:FindFirstChild(SOURCES)
+	if saved then table.insert(list, saved) end
+	local r = srcRoot()
+	if r then
+		local m = r:FindFirstChild("Model")
+		if m then table.insert(list, m) end
+		table.insert(list, r)
+	end
+	for _, c in ipairs(list) do
+		local m = findSrc(c, row)
+		if m then return m end
+	end
+	return nil
 end
 
 local function clearJoints(inst)
@@ -2331,11 +2347,11 @@ local function statsSource(row, fire)
 	return table.concat(o, "\n")
 end
 
-local function buildGun(row, container, T, GT)
+local function buildGun(row, T, GT)
 	local AK = T.AK
 	local A = ANIM[row.N]
 	assert(A, "pas de données d'animation pour « " .. row.N .. " »")
-	local src = findSrc(container, row)
+	local src = findSrcAny(row)
 	assert(src, "modèle source « " .. row.Src .. " » introuvable")
 	local parts = {}
 	for _, p in ipairs(src:GetDescendants()) do
@@ -2578,19 +2594,23 @@ function H.prepare(reverse)
 	if mineF or mineA then
 		return { installed = true, lines = { "🔫 armes déjà fabriquées (ServerStorage ▸ NewGuns)" } }
 	end
-	local container = srcContainer()
-	if not container then
-		return { err = "Workspace ▸ « new guns and regen coil. » ▸ Model introuvable (les modèles des nouvelles armes)." }
-	end
 	local T, terr = templates()
 	if not T then return { err = terr } end
 	local found, missing = 0, {}
 	for _, row in ipairs(ROWS) do
-		if findSrc(container, row) then found += 1 else table.insert(missing, row.N) end
+		if findSrcAny(row) then found += 1 else table.insert(missing, row.N) end
 	end
 	local lines = { string.format("🔫 fabriquera %d arme(s) animée(s) dans ServerStorage ▸ NewGuns (%d modèle(s) trouvé(s) sur %d)",
 		found, found, #ROWS) }
+	if found == 0 then
+		return { err = "modèles Honeybadger / Mk47 mutant / Barrett M82A1 introuvables : ni dans Workspace ▸ « new guns and regen coil. », "
+			.. "ni dans ServerStorage ▸ " .. SOURCES .. "." }
+	end
 	if #missing > 0 then table.insert(lines, "[ERREUR] modèle(s) introuvable(s) (sautés) : " .. table.concat(missing, ", ")) end
+	if not SS:FindFirstChild(SOURCES) then
+		table.insert(lines, "📦 gardera une copie des 3 modèles dans ServerStorage ▸ " .. SOURCES
+			.. " (tu pourras supprimer « new guns and regen coil. » de Workspace)")
+	end
 	if not RS:FindFirstChild("WeaponSounds") then
 		table.insert(lines, "⚠️ ReplicatedStorage ▸ WeaponSounds introuvable : les sons des animations seront muets")
 	end
@@ -2607,7 +2627,6 @@ end
 function H.apply()
 	local out = {}
 	local function log(l) table.insert(out, l) end
-	local container = srcContainer()
 	local T = assert(templates())
 	local GT = nil
 	local okG, resG = pcall(function()
@@ -2634,7 +2653,7 @@ function H.apply()
 	folder:SetAttribute("InstalledAt", os.date("%Y-%m-%d %H:%M"))
 	local okN, bad = 0, 0
 	for _, row in ipairs(ROWS) do
-		local ok, tool, sc = pcall(buildGun, row, container, T, GT)
+		local ok, tool, sc = pcall(buildGun, row, T, GT)
 		if ok and tool then
 			tool.Parent = folder
 			okN += 1
@@ -2646,6 +2665,26 @@ function H.apply()
 		end
 	end
 	folder.Parent = SS
+
+	-- 📦 copie des 3 modèles d'origine (une seule fois ; jamais retirée, pour pouvoir réinstaller
+	-- même après avoir supprimé le gros modèle de Workspace)
+	if not SS:FindFirstChild(SOURCES) then
+		local okS, errS = pcall(function()
+			local keep = Instance.new("Folder")
+			keep.Name = SOURCES
+			keep:SetAttribute("Info", "Modèles d'origine des 3 armes animées (v114). Garde ce dossier pour pouvoir réinstaller.")
+			for _, row in ipairs(ROWS) do
+				local m = findSrcAny(row)
+				if m then
+					local c = m:Clone()
+					if c then c.Name = row.Src; c.Parent = keep end
+				end
+			end
+			keep.Parent = SS
+		end)
+		if okS then log("[OK] copie des 3 modèles → ServerStorage ▸ " .. SOURCES)
+		else log("[ERREUR] copie des modèles : " .. tostring(errS)) end
+	end
 	table.insert(out, 1, string.format("🔫 RÉSUMÉ : %d arme(s) animée(s) fabriquée(s), %d erreur(s) · animations %s",
 		okN, bad, okA and "OK" or "ABSENTES"))
 	return out
