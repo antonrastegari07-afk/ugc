@@ -180,7 +180,7 @@ local function buildUI()
 	panel.AnchorPoint = Vector2.new(0.5, 0.5)
 	panel.Position = UDim2.fromScale(0.5, 0.5)
 	panel.BackgroundColor3 = Color3.fromRGB(9, 11, 16)
-	panel.BackgroundTransparency = 0.3
+	panel.BackgroundTransparency = 0   -- opaque (avant 0.3)
 	panel.Active = true
 	panel.ZIndex = 30
 	panel.Parent = gui
