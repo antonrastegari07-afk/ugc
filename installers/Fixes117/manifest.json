@@ -1,16 +1,70 @@
 {
   "id": "Fixes117",
-  "title": "🛠️ Tri ⭐ favoris (Feedback) · tracer Rivals (taille max + suit le canon) · perso invisible en vue lock sans arme · tips dans le chat",
+  "title": "🛠️ Tri ⭐ favoris (Feedback) · tracer Rivals (taille max + suit le canon) · flocons qui s'empilent en tournant · perso invisible en vue lock sans arme · tips dans le chat",
   "version": 1,
   "marker": "[Fixes117]",
   "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/ww/x",
   "bundle": "v117",
   "targets": [
-    { "path": ["ServerStorage", "AdminClientScripts.", "Admin client"], "class": "LocalScript", "edits": ["F1", "F2"] },
-    { "path": ["ReplicatedStorage", "WeaponSystem", "WeaponVFX"], "class": "ModuleScript", "edits": ["V0", "V1", "V2"] },
-    { "path": ["StarterPlayer", "StarterPlayerScripts", "ArenaViewKeeper"], "class": "LocalScript", "edits": ["K1"] }
+    {
+      "path": [
+        "ServerStorage",
+        "AdminClientScripts.",
+        "Admin client"
+      ],
+      "class": "LocalScript",
+      "edits": [
+        "F1",
+        "F2"
+      ]
+    },
+    {
+      "path": [
+        "ReplicatedStorage",
+        "WeaponSystem",
+        "WeaponVFX"
+      ],
+      "class": "ModuleScript",
+      "edits": [
+        "V0",
+        "V1",
+        "V2"
+      ]
+    },
+    {
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "ArenaViewKeeper"
+      ],
+      "class": "LocalScript",
+      "edits": [
+        "K1"
+      ]
+    },
+    {
+      "path": [
+        "StarterPlayer",
+        "StarterPlayerScripts",
+        "PersonalEffects"
+      ],
+      "class": "LocalScript",
+      "edits": [
+        "P0",
+        "P1",
+        "P2"
+      ]
+    }
   ],
   "creates": [
-    { "parent": ["StarterPlayer", "StarterPlayerScripts"], "name": "ChatTips", "class": "LocalScript", "file": "ChatTips.client.lua" }
+    {
+      "parent": [
+        "StarterPlayer",
+        "StarterPlayerScripts"
+      ],
+      "name": "ChatTips",
+      "class": "LocalScript",
+      "file": "ChatTips.client.lua"
+    }
   ]
 }

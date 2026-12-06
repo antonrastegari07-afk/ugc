@@ -342,7 +342,7 @@ return Core]]></ProtectedString>
 			<Properties>
 				<string name="Name">Fixes117</string>
 				<ProtectedString name="Source"><![CDATA[--[[
-	🛠️ Tri ⭐ favoris (Feedback) · tracer Rivals (taille max + suit le canon) · perso invisible en vue lock sans arme · tips dans le chat  —  installeur v117
+	🛠️ Tri ⭐ favoris (Feedback) · tracer Rivals (taille max + suit le canon) · flocons qui s'empilent en tournant · perso invisible en vue lock sans arme · tips dans le chat  —  installeur v117
 
 	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
 		require(game.ServerStorage.INSTALLERS_v117.Fixes117)("check")      -- vérifie sans rien changer
@@ -351,7 +351,7 @@ return Core]]></ProtectedString>
 ]]
 local Core = require(script.Parent._Core)
 local SPEC = {
-	id = "Fixes117", title = "🛠️ Tri ⭐ favoris (Feedback) · tracer Rivals (taille max + suit le canon) · perso invisible en vue lock sans arme · tips dans le chat",
+	id = "Fixes117", title = "🛠️ Tri ⭐ favoris (Feedback) · tracer Rivals (taille max + suit le canon) · flocons qui s'empilent en tournant · perso invisible en vue lock sans arme · tips dans le chat",
 	version = 1, marker = "[Fixes117]",
 	targets = {
 		{ path = { "ServerStorage", "AdminClientScripts.", "Admin client" }, class = "LocalScript", edits = {
@@ -468,6 +468,48 @@ local SPEC = {
 			end
 		end
 		local charPos = root.Position + Vector3.new(0, CAM_HEIGHT, 0)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "PersonalEffects" }, class = "LocalScript", edits = {
+			{ -- P0
+				find = [=[
+local acc, check = 0, 0]=],
+				replace = [=[
+local acc, check = 0, 0
+-- [Fixes117] rafale de flocons LIMITÉE : au plus 1 toutes les 3 s.
+-- Avant : tourner sur soi-même faisait une rafale à chaque demi-tour → les flocons s'empilaient.
+local lastBurst = -math.huge
+local function burst()
+	if not S.em then return end
+	local now = os.clock()
+	if now - lastBurst < 3 then return end
+	lastBurst = now
+	S.em:Emit(math.floor(S.rate * 4))
+end]=],
+			},
+			{ -- P1
+				find = [=[
+		-- Téléportation / respawn : on remplit le nouveau volume tout de suite
+		if S.last and (center - S.last).Magnitude > 80 and S.em.Enabled then
+			S.em:Emit(math.floor(S.rate * 4))
+		end
+		S.last = center]=],
+				replace = [=[
+		-- Téléportation / respawn : on remplit le nouveau volume tout de suite
+		-- [Fixes117] on regarde si TOI tu as sauté de plus de 80 studs (et plus le volume, qui est
+		-- devant toi et passait derrière à chaque demi-tour → fausse « téléportation » → rafale).
+		local rp = root.Position
+		if S.lastRoot and (rp - S.lastRoot).Magnitude > 80 and S.em.Enabled then
+			burst()
+		end
+		S.lastRoot = rp
+		S.last = center]=],
+			},
+			{ -- P2
+				find = [=[
+			if on then S.em:Emit(math.floor(S.rate * 4)) end   -- il neige déjà quand ça reprend]=],
+				replace = [=[
+			if on then burst() end   -- il neige déjà quand ça reprend  [Fixes117] rafale limitée]=],
 			},
 		} },
 	},
