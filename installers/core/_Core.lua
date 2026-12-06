@@ -101,6 +101,12 @@ end
 -- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
 local function prepare(spec, reverse)
 	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
 	for _, t in ipairs(spec.targets or {}) do
 		local inst, err
 		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end

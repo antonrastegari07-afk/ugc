@@ -1,0 +1,21 @@
+{
+  "id": "NewGunsAnim",
+  "title": "🔫 3 armes ANIMÉES (Honey Badger, Barrett M82A1, Mk47 Mutant) : animations 1re + 3e personne, sons calés, chargeur lâché, point rouge",
+  "version": 1,
+  "marker": "[NewGunsAnim v1]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted21",
+  "bundle": "v114",
+  "targets": [
+    {"path": ["ReplicatedStorage", "WeaponSystem", "WeaponController"], "class": "ModuleScript", "edits": ["G1", "W1", "W2", "G5", "G6", "G3", "G4", "G7", "G2", "G8"]},
+    {"path": ["ReplicatedStorage", "WeaponSystem", "WeaponServer"], "class": "ModuleScript", "edits": ["S1", "S2", "S3", "S4"]},
+    {"path": ["ReplicatedStorage", "AnimLive"], "class": "ModuleScript", "edits": ["A1", "A2"]},
+    {"path": ["ServerScriptService", "tp1v1 new gestion"], "class": "Script", "edits": ["T1"]}
+  ],
+  "creates": [
+    {"parent": ["ReplicatedStorage", "WeaponSystem"], "name": "GunTypes", "class": "ModuleScript", "file": "GunTypes.lua"},
+    {"parent": ["ReplicatedStorage", "WeaponSystem"], "name": "GunAnimConfig", "class": "ModuleScript", "file": "GunAnimConfig.lua"},
+    {"parent": ["ReplicatedStorage", "WeaponSystem"], "name": "GunAnimator", "class": "ModuleScript", "file": "GunAnimator.lua"},
+    {"parent": ["StarterPlayer", "StarterPlayerScripts"], "name": "GunAnimObserver", "class": "LocalScript", "file": "GunAnimObserver.lua"}
+  ],
+  "hook": "generator.hook.lua"
+}
