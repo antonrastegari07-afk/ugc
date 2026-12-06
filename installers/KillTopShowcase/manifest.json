@@ -1,0 +1,13 @@
+{
+  "id": "KillTopShowcase",
+  "title": "🏆 Présentoir du Mk47 devant les classements des kills (maps PvP) + fenêtre « How to unlock »",
+  "version": 1,
+  "marker": "[KillTopShowcase v1]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/ww/x",
+  "bundle": "v117",
+  "targets": [],
+  "creates": [
+    { "parent": ["StarterPlayer", "StarterPlayerScripts"], "name": "KillTopShowcase", "class": "LocalScript", "file": "KillTopShowcase.client.lua" }
+  ],
+  "hook": "showcase.hook.lua"
+}

@@ -1,0 +1,1222 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v117</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">Fixes117</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ Tri ⭐ favoris (Feedback) · tracer Rivals (taille max + suit le canon) · perso invisible en vue lock sans arme · tips dans le chat  —  installeur v117
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v117.Fixes117)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v117.Fixes117)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v117.Fixes117)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Fixes117", title = "🛠️ Tri ⭐ favoris (Feedback) · tracer Rivals (taille max + suit le canon) · perso invisible en vue lock sans arme · tips dans le chat",
+	version = 1, marker = "[Fixes117]",
+	targets = {
+		{ path = { "ServerStorage", "AdminClientScripts.", "Admin client" }, class = "LocalScript", edits = {
+			{ -- F1
+				find = [=[
+	mkChip(rowSort, 1, "sort", "new",    "🕒 Newest",       C.PURPLE_DARK)
+	mkChip(rowSort, 2, "sort", "old",    "🕓 Oldest",       C.PURPLE_DARK)
+	mkChip(rowSort, 3, "sort", "unread", "🔴 Unread first", C.PURPLE_DARK)
+	mkChip(rowSort, 4, "sort", "points", "💎 Top points",   C.PURPLE_DARK)]=],
+				replace = [=[
+	mkChip(rowSort, 1, "sort", "new",    "🕒 Newest",       C.PURPLE_DARK)
+	mkChip(rowSort, 2, "sort", "fav",    "⭐ Favorites first", C.PURPLE_DARK)   -- [Fixes117] tri par favoris
+	mkChip(rowSort, 3, "sort", "old",    "🕓 Oldest",       C.PURPLE_DARK)
+	mkChip(rowSort, 4, "sort", "unread", "🔴 Unread first", C.PURPLE_DARK)
+	mkChip(rowSort, 5, "sort", "points", "💎 Top points",   C.PURPLE_DARK)]=],
+			},
+			{ -- F2
+				find = [=[
+	local s = fbState.sort
+	table.sort(out, function(a, b)]=],
+				replace = [=[
+	local s = fbState.sort
+	-- [Fixes117] ⭐ « Favorites first » : les feedbacks en favori d'abord, puis du plus récent au plus ancien
+	local favOf = {}
+	if s == "fav" and FAV.fid then
+		for _, e in ipairs(out) do
+			local okF, fid = pcall(FAV.fid, e)
+			favOf[e] = okF and fid ~= nil and FAV.map[fid] ~= nil
+		end
+	end
+	table.sort(out, function(a, b)
+		if s == "fav" and (favOf[a] == true) ~= (favOf[b] == true) then return favOf[a] == true end]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponVFX" }, class = "ModuleScript", edits = {
+			{ -- V0
+				find = [=[
+	TracerLights = false,  -- au BOUT de la balle en vol (tête du tracer) : personne]=],
+				replace = [=[
+	TracerLights = false,  -- au BOUT de la balle en vol (tête du tracer) : personne
+	RivalsMaxWidth = 1.6,  -- [Fixes117] 📏 largeur MAX du tracer « Rivals » (Comet Tracers) : il ne grossit plus au-delà, même de loin]=],
+			},
+			{ -- V1
+				find = [=[
+	W = W * (1 + math.min(dist, 300) / 300 * ((T.FarWidthBoost or 2.5) - 1))]=],
+				replace = [=[
+	W = W * (1 + math.min(dist, 300) / 300 * ((T.FarWidthBoost or 2.5) - 1))
+	-- [Fixes117] 📏 TAILLE MAX : la largeur ne dépasse jamais MaxWidth (avant : jusqu'à ×2,5 au loin)
+	W = math.min(W, T.MaxWidth or VFX.Config.RivalsMaxWidth or 1.6)]=],
+			},
+			{ -- V2
+				find = [=[
+	TweenService:Create(headA, TweenInfo.new(travel, Enum.EasingStyle.Linear),
+		{ Position = Vector3.new(0, 0, -dist) }):Play()
+	TweenService:Create(head, TweenInfo.new(travel, Enum.EasingStyle.Linear),
+		{ CFrame = CFrame.new(endPos) }):Play()
+	TweenService:Create(tail,
+		TweenInfo.new(travel, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, 0, false, tailDelay),
+		{ Position = Vector3.new(0, 0, -dist) }):Play()]=],
+				replace = [=[
+	-- [Fixes117] 🏃 comme le Classic : le bout CÔTÉ CANON suit le bout du canon à chaque image
+	--   (tant qu'il n'est pas parti) → plus de traînée décrochée quand on court ou qu'on tourne sur soi-même.
+	--   🥔 mode performance : trajet fixe, comme avant.
+	if typeof(fromPart) == "Instance" and fromPart:IsA("BasePart") and not VFX.Potato("TracerFollow") then
+		local t0 = os.clock()
+		local conn
+		local function follow()
+			if not holder.Parent or not fromPart.Parent then
+				if conn then conn:Disconnect(); conn = nil end
+				return
+			end
+			local t = os.clock() - t0
+			local s0 = fromPart.Position
+			local D = (endPos - s0).Magnitude
+			if D < 0.05 then return end
+			local hf = math.clamp(t / travel, 0, 1)
+			local tf = math.clamp((t - tailDelay) / travel, 0, 1)
+			holder.CFrame = CFrame.lookAt(s0, endPos)
+			headA.Position = Vector3.new(0, 0, -hf * D)
+			tail.Position = Vector3.new(0, 0, -tf * D)
+			if hf < 1 and head.Parent then head.CFrame = CFrame.new(holder.CFrame * headA.Position) end
+			if tf >= 1 and conn then conn:Disconnect(); conn = nil end
+		end
+		conn = RunService.RenderStepped:Connect(follow)
+		holder.Destroying:Connect(function() if conn then conn:Disconnect(); conn = nil end end)
+		follow()
+	else
+	TweenService:Create(headA, TweenInfo.new(travel, Enum.EasingStyle.Linear),
+		{ Position = Vector3.new(0, 0, -dist) }):Play()
+	TweenService:Create(head, TweenInfo.new(travel, Enum.EasingStyle.Linear),
+		{ CFrame = CFrame.new(endPos) }):Play()
+	TweenService:Create(tail,
+		TweenInfo.new(travel, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, 0, false, tailDelay),
+		{ Position = Vector3.new(0, 0, -dist) }):Play()
+	end]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "ArenaViewKeeper" }, class = "LocalScript", edits = {
+			{ -- K1
+				find = [=[
+		setHidden(char, false)
+		local charPos = root.Position + Vector3.new(0, CAM_HEIGHT, 0)]=],
+				replace = [=[
+		setHidden(char, false)
+		-- [Fixes117] 👀 1re personne → lock SANS arme : la caméra de Roblox avait rendu le perso
+		--   invisible (vue dans la tête) et ne le réaffiche plus une fois la caméra reprise ici.
+		--   On le réaffiche (vérifié 2 fois par seconde : accessoires ajoutés, réapparition…).
+		if not saved.shownAt or os.clock() - saved.shownAt > 0.5 then
+			saved.shownAt = os.clock()
+			for _, d in ipairs(char:GetDescendants()) do
+				if (d:IsA("BasePart") or d:IsA("Decal")) and d.LocalTransparencyModifier > 0 then
+					d.LocalTransparencyModifier = 0
+				end
+			end
+		end
+		local charPos = root.Position + Vector3.new(0, CAM_HEIGHT, 0)]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "ChatTips", class = "LocalScript",
+			source = [=[
+-- 💡 ChatTips — petits conseils dans le chat, de temps en temps   [Fixes117]
+-- 100 % LOCAL : chaque joueur voit ses tips dans SON chat (aucun réseau, rien côté serveur).
+-- Ordre mélangé, jamais deux fois le même tant que toute la liste n'est pas passée.
+-- Pas de tip pendant un 1v1 (on attend la fin du combat).
+-- 👉 Pour changer : la liste TIPS ci-dessous, INTERVAL (secondes), ENABLED.
+
+local ENABLED  = true
+local FIRST    = 120     -- 1er tip : 2 min après l'arrivée
+local INTERVAL = 240     -- puis un tip toutes les 4 min
+local COLOR    = Color3.fromRGB(120, 205, 255)
+local PREFIX   = "💡 [TIP] "
+
+if not ENABLED then return end
+
+local Players         = game:GetService("Players")
+local RS              = game:GetService("ReplicatedStorage")
+local StarterGui      = game:GetService("StarterGui")
+local TextChatService = game:GetService("TextChatService")
+local LP = Players.LocalPlayer
+
+-- armes permanentes de la streak (lues dans StreakRewardsConfig : suivent tes changements)
+local function streakTip()
+	local m = RS:FindFirstChild("StreakRewardsConfig")
+	local ok, C = pcall(function() return m and require(m) end)
+	local list = {}
+	if ok and type(C) == "table" and type(C.Rewards) == "table" then
+		for day, r in pairs(C.Rewards) do
+			if type(day) == "number" and type(r) == "table" and r.type == "perm" and r.kind == "gun" then
+				table.insert(list, { day = day, name = (tostring(r.label or r.toolName or "?"):gsub("%s*%(Permanent%)", "")) })
+			end
+		end
+	end
+	table.sort(list, function(a, b) return a.day < b.day end)
+	if #list == 0 then
+		return "Join every day to grow your Daily Streak: free points, spins, boosts and weapons!"
+	end
+	local parts = {}
+	for _, g in ipairs(list) do table.insert(parts, g.name .. " (day " .. g.day .. ")") end
+	return "Join every day to grow your Daily Streak! Some weapons are yours FOREVER: " .. table.concat(parts, ", ") .. "."
+end
+
+local TIPS = {
+	"Invite your friends! When a NEW friend joins from your invite, you BOTH get 3,000 points (up to 10 friends).",
+	streakTip,
+	"You get a FREE spin every 24 hours. Don't forget to spin!",
+	"Be in the TOP 100 of the Kill Leaderboard to get the Mk47 Mutant in every 1v1 fight!",
+	"Join our group to get the Deagle in your 1v1 fights!",
+	"Join our Discord: a secret code there gives you 10,000 points!",
+	"Send us your feedback in the game and get 1,000 points!",
+	"Open Settings to change the sky, the music, your tracers and more!",
+	"In a 1v1, press B (or the VIEW button on mobile) to switch between first person and shoulder view.",
+	"On PC, press V to inspect the Honey Badger, the Barrett M82A1 and the Mk47 Mutant.",
+	"The Regen Coil heals you super fast while you hold it!",
+}
+
+local function post(text)
+	local msg = PREFIX .. text
+	local ok = pcall(function()
+		local channels = TextChatService:FindFirstChild("TextChannels")
+		local general = channels and channels:FindFirstChild("RBXGeneral")
+		if not general then error("no channel") end
+		general:DisplaySystemMessage(string.format("<font color='rgb(%d,%d,%d)'>%s</font>",
+			math.floor(COLOR.R * 255), math.floor(COLOR.G * 255), math.floor(COLOR.B * 255), msg))
+	end)
+	if not ok then
+		pcall(function()
+			StarterGui:SetCore("ChatMakeSystemMessage", { Text = msg, Color = COLOR, Font = Enum.Font.GothamBold })
+		end)
+	end
+end
+
+local bag = {}
+local function nextTip()
+	if #bag == 0 then
+		for i = 1, #TIPS do bag[i] = i end
+		for i = #bag, 2, -1 do local j = math.random(1, i); bag[i], bag[j] = bag[j], bag[i] end
+	end
+	local t = TIPS[table.remove(bag)]
+	if type(t) == "function" then
+		local ok, s = pcall(t)
+		return ok and s or nil
+	end
+	return t
+end
+
+task.wait(FIRST)
+while true do
+	-- pas pendant un combat : on attend qu'il soit fini
+	while LP:GetAttribute("InArena") == true do task.wait(5) end
+	local t = nextTip()
+	if t then post(t) end
+	task.wait(INTERVAL)
+end]=] },
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX3">
+			<Properties>
+				<string name="Name">KillTopShowcase</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🏆 Présentoir du Mk47 devant les classements des kills (maps PvP) + fenêtre « How to unlock »  —  installeur v117
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v117.KillTopShowcase)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v117.KillTopShowcase)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v117.KillTopShowcase)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "KillTopShowcase", title = "🏆 Présentoir du Mk47 devant les classements des kills (maps PvP) + fenêtre « How to unlock »",
+	version = 1, marker = "[KillTopShowcase v1]",
+	targets = {
+	},
+	creates = {
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "KillTopShowcase", class = "LocalScript",
+			source = [=[
+-- 🏆 KillTopShowcase — présentoir du Mk47 Mutant devant chaque classement des KILLS   [KillTopShowcase v1]
+--
+-- 100 % LOCAL (aucun réseau, aucune modification du serveur, aucun point gagné ou perdu) :
+--   • devant chaque panneau « KillLeaderboard1 / KillLeaderboard2 » d'une map chargée, le Mk47 flotte,
+--     incliné en diagonale vers le haut, tourne sur lui-même, avec des particules qui sortent du sol ;
+--   • un ProximityPrompt « How to unlock » ouvre une petite fenêtre (style Settings) qui explique
+--     comment débloquer l'arme (top 100 du classement des kills) + la streak, en petit en dessous.
+-- Le modèle d'affichage vient de ReplicatedStorage ▸ KillTopShowcase (fabriqué par l'installeur).
+-- Quand la map disparaît, le présentoir disparaît avec elle (il est rangé DANS le modèle du panneau).
+
+local Players      = game:GetService("Players")
+local RS           = game:GetService("ReplicatedStorage")
+local RunService   = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Workspace    = game:GetService("Workspace")
+
+local LP = Players.LocalPlayer
+
+-- ═══ RÉGLAGES ═══
+local CFG = {
+	BoardNames  = { KillLeaderboard1 = true, KillLeaderboard2 = true },  -- noms des panneaux des kills
+	GunName     = "Mk47 mutant",       -- modèle dans ReplicatedStorage ▸ KillTopShowcase
+	Title       = "MK47 MUTANT",
+	TopSize     = 100,                 -- doit suivre topSize du board « Kills » (Leaderboards unifed)
+	-- placement (pour un panneau de 13 studs de large ; tout suit la taille du panneau)
+	Front       = 6,                   -- distance devant le panneau (studs)
+	Height      = 3.4,                 -- hauteur du centre de l'arme au-dessus du sol
+	Length      = 5.2,                 -- longueur de l'arme affichée
+	Tilt        = 28,                  -- inclinaison vers le haut (degrés)
+	SpinSpeed   = 45,                  -- rotation (degrés par seconde)
+	FloatAmp    = 0.35,                -- flottement haut / bas (studs)
+	FloatSpeed  = 1.6,
+	AnimDist    = 160,                 -- au-delà, l'arme ne bouge plus et les particules s'arrêtent (économie)
+	Gold        = Color3.fromRGB(255, 200, 70),
+}
+
+local SRC = RS:WaitForChild("KillTopShowcase", 30)
+local GUN = SRC and SRC:WaitForChild(CFG.GunName, 10)
+if not GUN then
+	warn("[KillTopShowcase] modèle d'affichage introuvable (ReplicatedStorage ▸ KillTopShowcase ▸ " .. CFG.GunName .. ")")
+	return
+end
+
+-- ════════════════════════════════════════════════════════════════════
+-- 🪟 LA FENÊTRE (même recette que les Settings / la Streak)
+-- ════════════════════════════════════════════════════════════════════
+local ui = nil
+
+local function corner(o, r)
+	local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, r); c.Parent = o
+	return c
+end
+local function label(parent, props)
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.Font = Enum.Font.FredokaOne
+	l.TextColor3 = Color3.new(1, 1, 1)
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.ZIndex = 34
+	for k, v in pairs(props) do l[k] = v end
+	l.Parent = parent
+	return l
+end
+local function card(parent, props)
+	local fr = Instance.new("Frame")
+	fr.BackgroundColor3 = Color3.new(1, 1, 1)
+	fr.BackgroundTransparency = 0.94
+	fr.BorderSizePixel = 0
+	fr.ZIndex = 31
+	for k, v in pairs(props) do fr[k] = v end
+	fr.Parent = parent
+	corner(fr, 10)
+	return fr
+end
+-- petit titre de section souligné
+local function section(parent, text, y, x, w)
+	local t = label(parent, { Text = text, TextSize = 15, TextColor3 = Color3.fromRGB(255, 195, 90),
+		Position = UDim2.fromOffset(x, y), Size = UDim2.new(0, w, 0, 20), TextYAlignment = Enum.TextYAlignment.Bottom })
+	local line = Instance.new("Frame")
+	line.AnchorPoint = Vector2.new(0, 1)
+	line.Position = UDim2.new(0, 0, 1, 4)
+	line.Size = UDim2.new(1, 0, 0, 1)
+	line.BackgroundColor3 = Color3.new(1, 1, 1)
+	line.BackgroundTransparency = 0.85
+	line.BorderSizePixel = 0
+	line.ZIndex = 34
+	line.Parent = t
+	return t
+end
+-- bouton 3D (socle sombre + face qui s'enfonce)
+local function make3D(btn, edgeColor, topC, botC, radius)
+	local DEPTH = 4
+	local slot = Instance.new("Frame")
+	slot.BackgroundTransparency = 1
+	slot.ZIndex = 32
+	slot.Parent = btn.Parent
+	local edge = Instance.new("Frame")
+	edge.Size = UDim2.new(1, 0, 1, -DEPTH)
+	edge.Position = UDim2.fromOffset(0, DEPTH)
+	edge.BackgroundColor3 = edgeColor
+	edge.BorderSizePixel = 0
+	edge.ZIndex = 32
+	edge.Parent = slot
+	corner(edge, radius)
+	btn.Size = UDim2.new(1, 0, 1, -DEPTH)
+	btn.Position = UDim2.fromOffset(0, 0)
+	btn.ZIndex = 33
+	btn.Parent = slot
+	corner(btn, radius)
+	local g = Instance.new("UIGradient")
+	g.Rotation = 90
+	g.Color = ColorSequence.new(topC, botC)
+	g.Parent = btn
+	local function press(down) btn.Position = UDim2.fromOffset(0, down and DEPTH or 0) end
+	btn.MouseButton1Down:Connect(function() press(true) end)
+	btn.MouseButton1Up:Connect(function() press(false) end)
+	btn.MouseLeave:Connect(function() press(false) end)
+	btn.Activated:Connect(function() task.delay(0.08, function() press(false) end) end)
+	return slot
+end
+
+-- armes permanentes de la streak (lues dans StreakRewardsConfig : suivent tes changements)
+local function streakGuns()
+	local out = {}
+	local m = RS:FindFirstChild("StreakRewardsConfig")
+	local ok, C = pcall(function() return m and require(m) end)
+	if ok and type(C) == "table" and type(C.Rewards) == "table" then
+		for day, r in pairs(C.Rewards) do
+			if type(day) == "number" and type(r) == "table" and r.type == "perm" and r.kind == "gun" then
+				local name = tostring(r.label or r.toolName or "?"):gsub("%s*%(Permanent%)", "")
+				table.insert(out, { day = day, name = name })
+			end
+		end
+	end
+	table.sort(out, function(a, b) return a.day < b.day end)
+	return out
+end
+
+local function myKills()
+	local ls = LP:FindFirstChild("leaderstats")
+	local k = ls and ls:FindFirstChild("Kills")
+	if k and (k:IsA("IntValue") or k:IsA("NumberValue")) then return k.Value end
+	return tonumber(LP:GetAttribute("TotalKills") or LP:GetAttribute("Kills")) or 0
+end
+
+local lastBoard, lastBoardAt = nil, -math.huge
+local function fetchBoard()
+	if lastBoard and os.clock() - lastBoardAt < 30 then return lastBoard end
+	local f = RS:FindFirstChild("GetKillLeaderboard")
+	if not (f and f:IsA("RemoteFunction")) then return nil end
+	local ok, data = pcall(function() return f:InvokeServer() end)
+	if ok and type(data) == "table" then
+		lastBoard, lastBoardAt = data, os.clock()
+		return data
+	end
+	return nil
+end
+
+local function buildUI()
+	local PW, PH = 470, 352
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "KillTopShowcaseUI"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 15
+	gui.Enabled = false
+	gui.Parent = LP:WaitForChild("PlayerGui")
+
+	local overlay = Instance.new("TextButton")
+	overlay.Size = UDim2.fromScale(1, 1)
+	overlay.BackgroundColor3 = Color3.new(0, 0, 0)
+	overlay.BackgroundTransparency = 0.5
+	overlay.Text = ""
+	overlay.AutoButtonColor = false
+	overlay.ZIndex = 20
+	overlay.Parent = gui
+
+	local panel = Instance.new("Frame")
+	panel.Size = UDim2.fromOffset(PW, PH)
+	panel.AnchorPoint = Vector2.new(0.5, 0.5)
+	panel.Position = UDim2.fromScale(0.5, 0.5)
+	panel.BackgroundColor3 = Color3.fromRGB(9, 11, 16)
+	panel.BackgroundTransparency = 0.3
+	panel.Active = true
+	panel.ZIndex = 30
+	panel.Parent = gui
+	corner(panel, 12)
+	local scale = Instance.new("UIScale"); scale.Parent = panel
+	local function fit()
+		local cam = Workspace.CurrentCamera
+		local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+		scale.Scale = math.min(1, (vp.X - 20) / PW, (vp.Y - 20) / PH)
+	end
+	fit()
+
+	-- titre + sous-titre + X rouge
+	label(panel, { Text = CFG.Title, TextSize = 26, Position = UDim2.fromOffset(18, 6), Size = UDim2.new(1, -90, 0, 34) })
+	label(panel, { Text = "🏆 TOP KILLS REWARD", TextSize = 13, TextColor3 = CFG.Gold,
+		Position = UDim2.fromOffset(19, 36), Size = UDim2.new(1, -90, 0, 16) })
+	local xBtn = Instance.new("TextButton")
+	xBtn.Text = ""
+	xBtn.AutoButtonColor = false
+	xBtn.BackgroundColor3 = Color3.new(1, 1, 1)
+	xBtn.BorderSizePixel = 0
+	xBtn.Parent = panel
+	label(xBtn, { Text = "X", TextSize = 22, Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
+	local xSlot = make3D(xBtn, Color3.fromRGB(105, 12, 22), Color3.fromRGB(245, 70, 65), Color3.fromRGB(180, 25, 35), 10)
+	xSlot.AnchorPoint = Vector2.new(1, 0)
+	xSlot.Position = UDim2.new(1, -12, 0, 8)
+	xSlot.Size = UDim2.fromOffset(44, 46)
+
+	-- carte principale : l'arme qui tourne + comment la débloquer
+	local main = card(panel, { Position = UDim2.fromOffset(14, 64), Size = UDim2.new(1, -28, 0, 170) })
+	local vpf = Instance.new("ViewportFrame")
+	vpf.Position = UDim2.fromOffset(8, 10)
+	vpf.Size = UDim2.fromOffset(150, 150)
+	vpf.BackgroundColor3 = Color3.fromRGB(255, 200, 70)
+	vpf.BackgroundTransparency = 0.92
+	vpf.Ambient = Color3.fromRGB(190, 190, 190)
+	vpf.LightColor = Color3.new(1, 1, 1)
+	vpf.LightDirection = Vector3.new(-1, -1, -1)
+	vpf.ZIndex = 33
+	vpf.Parent = main
+	corner(vpf, 10)
+	local vStroke = Instance.new("UIStroke"); vStroke.Color = CFG.Gold; vStroke.Transparency = 0.55; vStroke.Thickness = 1.5; vStroke.Parent = vpf
+	local vCam = Instance.new("Camera")
+	vCam.FieldOfView = 40
+	vCam.Parent = vpf
+	vpf.CurrentCamera = vCam
+	local vModel = GUN:Clone()
+	vModel.Parent = vpf
+	local vParts, vRel = {}, {}
+	for _, p in ipairs(vModel:GetDescendants()) do
+		if p:IsA("BasePart") then table.insert(vParts, p); table.insert(vRel, p.CFrame) end
+	end
+	local L = tonumber(GUN:GetAttribute("Length")) or 4
+	vCam.CFrame = CFrame.lookAt(Vector3.new(0, L * 0.5, L * 1.45), Vector3.zero)
+
+	local TX = 172
+	section(main, "HOW TO UNLOCK", 8, TX, 262)
+	label(main, {
+		Text = "Be in the <font color=\"#FFC846\">TOP " .. CFG.TopSize .. "</font> of the Kill Leaderboard.\n\n"
+			.. "While you stay in the top, you get the Mk47 Mutant in <b>every 1v1 fight</b>.\n\n"
+			.. "Drop out of the top and you lose it.",
+		RichText = true, TextSize = 14, TextWrapped = true, TextColor3 = Color3.fromRGB(215, 218, 226),
+		TextYAlignment = Enum.TextYAlignment.Top,
+		Position = UDim2.fromOffset(TX, 36), Size = UDim2.new(1, -(TX + 10), 1, -44) })
+
+	-- ton rang (lu dans le classement affiché)
+	local stCard = card(panel, { Position = UDim2.fromOffset(14, 244), Size = UDim2.new(1, -28, 0, 42) })
+	local stLbl = label(stCard, { Text = "⏳ Checking your rank…", TextSize = 15, TextXAlignment = Enum.TextXAlignment.Center,
+		Size = UDim2.new(1, -16, 1, 0), Position = UDim2.fromOffset(8, 0), TextWrapped = true })
+
+	-- en petit, discret : la streak donne aussi des armes
+	local foot = label(panel, { Text = "", TextSize = 12, TextWrapped = true, TextColor3 = Color3.fromRGB(150, 154, 164),
+		TextTransparency = 0.1, TextXAlignment = Enum.TextXAlignment.Center, RichText = true,
+		Position = UDim2.fromOffset(20, 294), Size = UDim2.new(1, -40, 0, 46) })
+
+	local spinConn = nil
+	local function close()
+		gui.Enabled = false
+		if spinConn then spinConn:Disconnect(); spinConn = nil end
+	end
+	xBtn.Activated:Connect(close)
+	overlay.Activated:Connect(close)
+
+	local reqId = 0
+	local function open()
+		fit()
+		gui.Enabled = true
+		-- texte de la streak (à chaque ouverture : suit StreakRewardsConfig)
+		local sg = streakGuns()
+		if #sg > 0 then
+			local parts = {}
+			for _, g in ipairs(sg) do table.insert(parts, string.format("%s (day %d)", g.name, g.day)) end
+			foot.Text = string.format("Psst… your Daily Streak can also give you %s <b>forever</b>: %s.",
+				#sg == 1 and "a weapon" or (#sg .. " weapons"), table.concat(parts, " · "))
+		else
+			foot.Text = ""
+		end
+		-- petite entrée en douceur
+		scale.Scale = scale.Scale * 0.92
+		TweenService:Create(scale, TweenInfo.new(0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+			{ Scale = scale.Scale / 0.92 }):Play()
+		-- l'arme tourne seulement pendant que la fenêtre est ouverte
+		if spinConn then spinConn:Disconnect() end
+		spinConn = RunService.RenderStepped:Connect(function()
+			local rot = CFrame.Angles(0, os.clock() * math.rad(50), 0) * CFrame.Angles(math.rad(18), 0, 0)
+			for i, p in ipairs(vParts) do p.CFrame = rot * vRel[i] end
+		end)
+		-- rang
+		stLbl.Text = "⏳ Checking your rank…"
+		stLbl.TextColor3 = Color3.new(1, 1, 1)
+		reqId += 1
+		local my = reqId
+		task.spawn(function()
+			local data = fetchBoard()
+			if my ~= reqId then return end
+			if not data then
+				stLbl.Text = "Leaderboard not loaded yet, try again in a moment."
+				stLbl.TextColor3 = Color3.fromRGB(205, 208, 216)
+				return
+			end
+			for _, e in ipairs(data) do
+				if e.userId == LP.UserId then
+					stLbl.Text = string.format("✅ You are #%d — the Mk47 is yours in 1v1!", e.rank or 0)
+					stLbl.TextColor3 = Color3.fromRGB(120, 235, 150)
+					return
+				end
+			end
+			stLbl.TextColor3 = Color3.fromRGB(255, 190, 60)
+			local last = data[#data]
+			if #data >= CFG.TopSize and last and tonumber(last.kills) then
+				local need = math.max(1, (tonumber(last.kills) or 0) - myKills() + 1)
+				stLbl.Text = string.format("You are not in the top %d yet: about %d more kills to get in!", CFG.TopSize, need)
+			else
+				stLbl.Text = "You are not in the top yet: get kills in 1v1 fights to get in!"
+			end
+		end)
+	end
+	return { open = open, close = close }
+end
+
+-- ════════════════════════════════════════════════════════════════════
+-- 🔫 LE PRÉSENTOIR (un par panneau)
+-- ════════════════════════════════════════════════════════════════════
+local shows = {}   -- [board] = { parts, rel, center, k, emitters, folder }
+
+local function faceOf(board)
+	local sg = board:FindFirstChildOfClass("SurfaceGui")
+	return sg and sg.Face or Enum.NormalId.Front
+end
+
+local function makePart(props)
+	local p = Instance.new("Part")
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CanTouch = false
+	p.CastShadow = false
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	for k, v in pairs(props) do p[k] = v end
+	return p
+end
+
+local function build(board)
+	if shows[board] then return end
+	local face = faceOf(board)
+	local n = board.CFrame:VectorToWorldSpace(Vector3.FromNormalId(face))
+	n = Vector3.new(n.X, 0, n.Z)
+	if n.Magnitude < 0.2 then return end   -- écran tourné vers le haut / le bas : on ne sait pas où est « devant »
+	n = n.Unit
+	local width = (face == Enum.NormalId.Front or face == Enum.NormalId.Back) and board.Size.X or board.Size.Z
+	local thick = (face == Enum.NormalId.Front or face == Enum.NormalId.Back) and board.Size.Z or board.Size.X
+	local k = math.clamp(width / 13.06, 0.5, 2)
+
+	local holder = board.Parent or board
+	-- le sol devant le panneau
+	local base = board.Position + n * (thick / 2 + CFG.Front * k)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local ignore = { holder }
+	for _, pl in ipairs(Players:GetPlayers()) do if pl.Character then table.insert(ignore, pl.Character) end end
+	params.FilterDescendantsInstances = ignore
+	local hit = Workspace:Raycast(base, Vector3.new(0, -120, 0), params)
+	local groundY = hit and hit.Position.Y or (board.Position.Y - board.Size.Y / 2)
+	local center = Vector3.new(base.X, groundY + CFG.Height * k, base.Z)
+
+	local folder = Instance.new("Model")
+	folder.Name = "KillTopShowcase"
+
+	-- l'arme (copie locale, mise à l'échelle)
+	local gun = GUN:Clone()
+	local f = (CFG.Length * k) / math.max(0.5, tonumber(GUN:GetAttribute("Length")) or 4)
+	local parts, rel = {}, {}
+	for _, p in ipairs(gun:GetDescendants()) do
+		if p:IsA("BasePart") then
+			local r = p.CFrame
+			p.Size = p.Size * f
+			local sm = p:FindFirstChildOfClass("SpecialMesh")
+			if sm then sm.Scale = sm.Scale * f end
+			p.Anchored = true
+			p.CanCollide = false
+			p.CanQuery = false
+			p.CanTouch = false
+			table.insert(parts, p)
+			table.insert(rel, CFrame.new(r.Position * f) * r.Rotation)
+		end
+	end
+	gun.Parent = folder
+
+	-- socle lumineux + particules qui sortent du sol
+	local ground = Vector3.new(center.X, groundY, center.Z)
+	local disk = makePart({ Name = "Glow", Shape = Enum.PartType.Cylinder, Material = Enum.Material.Neon,
+		Color = CFG.Gold, Transparency = 0.7, Size = Vector3.new(0.12, 5.5 * k, 5.5 * k),
+		CFrame = CFrame.new(ground + Vector3.new(0, 0.07, 0)) * CFrame.Angles(0, 0, math.rad(90)) })
+	disk.Parent = folder
+	local emitPart = makePart({ Name = "Particles", Transparency = 1, Size = Vector3.new(4.5 * k, 0.2, 4.5 * k),
+		CFrame = CFrame.new(ground + Vector3.new(0, 0.15, 0)) })
+	emitPart.Parent = folder
+	local sparks = Instance.new("ParticleEmitter")
+	sparks.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	sparks.EmissionDirection = Enum.NormalId.Top
+	sparks.Rate = 16
+	sparks.Lifetime = NumberRange.new(1.4, 2.4)
+	sparks.Speed = NumberRange.new(2.5 * k, 5 * k)
+	sparks.SpreadAngle = Vector2.new(8, 8)
+	sparks.Acceleration = Vector3.new(0, 1, 0)
+	sparks.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35 * k), NumberSequenceKeypoint.new(1, 0) })
+	sparks.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(1, 1) })
+	sparks.LightEmission = 1
+	sparks.Color = ColorSequence.new(CFG.Gold, Color3.fromRGB(255, 250, 220))
+	sparks.Parent = emitPart
+	local glow = Instance.new("ParticleEmitter")
+	glow.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	glow.EmissionDirection = Enum.NormalId.Top
+	glow.Rate = 6
+	glow.Lifetime = NumberRange.new(2, 3)
+	glow.Speed = NumberRange.new(1 * k, 2 * k)
+	glow.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.9 * k), NumberSequenceKeypoint.new(0.5, 0.6 * k), NumberSequenceKeypoint.new(1, 0) })
+	glow.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.6), NumberSequenceKeypoint.new(1, 1) })
+	glow.LightEmission = 1
+	glow.Color = ColorSequence.new(Color3.fromRGB(255, 170, 40))
+	glow.Parent = emitPart
+
+	-- point fixe : lumière, prompt et étiquette
+	local anchor = makePart({ Name = "Anchor", Transparency = 1, Size = Vector3.new(1, 1, 1), CFrame = CFrame.new(center) })
+	anchor.Parent = folder
+	local light = Instance.new("PointLight")
+	light.Color = CFG.Gold
+	light.Brightness = 1.2
+	light.Range = 10 * k
+	light.Parent = anchor
+	local bb = Instance.new("BillboardGui")
+	bb.Size = UDim2.fromOffset(220, 46)
+	bb.StudsOffset = Vector3.new(0, 2.3 * k, 0)
+	bb.MaxDistance = 70
+	bb.LightInfluence = 0
+	bb.Parent = anchor
+	label(bb, { Text = "🏆 TOP " .. CFG.TopSize .. " KILLS REWARD", TextSize = 14, TextColor3 = CFG.Gold,
+		TextXAlignment = Enum.TextXAlignment.Center, TextStrokeTransparency = 0.4, Size = UDim2.new(1, 0, 0, 18), ZIndex = 1 })
+	label(bb, { Text = CFG.Title, TextSize = 20, TextXAlignment = Enum.TextXAlignment.Center, TextStrokeTransparency = 0.4,
+		Position = UDim2.fromOffset(0, 18), Size = UDim2.new(1, 0, 0, 26), ZIndex = 1 })
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = "How to unlock"
+	prompt.ObjectText = "Mk47 Mutant"
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = math.max(9, 10 * k)
+	prompt.RequiresLineOfSight = false
+	prompt.KeyboardKeyCode = Enum.KeyCode.E
+	prompt.Parent = anchor
+	prompt.Triggered:Connect(function()
+		if not ui then ui = buildUI() end
+		ui.open()
+	end)
+
+	folder.Parent = holder
+	shows[board] = { parts = parts, rel = rel, center = center, k = k, emitters = { sparks, glow }, folder = folder, on = true }
+	board.AncestryChanged:Connect(function(_, parent)
+		if parent == nil or not board:IsDescendantOf(Workspace) then
+			local s = shows[board]
+			shows[board] = nil
+			if s and s.folder then s.folder:Destroy() end
+		end
+	end)
+end
+
+local function isBoard(d) return d:IsA("BasePart") and CFG.BoardNames[d.Name] == true end
+
+-- animation : seulement près de la caméra (une seule boucle pour tous les présentoirs)
+local tmp = {}
+RunService.Heartbeat:Connect(function()
+	if next(shows) == nil then return end
+	local cam = Workspace.CurrentCamera
+	local cpos = cam and cam.CFrame.Position or Vector3.zero
+	local t = os.clock()
+	for board, s in pairs(shows) do
+		local near = (s.center - cpos).Magnitude < CFG.AnimDist
+		if near ~= s.on then
+			s.on = near
+			for _, e in ipairs(s.emitters) do e.Enabled = near end
+		end
+		if near then
+			local cf = CFrame.new(s.center + Vector3.new(0, math.sin(t * CFG.FloatSpeed) * CFG.FloatAmp * s.k, 0))
+				* CFrame.Angles(0, t * math.rad(CFG.SpinSpeed), 0) * CFrame.Angles(math.rad(CFG.Tilt), 0, 0)
+			table.clear(tmp)
+			for i, r in ipairs(s.rel) do tmp[i] = cf * r end
+			Workspace:BulkMoveTo(s.parts, tmp, Enum.BulkMoveMode.FireCFrameChanged)
+		end
+	end
+end)
+
+-- panneaux déjà là + maps chargées plus tard
+task.spawn(function()
+	task.wait(1)
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if isBoard(d) then task.spawn(build, d) end
+	end
+end)
+Workspace.DescendantAdded:Connect(function(d)
+	if isBoard(d) then
+		task.wait(0.5)   -- le reste de la map arrive en même temps (sol pour le rayon)
+		if d.Parent then build(d) end
+	end
+end)]=] },
+	},
+	hook = (function()
+-- 🏆 [KillTopShowcase v1] fabrique le MODÈLE D'AFFICHAGE du Mk47 (que de l'image : aucun script,
+-- aucune soudure, aucun son), à partir de l'arme déjà fabriquée par NewGunsAnim (v116) :
+--   ServerStorage ▸ NewGuns ▸ Mk47 mutant  →  ReplicatedStorage ▸ KillTopShowcase ▸ Mk47 mutant
+-- Le client le copie devant chaque panneau des kills (LocalScript « KillTopShowcase »).
+local SS = game:GetService("ServerStorage")
+local RS = game:GetService("ReplicatedStorage")
+local ID = "KillTopShowcase"
+local FOLDER = "KillTopShowcase"
+local GUN = "Mk47 mutant"
+local KEEP = { SpecialMesh = true, SurfaceAppearance = true, Decal = true, Texture = true }
+
+local function gunTool()
+	local f = SS:FindFirstChild("NewGuns")
+	local t = f and f:FindFirstChild(GUN)
+	return (t and t:IsA("Tool")) and t or nil
+end
+
+local H = {}
+function H.precheck(reverse)
+	if reverse then return nil end
+	if not gunTool() then
+		return "ServerStorage ▸ NewGuns ▸ « " .. GUN .. " » introuvable.\n"
+			.. "   Installe d'abord la v116 (3 armes animées) :\n"
+			.. "   require(game.ServerStorage.INSTALLERS_v116.NewGunsAnim)()\n"
+			.. "   puis relance cette commande. Rien n'a été modifié."
+	end
+	return nil
+end
+
+function H.prepare(reverse)
+	local f = RS:FindFirstChild(FOLDER)
+	local mine = f ~= nil and f:GetAttribute("InstalledBy") == ID
+	if reverse then return { installed = mine, lines = {} } end
+	if f and not mine then
+		return { err = "ReplicatedStorage ▸ " .. FOLDER .. " existe déjà et n'a pas été créé par cet installeur. Renomme-le, puis relance." }
+	end
+	if mine then return { installed = true, lines = { "🏆 modèle d'affichage déjà fabriqué (ReplicatedStorage ▸ " .. FOLDER .. ")" } } end
+	return { lines = { "🏆 fabriquera le modèle d'affichage du Mk47 → ReplicatedStorage ▸ " .. FOLDER .. " ▸ " .. GUN
+		.. " (copie des pièces visibles seulement)" } }
+end
+
+function H.apply()
+	local out = {}
+	local ok, err = pcall(function()
+		local tool = assert(gunTool(), "arme introuvable")
+		local parts = {}
+		for _, d in ipairs(tool:GetDescendants()) do
+			if d:IsA("BasePart") and d.Transparency < 1 and d.Name ~= "Handle" and d.Name ~= "Flash" then
+				table.insert(parts, d)
+			end
+		end
+		assert(#parts > 0, "aucune pièce visible dans l'arme")
+		-- boîte englobante dans le repère de l'arme (canon vers -Z, haut = +Y)
+		local mn = Vector3.new(math.huge, math.huge, math.huge)
+		local mx = -mn
+		for _, p in ipairs(parts) do
+			local cf, s = p.CFrame, p.Size / 2
+			for _, sx in ipairs({ -1, 1 }) do
+				for _, sy in ipairs({ -1, 1 }) do
+					for _, sz in ipairs({ -1, 1 }) do
+						local w = cf * Vector3.new(sx * s.X, sy * s.Y, sz * s.Z)
+						mn = Vector3.new(math.min(mn.X, w.X), math.min(mn.Y, w.Y), math.min(mn.Z, w.Z))
+						mx = Vector3.new(math.max(mx.X, w.X), math.max(mx.Y, w.Y), math.max(mx.Z, w.Z))
+					end
+				end
+			end
+		end
+		local center = (mn + mx) / 2
+		local model = Instance.new("Model")
+		model.Name = GUN
+		for _, p in ipairs(parts) do
+			local c = p:Clone()
+			for _, ch in ipairs(c:GetChildren()) do
+				if not KEEP[ch.ClassName] then ch:Destroy() end
+			end
+			c.CFrame = p.CFrame - center   -- centré sur l'origine
+			c.Anchored = true
+			c.CanCollide = false
+			c.CanQuery = false
+			c.CanTouch = false
+			c.Massless = true
+			c.Parent = model
+		end
+		local size = mx - mn
+		model:SetAttribute("Length", size.Z)
+		model:SetAttribute("Width", size.X)
+		model:SetAttribute("Height", size.Y)
+		local folder = Instance.new("Folder")
+		folder.Name = FOLDER
+		folder:SetAttribute("InstalledBy", ID)
+		folder:SetAttribute("Info", "Modèle d'affichage du Mk47 (présentoirs devant les classements des kills). Sans script.")
+		model.Parent = folder
+		folder.Parent = RS
+		table.insert(out, string.format("[OK] modèle d'affichage : %d pièce(s), longueur %.2f studs", #parts, size.Z))
+	end)
+	if not ok then table.insert(out, "[ERREUR] modèle d'affichage : " .. tostring(err)) end
+	table.insert(out, 1, "🏆 RÉSUMÉ : présentoir du Mk47 " .. (ok and "OK" or "ERREUR"))
+	return out
+end
+
+function H.revert()
+	local out = {}
+	local f = RS:FindFirstChild(FOLDER)
+	if f and f:GetAttribute("InstalledBy") == ID then
+		f.Parent = nil
+		table.insert(out, "🗑️ retiré : ReplicatedStorage ▸ " .. FOLDER .. " (Ctrl+Z pour annuler)")
+	end
+	return out
+end
+
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>
