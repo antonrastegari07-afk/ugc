@@ -1,0 +1,12 @@
+{
+  "id": "Fixes119",
+  "title": "🏆 Présentoir Mk47 : contour noir allumé seulement de près (économie GPU, surtout mobile)",
+  "version": 1,
+  "marker": "[Fixes119]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/ww3/x",
+  "bundle": "v119",
+  "targets": [
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "KillTopShowcase"], "class": "LocalScript", "edits": ["H1", "H2", "H3"] }
+  ],
+  "creates": []
+}
