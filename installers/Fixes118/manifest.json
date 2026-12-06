@@ -1,0 +1,13 @@
+{
+  "id": "Fixes118",
+  "title": "❄️ Flocons qui s'empilent en tournant (vrai fix) · 🏆 présentoir Mk47 : arme plus grosse + contour noir, rond plus petit, texte plus gros et plus haut, plus loin du panneau",
+  "version": 1,
+  "marker": "[Fixes118]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/ww2/x",
+  "bundle": "v118",
+  "targets": [
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "PersonalEffects"], "class": "LocalScript", "edits": ["P1", "P2"] },
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "KillTopShowcase"], "class": "LocalScript", "edits": ["M1", "M2", "M3", "M4", "M5", "M6"] }
+  ],
+  "creates": []
+}
