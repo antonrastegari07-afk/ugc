@@ -1,0 +1,20 @@
+{
+  "id": "NewGuns",
+  "title": "🔫 129 nouvelles armes (animations par type, visée par viseur, rafale, munitions vérifiées serveur) + 4 armes de streak POUR TOUJOURS + Regen Coil serveur",
+  "version": 1,
+  "marker": "[NewGuns v1]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted21",
+  "bundle": "v113",
+  "targets": [
+    {"path": ["ReplicatedStorage", "WeaponSystem", "WeaponController"], "class": "ModuleScript", "edits": ["W1", "W2"]},
+    {"path": ["ReplicatedStorage", "WeaponSystem", "WeaponServer"], "class": "ModuleScript", "edits": ["S1", "S2", "S3", "S4"]},
+    {"path": ["ReplicatedStorage", "AnimLive"], "class": "ModuleScript", "edits": ["A1"]},
+    {"path": ["ReplicatedStorage", "StreakRewardsConfig"], "class": "ModuleScript", "edits": ["C1"]},
+    {"path": ["ServerScriptService", "Streak system (+rewards)"], "class": "Script", "edits": ["K1", "K2", "K3", "K6", "K4", "K5"]},
+    {"path": ["ServerScriptService", "tp1v1 new gestion"], "class": "Script", "edits": ["T1"]}
+  ],
+  "creates": [
+    {"parent": ["ReplicatedStorage", "WeaponSystem"], "name": "GunTypes", "class": "ModuleScript", "file": "GunTypes.lua"}
+  ],
+  "hook": "generator.hook.lua"
+}

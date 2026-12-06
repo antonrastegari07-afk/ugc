@@ -1,0 +1,2044 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v113</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">NewGuns</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🔫 129 nouvelles armes (animations par type, visée par viseur, rafale, munitions vérifiées serveur) + 4 armes de streak POUR TOUJOURS + Regen Coil serveur  —  installeur v113
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v113.NewGuns)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v113.NewGuns)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v113.NewGuns)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "NewGuns", title = "🔫 129 nouvelles armes (animations par type, visée par viseur, rafale, munitions vérifiées serveur) + 4 armes de streak POUR TOUJOURS + Regen Coil serveur",
+	version = 1, marker = "[NewGuns v1]",
+	targets = {
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- W1
+				find = [=[
+		local function stopBurst()
+			return not Extra.holdFire()
+				or not (LeftButtonDown or AutoShooting)
+				or AmmoInClip <= 0 or Reloading or Extra.wallStop()   -- [Combat C6d]
+				or not MyHumanoid or MyHumanoid.Health <= 0
+		end
+		repeat
+			fireOneVolley()
+			NextAllowedShot = os.clock() + cfg.FireRate   -- 🆕 verrouille jusqu'au prochain tir autorisé
+			if stopBurst() then break end
+			nextShot += cfg.FireRate
+			if nextShot < os.clock() - cfg.FireRate then nextShot = os.clock() end
+			-- on sort de l'attente dès que le bouton est relâché
+			repeat RunService.Heartbeat:Wait()
+			until os.clock() >= nextShot or not (LeftButtonDown or AutoShooting)
+			if stopBurst() then break end   -- 🩹 relâché pendant l'attente → pas de 2e coup
+		until false]=],
+				replace = [=[
+		-- [NewGuns v1] 🔫 RAFALE (FireMode = "Burst") : un clic = BurstCount coups, même si on relâche
+		--    le bouton ; puis une petite pause (BurstDelay) avant la rafale suivante.
+		local burstLeft = (cfg.FireMode == "Burst") and math.max(1, math.floor(cfg.BurstCount or 3)) or nil
+		local function stopBurst()
+			if burstLeft then
+				return burstLeft <= 0 or AmmoInClip <= 0 or Reloading or Extra.wallStop()
+					or not MyHumanoid or MyHumanoid.Health <= 0 or tool.Parent ~= MyCharacter
+			end
+			return not Extra.holdFire()
+				or not (LeftButtonDown or AutoShooting)
+				or AmmoInClip <= 0 or Reloading or Extra.wallStop()   -- [Combat C6d]
+				or not MyHumanoid or MyHumanoid.Health <= 0
+		end
+		repeat
+			fireOneVolley()
+			NextAllowedShot = os.clock() + cfg.FireRate   -- 🆕 verrouille jusqu'au prochain tir autorisé
+			if burstLeft then
+				burstLeft -= 1
+				if burstLeft <= 0 then NextAllowedShot = os.clock() + math.max(cfg.FireRate, cfg.BurstDelay or 0.3) end
+			end
+			if stopBurst() then break end
+			nextShot += cfg.FireRate
+			if nextShot < os.clock() - cfg.FireRate then nextShot = os.clock() end
+			-- on sort de l'attente dès que le bouton est relâché (sauf pendant une rafale)
+			repeat RunService.Heartbeat:Wait()
+			until os.clock() >= nextShot or (not burstLeft and not (LeftButtonDown or AutoShooting))
+			if stopBurst() then break end   -- 🩹 relâché pendant l'attente → pas de 2e coup
+		until false]=],
+			},
+			{ -- W2
+				find = [=[
+		if AmmoInClip == cfg.ClipSize or SpareAmmo <= 0 then return end
+		Reloading = true
+		Extra.reloadAimAt, Extra.chamberAimAt = nil, nil]=],
+				replace = [=[
+		if AmmoInClip == cfg.ClipSize or SpareAmmo <= 0 then return end
+		Reloading = true
+		if cfg.ServerAmmo then pcall(function() Receiver:FireServer("ReloadStart") end) end   -- [NewGuns v1] le serveur compte les balles
+		Extra.reloadAimAt, Extra.chamberAimAt = nil, nil]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponServer" }, class = "ModuleScript", edits = {
+			{ -- S1
+				find = [=[
+	local isExplosive = listHas(CombatSettings.HitValidation and CombatSettings.HitValidation.ExplosiveWeapons, tool.Name)]=],
+				replace = [=[
+	local isExplosive = listHas(CombatSettings.HitValidation and CombatSettings.HitValidation.ExplosiveWeapons, tool.Name)
+		or cfg.Explosive == true   -- [NewGuns v1] lance-roquette des nouvelles armes (comme le RPG)]=],
+			},
+			{ -- S2
+				find = [=[
+	Receiver.OnServerEvent:Connect(function(player, action, ...)]=],
+				replace = [=[
+	-- ════════════════════════════════════════════════════════
+	-- [NewGuns v1] 🔒 MUNITIONS VÉRIFIÉES PAR LE SERVEUR
+	-- Seulement les armes qui donnent cfg.ServerAmmo (les nouvelles armes de
+	-- ServerStorage ▸ NewGuns). Tes anciennes armes ne changent pas.
+	--   • chaque tir (« Flash ») coûte 1 balle au chargeur du serveur ;
+	--   • chaque dégât doit venir d'un vrai tir récent (crédit de tir) ;
+	--   • le rechargement doit être annoncé (« ReloadStart ») et durer assez.
+	-- Marge large (lag) : un joueur normal n'est jamais bloqué, un tricheur
+	-- ne peut ni tirer sans fin ni envoyer des dégâts sans tirer.
+	-- ════════════════════════════════════════════════════════
+	local SA = (type(cfg.ServerAmmo) == "table" and not isExplosive) and cfg.ServerAmmo or nil
+	local ammo = nil
+	if SA then
+		ammo = {
+			size = math.max(1, math.floor(tonumber(SA.ClipSize) or 1)),
+			clip = math.max(1, math.floor(tonumber(SA.ClipSize) or 1)),
+			spare = math.max(0, math.floor(tonumber(SA.SpareAmmo) or 0)),
+			credit = 0, lastV = nil, vHits = 0, reloadAt = nil, lastShotAt = -10,
+		}
+	end
+	local function ammoSettle()
+		if not ammo or not ammo.reloadAt then return end
+		local el = os.clock() - ammo.reloadAt
+		if SA.Style == "Shell" then
+			-- cartouche par cartouche : ce qui a eu le temps d'entrer (marge 40 %)
+			local per = math.max(0.05, (tonumber(SA.TimePerShell) or 0.5) * 0.6)
+			local n = math.min(math.floor(el / per), ammo.size - ammo.clip, ammo.spare)
+			if n > 0 then ammo.clip += n; ammo.spare -= n end
+			ammo.reloadAt = nil
+		elseif el >= math.max(0.1, (tonumber(SA.ReloadTime) or 1) * 0.7) then
+			local n = math.min(ammo.size - ammo.clip, ammo.spare)
+			if n > 0 then ammo.clip += n; ammo.spare -= n end
+			ammo.reloadAt = nil
+		end
+		-- (chargeur : trop tôt → on garde le rechargement en cours, il comptera dès que le temps est passé)
+	end
+
+	Receiver.OnServerEvent:Connect(function(player, action, ...)]=],
+			},
+			{ -- S3
+				find = [=[
+		elseif action == "Flash" then
+			if not budgetOk(player.UserId, "fx", maxHitsPerSec + 10) then return end]=],
+				replace = [=[
+		elseif action == "ReloadStart" then   -- [NewGuns v1]
+			if not ammo then return end
+			if not budgetOk(player.UserId, "rld", 4) then return end
+			ammoSettle()
+			ammo.reloadAt = os.clock()
+
+		elseif action == "Flash" then
+			if not budgetOk(player.UserId, "fx", maxHitsPerSec + 10) then return end
+			if data[1] and ammo then   -- [NewGuns v1] 1 tir = 1 balle
+				ammoSettle()
+				if ammo.clip <= 0 then return end   -- plus de balles côté serveur : tir ni montré ni compté
+				ammo.clip -= 1
+				local nowA = os.clock()
+				if nowA - ammo.lastShotAt > 1.5 then ammo.credit = 0 end
+				ammo.credit = math.min(ammo.credit + 1, 3)
+				ammo.lastShotAt = nowA
+			end]=],
+			},
+			{ -- S4
+				find = [=[
+			local info = (type(data[6]) == "table") and data[6] or nil]=],
+				replace = [=[
+			local info = (type(data[6]) == "table") and data[6] or nil
+			if ammo then   -- [NewGuns v1] le dégât doit venir d'un vrai tir récent
+				local nowA = os.clock()
+				if info and info.v ~= nil then
+					if info.v == ammo.lastV then
+						ammo.vHits += 1
+						if ammo.vHits > math.max(1, cfg.Pellets or 1) + 2 then return end
+					elseif ammo.credit > 0 and nowA - ammo.lastShotAt <= 1.5 then
+						ammo.credit -= 1
+						ammo.lastV, ammo.vHits = info.v, 1
+					else
+						return
+					end
+				elseif nowA - ammo.lastShotAt > 1 then
+					return
+				end
+			end]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "AnimLive" }, class = "ModuleScript", edits = {
+			{ -- A1
+				find = [=[
+		tool:SetAttribute("SightOn", nil)
+		for i = 1, 7 do tool:SetAttribute(SIGK[i], nil) end]=],
+				replace = [=[
+		-- [NewGuns v1] arme générée : rien de publié pour elle → on garde le repère
+		-- d'œil calculé à la fabrication (attribut texte SightDefault = "X,Y,Z,RX,RY,RZ,Back")
+		local def = tool:GetAttribute("SightDefault")
+		if type(def) == "string" and def ~= "" then
+			local i = 0
+			for v in string.gmatch(def, "[^,]+") do
+				i += 1
+				if i <= 7 then tool:SetAttribute(SIGK[i], tonumber(v) or ((i == 7) and 0.25 or 0)) end
+			end
+			tool:SetAttribute("SightOn", true)
+			return
+		end
+		tool:SetAttribute("SightOn", nil)
+		for i = 1, 7 do tool:SetAttribute(SIGK[i], nil) end]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "StreakRewardsConfig" }, class = "ModuleScript", edits = {
+			{ -- C1
+				find = [=[
+	[100] = { type = "perm", kind = "gun",  toolName = "Minigun",      image = "rbxassetid://132199729083079", label = "Minigun (Permanent)" },]=],
+				replace = [=[
+	[100] = { type = "perm", kind = "gun",  toolName = "Minigun",      image = "rbxassetid://132199729083079", label = "Minigun (Permanent)" },
+
+	-- 🔫 [NewGuns v1] NOUVELLES ARMES DÉBLOQUÉES POUR TOUJOURS (forever = true)
+	--    Une fois réclamées, elles restent au joueur même s'il perd sa streak (sauvegardées à part).
+	--    👉 Pour CHOISIR l'arme : remplace toolName par le nom EXACT d'une arme de ServerStorage ▸ NewGuns
+	--       (et change label + image). Pour changer le jour : change le numéro entre [ ].
+	--    ⚠️ Les images sont provisoires (icônes de tes armes actuelles) : mets ton icône à la place.
+	[30]  = { type = "perm", kind = "gun", forever = true, toolName = "MP5",           image = "rbxassetid://103303630616096", label = "MP5 (Forever)" },
+	[45]  = { type = "perm", kind = "gun", forever = true, toolName = "Spas 12",       image = "rbxassetid://93286076885365",  label = "Spas 12 (Forever)" },
+	[65]  = { type = "perm", kind = "gun", forever = true, toolName = "HK416",         image = "rbxassetid://103303630616096", label = "HK416 (Forever)" },
+	[80]  = { type = "perm", kind = "gun", forever = true, toolName = "Barrett M82A1", image = "rbxassetid://103303630616096", label = "Barrett M82A1 (Forever)" },]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "Streak system (+rewards)" }, class = "Script", edits = {
+			{ -- K1
+				find = [=[
+		claimedSet = {}, tempTools = {},]=],
+				replace = [=[
+		claimedSet = {}, tempTools = {}, unlocked = {},   -- [NewGuns v1] unlocked = débloqués POUR TOUJOURS]=],
+			},
+			{ -- K2
+				find = [=[
+		if type(d.tempTools) == "table" then]=],
+				replace = [=[
+		-- [NewGuns v1] objets débloqués POUR TOUJOURS ({ nom = "gun" / "gear" }) : jamais retirés,
+		-- même si la streak retombe à 0. Ancien joueur sans cette donnée → liste vide (rien de perdu).
+		if type(d.unlocked) == "table" then
+			for name, kind in pairs(d.unlocked) do
+				if type(name) == "string" and (kind == "gun" or kind == "gear") then rec.unlocked[name] = kind end
+			end
+		end
+		if type(d.tempTools) == "table" then]=],
+			},
+			{ -- K3
+				find = [=[
+		tempTools       = rec.tempTools or {},    -- { name = expiry }]=],
+				replace = [=[
+		tempTools       = rec.tempTools or {},    -- { name = expiry }
+		unlocked        = rec.unlocked or {},     -- [NewGuns v1] { name = "gun"/"gear" } débloqués pour toujours]=],
+			},
+			{ -- K6
+				find = [=[
+	if mx > 0 and rec.streak < mx then
+		rec.claimedSet = {}]=],
+				replace = [=[
+	if mx > 0 and rec.streak < mx then
+		-- [NewGuns v1] avant de remettre les claims à zéro : les armes « pour toujours » déjà
+		-- réclamées sont notées à part → le joueur les GARDE dans le nouveau cycle.
+		for day in pairs(rec.claimedSet) do
+			local r = Config.Rewards[day]
+			if r and r.type == "perm" and r.forever == true then
+				rec.unlocked = rec.unlocked or {}
+				rec.unlocked[r.toolName] = r.kind
+			end
+		end
+		rec.claimedSet = {}]=],
+			},
+			{ -- K4
+				find = [=[
+		if r.type == "perm" and r.kind == kind and rec.claimedSet[day] and s >= day then out[r.toolName] = true end
+	end
+	return out]=],
+				replace = [=[
+		if r.type == "perm" and r.kind == kind and rec.claimedSet[day] and (s >= day or r.forever == true) then out[r.toolName] = true end
+		-- [NewGuns v1] jour « pour toujours » réclamé → noté à part (survit au reset de la streak)
+		if r.type == "perm" and r.forever == true and rec.claimedSet[day] then
+			rec.unlocked = rec.unlocked or {}
+			rec.unlocked[r.toolName] = r.kind
+		end
+	end
+	-- [NewGuns v1] débloqués POUR TOUJOURS (sauvegardés à part : restent même si la streak repart à 0)
+	for name, k in pairs(rec.unlocked or {}) do
+		if k == kind then out[name] = true end
+	end
+	return out]=],
+			},
+			{ -- K5
+				find = [=[
+			granted = game:GetService("ServerStorage"):FindFirstChild(reward.toolName) ~= nil
+			if not granted then errCode = "missing_tool" end]=],
+				replace = [=[
+			local SSx = game:GetService("ServerStorage")
+			local ngx = SSx:FindFirstChild("NewGuns")   -- [NewGuns v1] les nouvelles armes sont rangées là
+			granted = SSx:FindFirstChild(reward.toolName) ~= nil
+				or (ngx ~= nil and ngx:FindFirstChild(reward.toolName) ~= nil)
+			if not granted then errCode = "missing_tool" end
+			if granted and reward.forever == true then   -- [NewGuns v1] débloqué POUR TOUJOURS (déjà à lui → rien ne change)
+				rec.unlocked = rec.unlocked or {}
+				rec.unlocked[reward.toolName] = reward.kind
+			end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "tp1v1 new gestion" }, class = "Script", edits = {
+			{ -- T1
+				find = [=[
+		local baseTool = ServerStorage:FindFirstChild(baseName)
+		if baseTool and baseTool:IsA("Tool") then return baseTool:Clone() end]=],
+				replace = [=[
+		local baseTool = ServerStorage:FindFirstChild(baseName)
+		if not baseTool then   -- [NewGuns v1] les nouvelles armes sont dans ServerStorage ▸ NewGuns
+			local ng = ServerStorage:FindFirstChild("NewGuns")
+			baseTool = ng and ng:FindFirstChild(baseName)
+		end
+		if baseTool and baseTool:IsA("Tool") then return baseTool:Clone() end]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "ReplicatedStorage", "WeaponSystem" }, name = "GunTypes", class = "ModuleScript",
+			source = [=[
+-- ============================================================
+-- GunTypes  (ModuleScript)
+-- Emplacement : ReplicatedStorage/WeaponSystem/GunTypes
+-- ============================================================
+-- UN cerveau par TYPE d'arme pour les guns du dossier ServerStorage/NewGuns.
+-- Chaque gun n'a qu'une petite ModuleScript « Stats » (dégâts, cadence,
+-- chargeur, viseur, sons). Tout le reste vient d'ici, par type :
+--   • la logique de tir (semi, auto, rafale, pompe + plombs, verrou)
+--   • les animations 1re ET 3e personne (sortie, armement, rechargement
+--     normal + à vide, inspection), reprises de TES armes réglées
+--     (AK47, Deagle, Magnum, AutoPistol, ShotGun, Sniper, RPG)
+--   • la visée par type de viseur (iron, red dot, holo, x2, x3, x4, sniper)
+--   • les sons (ceux de tes armes + ta banque ReplicatedStorage/WeaponSounds)
+-- Le tir passe toujours par ton WeaponController / WeaponServer : rien
+-- de parallèle. Tu changes une animation ici → tout le type suit.
+-- ============================================================
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local GunTypes = {}
+local id = CFrame.new()
+local rad = math.rad
+
+local function copy(t)
+	if type(t) ~= "table" then return t end
+	local o = {}
+	for k, v in pairs(t) do o[k] = copy(v) end
+	return o
+end
+local function merge(dst, src)
+	for k, v in pairs(src) do
+		if type(v) == "table" and type(dst[k]) == "table" and #v == 0 then merge(dst[k], v)
+		else dst[k] = copy(v) end
+	end
+	return dst
+end
+GunTypes.copy, GunTypes.merge = copy, merge
+
+-- ════════════════════════════════════════════════════════════
+-- 🎬 ANIMATIONS (poses par keyframes sur les bras, comme tes armes)
+-- ════════════════════════════════════════════════════════════
+-- Rechargement de fusil = celui de TON AK47 (le même que la Scar / l'AutoPistol)
+local RIFLE_KEYS = {
+	{ t = 0.00, r = id, l = id },
+	{ t = 0.05, ease = "out", r = CFrame.Angles(0, rad(6), rad(3)),
+		l = CFrame.new(0.08, -0.10, 0.05) * CFrame.Angles(rad(8), 0, 0) },
+	{ t = 0.16, ease = "in", r = CFrame.Angles(0, rad(14), rad(6)),
+		l = CFrame.new(0.10, -0.30, 0.12) * CFrame.Angles(rad(20), 0, rad(-6)) },
+	{ t = 0.30, ease = "out", r = CFrame.Angles(0, rad(16), rad(7)),
+		l = CFrame.new(0.02, -0.95, 0.14) * CFrame.Angles(rad(42), 0, 0) },
+	{ t = 0.44, ease = "out", r = CFrame.Angles(0, rad(16), rad(7)),
+		l = CFrame.new(-0.02, -0.40, 0.24) * CFrame.Angles(rad(34), 0, rad(8)) },
+	{ t = 0.54, ease = "out", r = CFrame.new(0, -0.02, 0) * CFrame.Angles(0, rad(11), rad(4)),
+		l = CFrame.new(0.00, -0.18, 0.14) * CFrame.Angles(rad(16), 0, rad(6)) },
+	{ t = 0.62, ease = "in", r = CFrame.Angles(0, rad(5), 0),
+		l = CFrame.new(-0.04, -0.06, 0.05) * CFrame.Angles(rad(4), 0, rad(-3)) },
+	{ t = 0.68, ease = "in", r = CFrame.new(0, 0, 0.04) * CFrame.Angles(0, rad(4), 0),
+		l = CFrame.new(-0.05, -0.01, 0.02) * CFrame.Angles(rad(1), 0, 0) },
+	{ t = 0.76, ease = "out", r = CFrame.Angles(0, rad(2), rad(-2)),
+		l = CFrame.new(0.10, 0.03, -0.03) * CFrame.Angles(0, rad(-5), 0) },
+	{ t = 0.84, ease = "out", r = CFrame.new(0, -0.01, -0.02) * CFrame.Angles(0, rad(2), rad(-10)),
+		l = CFrame.new(0.17, 0.04, -0.09) * CFrame.Angles(0, rad(-9), 0) },
+	{ t = 0.90, ease = "in", r = CFrame.new(0, -0.015, -0.04) * CFrame.Angles(0, rad(2), rad(-16)),
+		l = CFrame.new(0.21, 0.025, -0.14) * CFrame.Angles(0, rad(-11), 0) },
+	{ t = 0.95, ease = "snap", r = CFrame.new(0, 0, -0.01) * CFrame.Angles(0, rad(1), rad(3)),
+		l = CFrame.new(0.06, 0.00, 0.00) },
+	{ t = 1.00, ease = "out", r = id, l = id },
+}
+-- Rechargement TACTIQUE (il reste une balle en chambre) : même geste, SANS
+-- tirer la culasse → plus court. Les 8 premières poses de l'AK, recalées.
+local function tactical(keys, cutT, endT)
+	local out = {}
+	for _, k in ipairs(keys) do
+		if k.t <= cutT then
+			local c = copy(k); c.t = k.t / cutT * endT
+			table.insert(out, c)
+		end
+	end
+	table.insert(out, { t = 1.00, ease = "out", r = id, l = id })
+	return out
+end
+local RIFLE_TAC_KEYS = tactical(RIFLE_KEYS, 0.68, 0.86)
+
+-- Pistolet = celui de TON Deagle (et du Magnum)
+local PISTOL_KEYS = {
+	{ t = 0.00, r = id, l = id },
+	{ t = 0.14, ease = "in", r = CFrame.Angles(0, rad(18), rad(8)),
+		l = CFrame.new(0.15, -0.55, 0.00) * CFrame.Angles(rad(20), 0, 0) },
+	{ t = 0.32, ease = "out", r = CFrame.Angles(0, rad(18), rad(8)),
+		l = CFrame.new(0.10, -1.15, 0.10) * CFrame.Angles(rad(45), 0, 0) },
+	{ t = 0.50, ease = "out", r = CFrame.Angles(0, rad(14), rad(6)),
+		l = CFrame.new(0.02, -0.55, 0.18) * CFrame.Angles(rad(25), 0, 0) },
+	{ t = 0.60, ease = "out", r = CFrame.new(0, -0.04, 0) * CFrame.Angles(0, rad(12), rad(4)),
+		l = CFrame.new(0.00, -0.32, 0.12) * CFrame.Angles(rad(14), 0, 0) },
+	{ t = 0.72, ease = "in", r = CFrame.Angles(0, rad(8), 0),
+		l = CFrame.new(-0.05, -0.10, 0.20) * CFrame.Angles(rad(6), 0, 0) },
+	{ t = 0.82, ease = "in", r = CFrame.new(0, 0, 0.06) * CFrame.Angles(0, rad(6), 0),
+		l = CFrame.new(-0.05, -0.05, 0.26) * CFrame.Angles(rad(4), 0, 0) },
+	{ t = 0.90, ease = "snap", r = CFrame.new(0, 0, 0.01), l = CFrame.new(-0.02, -0.03, 0.10) },
+	{ t = 1.00, ease = "out", r = id, l = id },
+}
+local PISTOL_TAC_KEYS = tactical(PISTOL_KEYS, 0.82, 0.90)
+
+-- Verrou = celui de TON Sniper
+local BOLT_KEYS = {
+	{ t = 0.00, r = id, l = id },
+	{ t = 0.12, ease = "out", r = CFrame.Angles(0, 0, rad(-22)) * CFrame.new(0, 0.05, 0),
+		l = CFrame.new(0.06, 0, 0.10) * CFrame.Angles(rad(4), 0, 0) },
+	{ t = 0.22, ease = "in", r = CFrame.Angles(0, 0, rad(-18)) * CFrame.new(0, 0.05, 0.22),
+		l = CFrame.new(0.10, 0.10, 0.14) * CFrame.Angles(rad(10), 0, 0) },
+	{ t = 0.36, ease = "out", r = CFrame.Angles(0, 0, rad(-8)) * CFrame.new(0, 0.30, 0.10),
+		l = CFrame.new(0.08, 0.12, 0.18) * CFrame.Angles(rad(16), rad(-6), 0) },
+	{ t = 0.52, ease = "out", r = CFrame.Angles(0, 0, rad(-4)) * CFrame.new(0, 0.20, 0.05),
+		l = CFrame.new(0.06, 0.08, 0.22) * CFrame.Angles(rad(22), rad(-8), 0) },
+	{ t = 0.64, ease = "in", r = CFrame.Angles(0, 0, rad(-20)) * CFrame.new(0, 0.04, 0.08),
+		l = CFrame.new(0.04, 0.04, 0.14) * CFrame.Angles(rad(10), rad(-4), 0) },
+	{ t = 0.76, ease = "snap", r = CFrame.Angles(0, 0, rad(-5)) * CFrame.new(0, 0.02, 0.02),
+		l = CFrame.new(0.02, 0.02, 0.06) * CFrame.Angles(rad(4), 0, 0) },
+	{ t = 1.00, ease = "out", r = id, l = id },
+}
+-- Lance-roquette = celui de TON RPG
+local ROCKET_KEYS = {
+	{ t = 0.00, r = id, l = id },
+	{ t = 0.22, ease = "out", r = CFrame.Angles(0, rad(6), rad(4)),
+		l = CFrame.new(0.10, -1.05, 0.15) * CFrame.Angles(rad(48), 0, 0) },
+	{ t = 0.48, ease = "out", r = CFrame.Angles(0, rad(10), rad(6)),
+		l = CFrame.new(-0.05, -0.35, 0.45) * CFrame.Angles(rad(26), rad(8), 0) },
+	{ t = 0.64, ease = "out", r = CFrame.new(0, -0.02, 0) * CFrame.Angles(0, rad(7), rad(3)),
+		l = CFrame.new(-0.02, -0.18, 0.30) * CFrame.Angles(rad(14), 0, 0) },
+	{ t = 0.78, ease = "in", r = CFrame.new(0, 0, 0.05),
+		l = CFrame.new(-0.02, -0.10, -0.05) * CFrame.Angles(rad(4), 0, 0) },
+	{ t = 0.90, ease = "out", r = CFrame.new(0, 0, -0.01), l = CFrame.new(0.04, -0.02, 0.02) },
+	{ t = 1.00, ease = "out", r = id, l = id },
+}
+-- 🔍 INSPECTION (touche V / bouton mobile) : on tourne l'arme pour la regarder
+local INSPECT_LONG = {
+	{ t = 0.00, r = id, l = id },
+	{ t = 0.16, ease = "out", r = CFrame.Angles(rad(4), rad(-10), rad(-24)),
+		l = CFrame.new(0.06, -0.08, 0.10) * CFrame.Angles(rad(6), 0, 0) },
+	{ t = 0.40, ease = "linear", r = CFrame.Angles(rad(5), rad(-12), rad(-28)),
+		l = CFrame.new(0.08, -0.10, 0.12) * CFrame.Angles(rad(8), 0, 0) },
+	{ t = 0.56, ease = "out", r = CFrame.Angles(rad(-2), rad(10), rad(22)),
+		l = CFrame.new(-0.04, -0.20, 0.06) * CFrame.Angles(rad(14), 0, 0) },
+	{ t = 0.80, ease = "linear", r = CFrame.Angles(rad(-3), rad(12), rad(26)),
+		l = CFrame.new(-0.05, -0.22, 0.08) * CFrame.Angles(rad(16), 0, 0) },
+	{ t = 1.00, ease = "out", r = id, l = id },
+}
+local INSPECT_PISTOL = {
+	{ t = 0.00, r = id, l = id },
+	{ t = 0.18, ease = "out", r = CFrame.Angles(rad(6), rad(-14), rad(-38)),
+		l = CFrame.new(0.10, -0.35, 0.05) * CFrame.Angles(rad(18), 0, 0) },
+	{ t = 0.42, ease = "linear", r = CFrame.Angles(rad(8), rad(-16), rad(-42)),
+		l = CFrame.new(0.10, -0.38, 0.05) * CFrame.Angles(rad(20), 0, 0) },
+	{ t = 0.60, ease = "out", r = CFrame.Angles(rad(-4), rad(16), rad(34)),
+		l = CFrame.new(0.10, -0.40, 0.05) * CFrame.Angles(rad(20), 0, 0) },
+	{ t = 0.82, ease = "linear", r = CFrame.Angles(rad(-5), rad(18), rad(38)),
+		l = CFrame.new(0.10, -0.40, 0.05) * CFrame.Angles(rad(20), 0, 0) },
+	{ t = 1.00, ease = "out", r = id, l = id },
+}
+local INSPECT_SOUNDS = { { t = 0.10, name = "InspA" }, { t = 0.52, name = "InspB" } }
+
+-- Armement de sortie d'arme = celui de TON AK47
+local RIFLE_COCK = {
+	Enabled = true, Time = 0.45, OnlyFirstEquip = true,
+	Sound = "Cock", SoundRelease = "CockRelease",
+	LeftGrab    = CFrame.new(-0.350, -0.300, 0.320) * CFrame.Angles(rad(-3.0), rad(-20.0), rad(-10.0)),
+	PullBack    = CFrame.new(-0.200, 0.350, 0.550) * CFrame.Angles(rad(0.0), rad(10.0), rad(0.0)),
+	RightGuide  = CFrame.new(0.000, 0.000, -0.010) * CFrame.Angles(rad(0.0), rad(3.0), rad(-19.0)),
+	RightSettle = CFrame.new(-0.600, 0.000, -0.050) * CFrame.Angles(rad(0.0), rad(-1.0), rad(0.0)),
+}
+local RIFLE_EQUIP = {
+	Overshoot = 0.12, Cock = RIFLE_COCK,
+	FromR     = CFrame.new(-0.450, -0.600, 0.250) * CFrame.Angles(rad(35.0), rad(-12.0), rad(6.0)),
+	FromL     = CFrame.new(0.080, -0.700, 0.200) * CFrame.Angles(rad(32.0), rad(8.0), rad(0.0)),
+	FromBackR = CFrame.new(-0.350, 0.150, 0.550) * CFrame.Angles(rad(-55.0), rad(35.0), rad(-25.0)),
+	FromBackL = CFrame.new(0.100, -0.550, 0.300) * CFrame.Angles(rad(40.0), rad(10.0), rad(0.0)),
+}
+-- Verrou de TON Sniper (à la sortie ET après chaque tir)
+local BOLT_COCK = {
+	Enabled = true, Time = 0.55, OnlyFirstEquip = true,
+	AfterShot = true, AfterShotDelay = 0.18, AfterShotTime = 0.52,
+	Sound = "BoltLift", SoundRelease = "BoltLock",
+	LeftGrab    = CFrame.new(0.200, -0.100, 0.320) * CFrame.Angles(rad(14), rad(-10), rad(-18)),
+	PullBack    = CFrame.new(0.220, -0.090, 0.620) * CFrame.Angles(rad(10), rad(-12), rad(-22)),
+	RightGuide  = CFrame.new(0.000, -0.020, 0.030) * CFrame.Angles(rad(-2), rad(6), rad(-8)),
+	RightSettle = CFrame.new(0.000, -0.010, 0.020) * CFrame.Angles(rad(1), rad(2), rad(-2)),
+}
+
+-- ════════════════════════════════════════════════════════════
+-- 👐 PRISE EN MAIN (3e personne + bras du viewmodel)
+-- ════════════════════════════════════════════════════════════
+local function W(x, y, z, a, b, c) return CFrame.new(x, y, z) * CFrame.fromEulerAnglesXYZ(rad(a), rad(b), rad(c)) end
+local WELDS = {
+	rifle   = { Left = W(-0.1, 1.25, 0.6, 290, 10, -90),   Right = W(-1, -0.2, 0.35, -90, -15, 0) },     -- AK47 / Scar
+	pistol  = { Left = W(-0.35, 1.00, 0.80, 298, 5, -90),  Right = W(-0.85, -0.12, 0.50, -98, -10, 0) }, -- Deagle / Magnum
+	smg     = { Left = W(-0.30, 1.05, 0.75, 295, 6, -90),  Right = W(-0.90, -0.15, 0.45, -95, -12, 0) }, -- AutoPistol
+	shotgun = { Left = W(-0.05, 1.35, 0.70, 288, 8, -90),  Right = W(-1, -0.20, 0.40, -90, -14, 0) },    -- ShotGun
+	sniper  = { Left = W(-0.05, 1.40, 0.80, 286, 7, -90),  Right = W(-1, -0.18, 0.45, -90, -12, 0) },    -- Sniper
+}
+
+-- ════════════════════════════════════════════════════════════
+-- 🔊 SONS (aucun nouveau son : ceux de tes armes + ta banque WeaponSounds)
+-- ════════════════════════════════════════════════════════════
+GunTypes.FireSounds = {   -- = le FireSound de tes armes
+	AK     = { Id = "rbxassetid://140727869605556", Volume = 0.225 },  -- AK47
+	WEST   = { Id = "rbxassetid://139512769585750", Volume = 0.2 },    -- Scar / M4A1
+	RIFLE  = { Id = "rbxassetid://131859931053603", Volume = 0.5 },    -- Rifle_shot (Scar)
+	SEMI   = { Id = "rbxassetid://113450029049580", Volume = 0.5 },    -- Semi auto rifle gunshot (Scar)
+	SMG    = { Id = "rbxassetid://83499239189264",  Volume = 0.5 },    -- AutoPistol
+	PISTOL = { Id = "rbxassetid://95663900382635",  Volume = 0.15 },   -- Deagle
+	REV    = { Id = "rbxassetid://121976335605827", Volume = 0.3 },    -- Magnum
+	SG     = { Id = "rbxassetid://4804954860",      Volume = 0.25 },   -- ShotGun
+	SNIPER = { Id = "rbxassetid://5700090398",      Volume = 0.15 },   -- Sniper
+	LMG    = { Id = "rbxassetid://130364388010467", Volume = 0.335 },  -- Minigun
+	RPG    = { Id = "rbxassetid://8737374518",      Volume = 0.5 },    -- RPG
+}
+local BASE_SOUNDS = {
+	EquipSound = { Id = "rbxassetid://81773962988167", Volume = 0.88 },
+	Tick       = { Id = "rbxasset://sounds//clickfast.wav", Volume = 0.102 },
+}
+local RELOAD_SOUND = {   -- le Sound « Reload » de tes armes
+	rifle = { Id = "http://www.roblox.com/asset/?id=2691591", Volume = 0.15 },
+	pistol = { Id = "rbxassetid://99022682320295", Volume = 0.15 },
+	shotgun = { Id = "http://roblox.com/asset/?id=10209845", Volume = 0.25 },   -- une cartouche qui entre
+	rocket = { Id = "rbxassetid://5278373892", Volume = 0.5 },
+}
+-- noms utilisés par les animations → chemin dans ReplicatedStorage/WeaponSounds
+local BANK = {
+	common = { InspA = "Character/Cloth Movement SFX", InspB = "Clicks/Gun Grab Hard Grabs 6 (SFX)" },
+	rifleAK = { MagOut = "Mags/AKM Mag Out", MagDrop = "Mags/BCM Mag Drop", MagIn = "Mags/AKM Mag In",
+		Bolt = "Bolts/AKM Bolt Back", Cock = "Bolts/ak74_bolt_back_new", CockRelease = "Bolts/MP5 Bolt Release" },
+	rifle = { MagOut = "Mags/M4A1 Mag Out", MagDrop = "Mags/BCM Mag Drop", MagIn = "Mags/New M4A1 Mag In",
+		Bolt = "Bolts/MP5 Bolt Release", Cock = "Bolts/MP5 Bolt Back", CockRelease = "Bolts/MP5 Bolt Release" },
+	smg = { MagOut = "Mags/Glock Mag Out", MagDrop = "Mags/MCX Mag Drop", MagIn = "Mags/MP5 Mag In",
+		Bolt = "Bolts/MP5 Bolt Release", Slide = "Bolts/MP5 Bolt Release", Cock = "Bolts/MP5 Bolt Back",
+		CockRelease = "Bolts/MP5 Bolt Release" },
+	pistol = { MagOut = "Mags/Glock Mag Out", MagDrop = "Shells/9mmConcrete_shell_drop03", MagIn = "Mags/Glock Mag In",
+		Slide = "Bolts/MP5 Bolt Release" },
+	revolver = { CylOut = "Clicks/mmod revolver cylinder out", Eject = "Clicks/eject bullets revolver h1 high quality",
+		BulletsIn = "Clicks/mmod revolver bullets in", CylIn = "Clicks/mmod revolver cylinder in",
+		Hammer = "Clicks/revolver hammer" },
+	bolt = { BoltLift = "Bolts/kar98k bolt", BoltBack = "Bolts/Kar98K Bolt Back", RoundIn = "Clicks/HuntingBulletInsert-1",
+		BoltFwd = "Bolts/Kar98K Bolt Forward", BoltLock = "Bolts/Kar98_foley_reload_dry_bolt_close_01" },
+	shotgun = { Pump = "Pumps/pump back shotgun", PumpFwd = "Pumps/shotgun_pump_forward" },
+	lmg = { MagOut = "Mags/AKM Mag Out", MagDrop = "Mags/Ammo Rounds Drop 2 (SFX)", MagIn = "Mags/MAG pick up",
+		Bolt = "Bolts/AKM Bolt Back", Cock = "Bolts/AKM Bolt Back", CockRelease = "Bolts/MP5 Bolt Release" },
+	rocket = { RocketGrab = "Clicks/Gun Grab Hard Grabs 6 (SFX)", RocketIn = "Mags/MAG pick up", Lock = "Bolts/MP5 Bolt Release" },
+}
+-- son de chargeur spécial pour quelques pistolets (ta banque en a)
+local PISTOL_MAG_IN = { ["Desert Eagle"] = "Mags/Desert Eagle Mag In", ["M1911"] = "Mags/BO1 M1911 Mag In",
+	["USP"] = "Mags/USP Mag In" }
+
+-- ════════════════════════════════════════════════════════════
+-- 🧬 FAMILLES (animations + ressenti) — reprises de tes armes
+-- ════════════════════════════════════════════════════════════
+local FAMILY = {}
+FAMILY.rifle = {   -- AK47
+	Weld = "rifle", Bank = "rifle", Reload = "rifle",
+	Cfg = {
+		Autoshoot = "Simple", EquipSpeed = 1.6, AutoshootCooldown = 0.35, AutoshootBurstTime = 0.45,
+		Headshot = { Enabled = true, Sound = "HeadshotSound" },
+		DynamicSpread = { Moving = 0.010, Airborne = 0.040, PerShot = 0.0035 },
+		Idle = { Speed = 0.85, BobY = 0.007, BobZ = 0.0035, BobX = 0.0025,
+			RotPitch = rad(0.35), RotRoll = rad(0.22), RotYaw = rad(0.18) },
+		Feel = { RecoilKickBack = 0.04, RecoilKickUp = 3, RecoilRecover = 5, CamUp = 0.35, CamSide = 0.25 },
+		ADS = { AimSway = false, Enabled = true, FOV = 60, HipFOV = 70, LerpSpeed = 12,
+			VMOffset = CFrame.new(-0.650, -1.200, -0.600) * CFrame.Angles(rad(1.2), rad(-1.9), 0) },
+		Equip = RIFLE_EQUIP,
+		Inspect = { Enabled = true, Time = 2.2, Keyframes = INSPECT_LONG, SoundTrack = INSPECT_SOUNDS },
+		FX = { Tracer = { Color = Color3.fromRGB(255,213,0), LightColor = Color3.new(1,1,0), EveryN = 3 }, ShellsPerShot = 1 },
+	},
+}
+FAMILY.smg = {   -- AutoPistol
+	Weld = "smg", Bank = "smg", Reload = "rifle",
+	Cfg = {
+		Autoshoot = "Simple", EquipSpeed = 1.6, AutoshootCooldown = 0.40, AutoshootBurstTime = 0.35,
+		Headshot = { Enabled = true, Sound = "HeadshotSound" },
+		DynamicSpread = { Base = 0.004, Moving = 0.014, PerShot = 0.0025, Max = 0.050 },
+		Idle = { Speed = 1.05, BobY = 0.006, BobZ = 0.003, BobX = 0.002,
+			RotPitch = rad(0.30), RotRoll = rad(0.20), RotYaw = rad(0.16) },
+		Feel = { RecoilKickBack = 0.10, RecoilKickUp = 4, RecoilRecover = 16, CamUp = 0.5, CamSide = 0.3 },
+		ADS = { AimSway = false, Enabled = true, FOV = 63, HipFOV = 70, LerpSpeed = 13,
+			VMOffset = CFrame.new(-0.550, -1.275, -0.250) * CFrame.Angles(rad(-4.5), rad(1.9), 0) },
+		Viewmodel = { Offset = CFrame.new(0.000, -1.550, -0.350) * CFrame.Angles(rad(-7.6), rad(-2.0), rad(2.1)) },
+		Equip = { Overshoot = 0.16, Cock = RIFLE_COCK },
+		Inspect = { Enabled = true, Time = 2.0, Keyframes = INSPECT_LONG, SoundTrack = INSPECT_SOUNDS },
+		FX = { Tracer = { Color = Color3.fromRGB(255,213,0), LightColor = Color3.new(1,1,0), EveryN = 3 }, ShellsPerShot = 1 },
+	},
+}
+FAMILY.pistol = {   -- Deagle
+	Weld = "pistol", Bank = "pistol", Reload = "pistol",
+	Cfg = {
+		Autoshoot = "Simple", EquipSpeed = 1.6, AutoshootCooldown = 0.45, AutoshootBurstTime = 0.50,
+		Headshot = { Enabled = true, Sound = "HeadshotSound", TextSize = 38 },
+		DynamicSpread = { Base = 0.001, Moving = 0.018, Airborne = 0.055, PerShot = 0.010 },
+		Idle = { Speed = 0.80, BobY = 0.008, BobZ = 0.004, BobX = 0.003,
+			RotPitch = rad(0.40), RotRoll = rad(0.26), RotYaw = rad(0.20) },
+		Feel = { RecoilKickBack = 0.35, RecoilKickUp = 14, RecoilRecover = 9, CamUp = 2.2, CamSide = 0.7 },
+		ADS = { AimSway = false, Enabled = true, FOV = 55, HipFOV = 70, LerpSpeed = 12, SwayReduce = 0.7,
+			VMOffset = CFrame.new(-0.600, -1.425, -0.875) * CFrame.Angles(rad(-7.0), rad(8.5), 0) },
+		Viewmodel = { Offset = CFrame.new(0.000, -1.550, -0.450) * CFrame.Angles(rad(-8.4), rad(-0.1), rad(4.0)) },
+		Equip = { Overshoot = 0.14 },
+		Inspect = { Enabled = true, Time = 1.9, Keyframes = INSPECT_PISTOL, SoundTrack = INSPECT_SOUNDS },
+		FX = { Tracer = { Color = Color3.fromRGB(255,213,0), LightColor = Color3.new(1,1,0), EveryN = 1 },
+			ShellsPerShot = 1,
+			ViewmodelFlash = { Color1 = Color3.fromRGB(255,235,170), Color2 = Color3.fromRGB(255,150,40), SmokeAfter = 3 } },
+	},
+}
+FAMILY.revolver = {   -- Magnum
+	Weld = "pistol", Bank = "revolver", Reload = "revolver",
+	Cfg = copy(FAMILY.pistol.Cfg),
+}
+FAMILY.revolver.Cfg.FX.ShellsPerShot = 0   -- les douilles restent dans le barillet
+FAMILY.sniper = {   -- Sniper
+	Weld = "sniper", Bank = "bolt", Reload = "bolt",
+	Cfg = {
+		Autoshoot = "Delay", AutoshootHoldTime = 0.34, AutoshootCooldown = 0.60, EquipSpeed = 1.6,
+		Headshot = { Enabled = true, Sound = "HeadshotSound", TextSize = 42, Pop = 0.6,
+			Marker = { CrosshairPunch = 1.5, RingSize = 58, SpikeLength = 18 } },
+		DynamicSpread = { Base = 0.0005, Moving = 0.030, Airborne = 0.090, PerShot = 0.020, ADS = 0 },
+		Idle = { Speed = 0.70, BobY = 0.006, BobZ = 0.003, BobX = 0.002,
+			RotPitch = rad(0.25), RotRoll = rad(0.16), RotYaw = rad(0.12) },
+		Feel = { RecoilKickBack = 0.35, RecoilKickUp = 9, RecoilRecover = 5, CamUp = 6.0, CamSide = 0.15 },
+		ADS = { AimSway = false, Enabled = true, FOV = 55, HipFOV = 70, LerpSpeed = 11,
+			VMOffset = CFrame.new(-0.650, -1.200, -0.600) },
+		Equip = { Overshoot = 0.08, Cock = BOLT_COCK },
+		Inspect = { Enabled = true, Time = 2.3, Keyframes = INSPECT_LONG, SoundTrack = INSPECT_SOUNDS },
+		FX = { Tracer = { Color = Color3.fromRGB(220,245,255), Size = Vector3.new(0.10,0.10,1), Transparency = 0.2,
+				LightColor = Color3.fromRGB(180,220,255), LightBrightness = 6, EveryN = 1 },
+			Shell = { Size = Vector3.new(0.16,0.16,0.6), Color = Color3.fromRGB(196,160,60), Life = 1.6 },
+			ShellsPerShot = 1,
+			MuzzleLight = { Color = Color3.fromRGB(200,225,255), Brightness = 4, Range = 12 },
+			ViewmodelFlash = { Color1 = Color3.fromRGB(220,240,255), Color2 = Color3.fromRGB(120,170,255), SmokeAfter = 0 } },
+	},
+}
+FAMILY.heavy = {   -- anti-matériel semi-auto : ressenti du Sniper, chargeur de fusil
+	Weld = "sniper", Bank = "lmg", Reload = "rifle",
+	Cfg = copy(FAMILY.sniper.Cfg),
+}
+FAMILY.heavy.Cfg.Equip = { Overshoot = 0.06, Cock = RIFLE_COCK }
+FAMILY.heavy.Cfg.Feel = { RecoilKickBack = 0.45, RecoilKickUp = 10, RecoilRecover = 5, CamUp = 5.0, CamSide = 0.3 }
+FAMILY.dmr = {   -- fusil de précision semi-auto : base fusil, précision du sniper
+	Weld = "rifle", Bank = "rifle", Reload = "rifle",
+	Cfg = copy(FAMILY.rifle.Cfg),
+}
+FAMILY.dmr.Cfg.Autoshoot = "Delay"; FAMILY.dmr.Cfg.AutoshootHoldTime = 0.25; FAMILY.dmr.Cfg.AutoshootCooldown = 0.40
+FAMILY.dmr.Cfg.DynamicSpread = { Base = 0.001, Moving = 0.020, Airborne = 0.060, PerShot = 0.012, ADS = 0 }
+FAMILY.dmr.Cfg.Feel = { RecoilKickBack = 0.25, RecoilKickUp = 7, RecoilRecover = 7, CamUp = 2.5, CamSide = 0.3 }
+FAMILY.dmr.Cfg.FX.Tracer.EveryN = 1
+FAMILY.shotgun = {   -- ShotGun
+	Weld = "shotgun", Bank = "shotgun", Reload = "shell",
+	Cfg = {
+		Autoshoot = "Delay", AutoshootHoldTime = 0.30, AutoshootCooldown = 0.45, EquipSpeed = 1.6,
+		MinSpread = 0.02, MaxSpread = 0.04, AimInaccuracyStepAmount = 0.0133,
+		Headshot = { Enabled = true, Sound = "HeadshotSound", TextSize = 28, Marker = { CrosshairPunch = 1.45 } },
+		DynamicSpread = { Base = 0, Moving = 0.006, Airborne = 0.020, PerShot = 0 },
+		Idle = { Speed = 0.75, BobY = 0.009, BobZ = 0.004, BobX = 0.003,
+			RotPitch = rad(0.38), RotRoll = rad(0.26), RotYaw = rad(0.18) },
+		Feel = { RecoilKickBack = 0.35, RecoilKickUp = 6, RecoilRecover = 9, CamUp = 1.2, CamSide = 0.4 },
+		ADS = { AimSway = false, Enabled = true, FOV = 60, HipFOV = 70, LerpSpeed = 11, SwayReduce = 0.6,
+			VMOffset = CFrame.new(-0.550, -1.150, -0.600) * CFrame.Angles(rad(0.9), rad(-0.1), 0) },
+		SnapAssist = { Enabled = false },
+		Equip = { Overshoot = 0.10 },
+		Inspect = { Enabled = true, Time = 2.2, Keyframes = INSPECT_LONG, SoundTrack = INSPECT_SOUNDS },
+		FX = { Tracer = { Color = Color3.fromRGB(250,136,0), LightColor = Color3.new(1,1,0), LightBrightness = 1, EveryN = 1 },
+			Shell = { Size = Vector3.new(0.14,0.14,0.5), Color = Color3.fromRGB(190,35,35),
+				Material = Enum.Material.SmoothPlastic, Life = 1.5 },
+			ShellsPerShot = 1, MuzzleLight = { Brightness = 2.5, Range = 8 } },
+	},
+}
+FAMILY.lmg = {   -- mitrailleuse : base fusil, plus lourde
+	Weld = "rifle", Bank = "lmg", Reload = "rifle",
+	Cfg = copy(FAMILY.rifle.Cfg),
+}
+FAMILY.lmg.Cfg.Idle = { Speed = 0.55, BobY = 0.012, BobZ = 0.005, BobX = 0.004,
+	RotPitch = rad(0.30), RotRoll = rad(0.35), RotYaw = rad(0.22) }
+FAMILY.lmg.Cfg.Feel = { RecoilKickBack = 0.07, RecoilKickUp = 2, RecoilRecover = 16, CamUp = 0.25, CamSide = 0.4 }
+FAMILY.lmg.Cfg.DynamicSpread = { Base = 0.010, Moving = 0.022, PerShot = 0.002, Max = 0.045 }
+FAMILY.lmg.Cfg.Equip = { Overshoot = 0.05, Cock = RIFLE_COCK }
+FAMILY.lmg.Cfg.AutoshootCooldown = 0.25; FAMILY.lmg.Cfg.AutoshootBurstTime = 0.90
+FAMILY.lmg.Cfg.FX.Tracer.EveryN = 4; FAMILY.lmg.Cfg.FX.ShellsPerShot = 1
+FAMILY.rocket = {   -- RPG
+	Weld = "rifle", Bank = "rocket", Reload = "rocket",
+	Cfg = {
+		Autoshoot = "Simple", EquipSpeed = 1.6, CritThreshold = 100,
+		AutoshootCooldown = 0.80, AutoshootBurstTime = 0.20,
+		Headshot = { Enabled = false },
+		DynamicSpread = { Enabled = false },
+		Idle = { Speed = 0.60, BobY = 0.010, BobZ = 0.005, BobX = 0.0035,
+			RotPitch = rad(0.40), RotRoll = rad(0.30), RotYaw = rad(0.20) },
+		Feel = { RecoilKickBack = 0.55, RecoilKickUp = 10, RecoilRecover = 4, CamUp = 2.2, CamSide = 0.6 },
+		ADS = { AimSway = false, Enabled = true, FOV = 62, HipFOV = 70, LerpSpeed = 9,
+			VMOffset = CFrame.new(-0.650, -1.138, -0.600) * CFrame.Angles(rad(-0.1), rad(-1.8), 0),
+			Recoil = { Back = 0.18, Side = 0, Up = 0.0, Decay = 9, Max = 0.35 } },
+		Equip = { Overshoot = 0.06 },
+		Inspect = { Enabled = true, Time = 2.2, Keyframes = INSPECT_LONG, SoundTrack = INSPECT_SOUNDS },
+		FX = { FireFOVKick = 1.4, ShellsPerShot = 0,
+			MuzzleLight = { Color = Color3.fromRGB(255,170,90), Brightness = 6, Range = 16, Life = 0.10 },
+			ViewmodelFlash = { Color1 = Color3.fromRGB(255,235,170), Color2 = Color3.fromRGB(255,120,30), SmokeAfter = 1 } },
+		Rocket = {
+			ReloadProp = { Enabled = true,
+				HandOffset = CFrame.new(0.000, -1.250, -0.600) * CFrame.Angles(rad(-192.0), 0, 0),
+				SeatOffset = CFrame.new(-0.125, -2.150, 0.800) * CFrame.Angles(rad(154.0), rad(-20.0), 0),
+				SeatAt = 0.82 },
+			Enabled = true, Speed = 200, Gravity = 0, MaxLife = 6, ArmTime = 0.01,
+			MissileModelName = "Part", MissileName = "Missile", BoosterName = "Booster",
+			MissileOrient = CFrame.Angles(80, 0, 0),
+			Explosion = { Radius = 30, MaxDamage = 200, MinDamage = 200, RequireLineOfSight = true, SelfDamage = false,
+				Color = Color3.fromRGB(255,140,40), Size = 14, Sound = "Explosion", Shake = 1.0 },
+			Booster = { Color1 = Color3.fromRGB(255,235,170), Color2 = Color3.fromRGB(255,120,30),
+				Size = 1.6, LightColor = Color3.fromRGB(255,150,60), LightBrightness = 4, LightRange = 10 },
+		},
+	},
+}
+
+-- ════════════════════════════════════════════════════════════
+-- 🔁 RECHARGEMENTS (normal + à vide quand c'est utile)
+-- ════════════════════════════════════════════════════════════
+local function reloadFor(kind, S)
+	local T = S.Reload or 2.4
+	if kind == "rifle" then
+		return {
+			Style = "Keyframe", Time = T * 0.85,
+			SoundTrack = { { t = 0.16, name = "MagOut" }, { t = 0.36, name = "MagDrop" }, { t = 0.72, name = "MagIn" } },
+			Keyframes = RIFLE_TAC_KEYS,
+			-- 🆕 À VIDE : même geste + la culasse tirée à la fin (ton reload AK complet)
+			Empty = {
+				Style = "Keyframe", Time = T,
+				SoundTrack = { { t = 0.14, name = "MagOut" }, { t = 0.31, name = "MagDrop" },
+					{ t = 0.61, name = "MagIn" }, { t = 0.89, name = "Bolt" } },
+				Keyframes = RIFLE_KEYS,
+			},
+		}
+	elseif kind == "pistol" then
+		return {
+			Style = "Keyframe", Time = T * 0.85,
+			SoundTrack = { { t = 0.14, name = "MagOut" }, { t = 0.36, name = "MagDrop" }, { t = 0.78, name = "MagIn" } },
+			Keyframes = PISTOL_TAC_KEYS,
+			Empty = {
+				Style = "Keyframe", Time = T,
+				SoundTrack = { { t = 0.13, name = "MagOut" }, { t = 0.33, name = "MagDrop" },
+					{ t = 0.71, name = "MagIn" }, { t = 0.84, name = "Slide" } },
+				Keyframes = PISTOL_KEYS,
+			},
+		}
+	elseif kind == "revolver" then
+		return {
+			Style = "Keyframe", Time = T,
+			SoundTrack = { { t = 0.12, name = "CylOut" }, { t = 0.30, name = "Eject" },
+				{ t = 0.62, name = "BulletsIn" }, { t = 0.84, name = "CylIn" } },
+			Keyframes = PISTOL_KEYS,
+		}
+	elseif kind == "bolt" then
+		return {
+			Style = "Keyframe", Time = T,
+			SoundTrack = { { t = 0.12, name = "BoltLift" }, { t = 0.24, name = "BoltBack" },
+				{ t = 0.50, name = "RoundIn" }, { t = 0.65, name = "BoltFwd" }, { t = 0.78, name = "BoltLock" } },
+			Keyframes = BOLT_KEYS,
+		}
+	elseif kind == "rocket" then
+		return {
+			Style = "Keyframe", Time = T,
+			SoundTrack = { { t = 0.22, name = "RocketGrab" }, { t = 0.76, name = "RocketIn" }, { t = 0.90, name = "Lock" } },
+			Keyframes = ROCKET_KEYS,
+		}
+	else   -- "shell" : cartouche par cartouche (ton ShotGun)
+		return {
+			Style = "Shell", TimePerShell = T,
+			GunPose  = CFrame.new(-0.15, -0.08, 0.20) * CFrame.Angles(rad(-14), rad(12), 0),
+			HandDown = CFrame.new(0.12, -0.85, 0.20) * CFrame.Angles(rad(40), 0, 0),
+			HandPort = CFrame.new(0, -0.20, 0.05) * CFrame.Angles(rad(10), 0, 0),
+			Rack = 0.12,
+		}
+	end
+end
+
+-- ════════════════════════════════════════════════════════════
+-- 🧩 LES 15 TYPES
+-- ════════════════════════════════════════════════════════════
+--   Family = animations / ressenti   FireMode = logique de tir
+GunTypes.Types = {
+	PISTOL   = { Family = "pistol",   FireMode = "Semi", Label = "Pistolet" },
+	MPISTOL  = { Family = "pistol",   FireMode = "Auto", Label = "Pistolet automatique" },
+	REVOLVER = { Family = "revolver", FireMode = "Semi", Label = "Revolver" },
+	SMG      = { Family = "smg",      FireMode = "Auto", Label = "SMG" },
+	AR       = { Family = "rifle",    FireMode = "Auto", Label = "Fusil d'assaut" },
+	BURST    = { Family = "rifle",    FireMode = "Burst", Label = "Fusil d'assaut (rafale)" },
+	BATTLE   = { Family = "rifle",    FireMode = "Auto", Label = "Fusil de combat",
+		Over = { Feel = { RecoilKickBack = 0.08, RecoilKickUp = 5, RecoilRecover = 6, CamUp = 0.8, CamSide = 0.3 } } },
+	DMR      = { Family = "dmr",      FireMode = "Semi", Label = "Fusil de précision (DMR)" },
+	SNIPER   = { Family = "sniper",   FireMode = "Semi", Label = "Sniper à verrou" },
+	AMR      = { Family = "heavy",    FireMode = "Semi", Label = "Anti-matériel" },
+	PUMP     = { Family = "shotgun",  FireMode = "Semi", Label = "Fusil à pompe", Pump = true },
+	SEMISG   = { Family = "shotgun",  FireMode = "Semi", Label = "Fusil à pompe semi-auto" },
+	AUTOSG   = { Family = "shotgun",  FireMode = "Auto", Label = "Fusil à pompe automatique", ReloadKind = "rifle", Bank = "rifle" },
+	LMG      = { Family = "lmg",      FireMode = "Auto", Label = "Mitrailleuse" },
+	LAUNCHER = { Family = "rocket",   FireMode = "Semi", Label = "Lance-roquette", Explosive = true },
+}
+
+-- ════════════════════════════════════════════════════════════
+-- 🎯 VISEURS (FOV + sensibilité réduite en visée)
+-- ════════════════════════════════════════════════════════════
+--   Overlay = vraie lunette (cache l'arme et les bras, comme ton Sniper)
+GunTypes.Sights = {
+	Iron     = { ADS = { SensitivityScale = 0.75 } },                              -- FOV du type
+	RedDot   = { ADS = { FOV = 56, SensitivityScale = 0.68 } },
+	Holo     = { ADS = { FOV = 55, SensitivityScale = 0.66 } },
+	X2       = { ADS = { FOV = 42, SensitivityScale = 0.48 } },
+	X3       = { ADS = { FOV = 34, SensitivityScale = 0.40 } },
+	X4       = { ADS = { Scope = true, ScopeFOV = 30, SensitivityScale = 0.32 } },
+	Sniper   = { ADS = { Scope = true, ScopeFOV = 22, SensitivityScale = 0.22 } },
+	Launcher = { ADS = { FOV = 55, SensitivityScale = 0.6 } },
+}
+
+-- ════════════════════════════════════════════════════════════
+-- API
+-- ════════════════════════════════════════════════════════════
+local function statsOf(tool)
+	local m = tool:WaitForChild("Stats", 10)
+	assert(m, "[GunTypes] " .. tool.Name .. " : ModuleScript Stats introuvable")
+	return require(m)
+end
+local function typeOf(S)
+	return GunTypes.Types[S.Type] or GunTypes.Types.AR
+end
+GunTypes.StatsOf, GunTypes.TypeOf = statsOf, typeOf
+
+function GunTypes.ReloadKind(S)
+	local T = typeOf(S)
+	return T.ReloadKind or FAMILY[T.Family].Reload
+end
+
+-- 👉 CONFIG CLIENT complet (pour AnimLive.Setup / WeaponController)
+function GunTypes.Client(tool)
+	local S = statsOf(tool)
+	local T = typeOf(S)
+	local F = FAMILY[T.Family]
+	local cfg = copy(F.Cfg)
+	if T.Over then merge(cfg, T.Over) end
+	cfg.Damage, cfg.FireRate = S.Damage, S.FireRate
+	cfg.ClipSize, cfg.SpareAmmo = S.ClipSize, S.SpareAmmo
+	cfg.Pellets, cfg.Range = S.Pellets or 1, S.Range or 1000
+	cfg.FireMode = S.FireMode or T.FireMode
+	cfg.BurstCount, cfg.BurstDelay = S.BurstCount, S.BurstDelay
+	cfg.Headshot = cfg.Headshot or {}
+	if cfg.Headshot.Enabled ~= false then cfg.Headshot.Multiplier = S.Headshot or 2 end
+	cfg.Reload = reloadFor(GunTypes.ReloadKind(S), S)
+	if T.Pump then
+		-- la pompe doit tenir entre deux tirs (comme ton ShotGun)
+		local pt = math.clamp((S.FireRate or 0.6) - 0.16, 0.2, 0.42)
+		cfg.Reload.PumpAfterShot = { Delay = 0.06, Time = pt,
+			Grab = CFrame.new(0.10, -0.45, 0.40) * CFrame.Angles(rad(30), 0, 0), Back = 0.30,
+			Sound = "Pump", SoundForward = "PumpFwd" }
+	end
+	if (S.Pellets or 1) > 1 and T.Family ~= "shotgun" then
+		cfg.MinSpread, cfg.MaxSpread = 0.02, 0.035      -- revolver à plombs (Raging Judge)
+	end
+	if T.Explosive and cfg.Rocket then
+		cfg.Rocket.Explosion.MaxDamage, cfg.Rocket.Explosion.MinDamage = S.Damage, S.Damage
+	end
+	-- 🎯 viseur
+	local SG = GunTypes.Sights[S.Sight or "Iron"] or GunTypes.Sights.Iron
+	merge(cfg.ADS, SG.ADS)
+	if S.ADS then merge(cfg.ADS, S.ADS) end
+	-- 🔒 le serveur compte les munitions de ces armes : il doit savoir quand on recharge
+	cfg.ServerAmmo = not T.Explosive
+	cfg.Sounds = { Fire = "FireSound", Reload = "Reload", Equip = "EquipSound" }
+	if S.Client then merge(cfg, S.Client) end   -- réglage fin par arme (optionnel)
+	return cfg
+end
+
+-- 👉 BRAS (Script weld)
+function GunTypes.Weld(tool)
+	local S = statsOf(tool)
+	local F = FAMILY[typeOf(S).Family]
+	local w = WELDS[F.Weld] or WELDS.rifle
+	return { Left = w.Left, Right = w.Right }
+end
+
+-- 👉 SONS DU HANDLE (créés par le SERVEUR → tout le monde les entend)
+local function bankSound(path)
+	local node = ReplicatedStorage:FindFirstChild("WeaponSounds")
+	for part in string.gmatch(path, "[^/]+") do
+		node = node and node:FindFirstChild(part)
+	end
+	return (node and node:IsA("Sound")) and node or nil
+end
+local function putSound(handle, name, spec)
+	if type(spec) == "string" then
+		if string.find(spec, "^rbxasset") or string.find(spec, "^http") then
+			spec = { Id = spec }
+		else
+			local src = bankSound(spec)
+			if not src then return end
+			local s = handle:FindFirstChild(name)
+			if s and s:IsA("Sound") and s.SoundId == src.SoundId then return end
+			if s then s:Destroy() end
+			s = src:Clone(); s.Name = name; s.Playing = false; s.Looped = false
+			s:SetAttribute("GunTypes", true)
+			s.Parent = handle
+			return
+		end
+	end
+	if type(spec) ~= "table" or not spec.Id then return end
+	local s = handle:FindFirstChild(name)
+	if not (s and s:IsA("Sound")) then
+		s = Instance.new("Sound"); s.Name = name
+		s.RollOffMinDistance = 10; s.RollOffMaxDistance = spec.MaxDistance or 10000
+		s:SetAttribute("GunTypes", true)
+		s.Parent = handle
+	end
+	s.SoundId = spec.Id
+	s.Volume = spec.Volume or 0.5
+	s.PlaybackSpeed = spec.Speed or 1
+end
+function GunTypes.EnsureSounds(tool, S)
+	local handle = tool:FindFirstChild("Handle"); if not handle then return end
+	local T = typeOf(S)
+	local F = FAMILY[T.Family]
+	local snd = S.Sounds or {}
+	putSound(handle, "FireSound", snd.Fire or GunTypes.FireSounds[S.Fire or "AK"])
+	local rk = GunTypes.ReloadKind(S)
+	local rs = (T.Family == "shotgun" and rk == "shell") and RELOAD_SOUND.shotgun
+		or (rk == "rocket" and RELOAD_SOUND.rocket)
+		or ((rk == "pistol" or rk == "revolver") and RELOAD_SOUND.pistol) or RELOAD_SOUND.rifle
+	putSound(handle, "Reload", snd.Reload or rs)
+	putSound(handle, "EquipSound", snd.Equip or BASE_SOUNDS.EquipSound)
+	putSound(handle, "Tick", snd.Tick or BASE_SOUNDS.Tick)
+	local bankName = T.Bank or F.Bank
+	if bankName == "rifle" and S.Fire == "AK" then bankName = "rifleAK" end
+	local names = {}
+	for k, v in pairs(BANK.common) do names[k] = v end
+	for k, v in pairs(BANK[bankName] or {}) do names[k] = v end
+	if F.Weld == "sniper" and T.Family == "sniper" then
+		for k, v in pairs(BANK.bolt) do names[k] = v end
+	end
+	if bankName == "pistol" and PISTOL_MAG_IN[tool.Name] then names.MagIn = PISTOL_MAG_IN[tool.Name] end
+	for name, path in pairs(names) do
+		putSound(handle, name, snd[name] or path)
+	end
+	for name, spec in pairs(snd) do   -- sons en plus déclarés dans Stats
+		if names[name] == nil and name ~= "Fire" and name ~= "Reload" and name ~= "Equip" and name ~= "Tick" then
+			putSound(handle, name, spec)
+		end
+	end
+end
+
+-- 👉 CONFIG SERVEUR (+ munitions vérifiées par le serveur)
+function GunTypes.Server(tool)
+	local S = statsOf(tool)
+	local T = typeOf(S)
+	local rk = GunTypes.ReloadKind(S)
+	local cfg = {
+		MaxDamage = S.Damage, FireRate = S.FireRate, Range = S.Range or 1000,
+		Pellets = S.Pellets or 1, HeadshotMultiplier = (T.Explosive and 1) or S.Headshot or 2,
+	}
+	if T.Explosive then
+		cfg.Explosive = true
+		cfg.Flash = { Color1 = Color3.fromRGB(255,235,170), Color2 = Color3.fromRGB(255,110,30), Size = 3.0, SpreadAngle = 26 }
+		cfg.Smoke = "Barrel"
+	else
+		local rt = S.Reload or 2.4
+		cfg.ServerAmmo = {
+			ClipSize = S.ClipSize, SpareAmmo = S.SpareAmmo,
+			Style = (rk == "shell") and "Shell" or "Mag",
+			-- le rechargement tactique est le plus court des deux
+			ReloadTime = ((rk == "rifle" or rk == "pistol") and rt * 0.85) or rt,
+			TimePerShell = rt,
+		}
+	end
+	return cfg
+end
+
+function GunTypes.ServerSetup(tool)
+	local S = statsOf(tool)
+	local ok, err = pcall(GunTypes.EnsureSounds, tool, S)
+	if not ok then warn("[GunTypes] sons de " .. tool.Name .. " : " .. tostring(err)) end
+	local WeaponServer = require(ReplicatedStorage:WaitForChild("WeaponSystem"):WaitForChild("WeaponServer"))
+	WeaponServer.Setup(tool, GunTypes.Server(tool))
+end
+
+return GunTypes]=] },
+	},
+	hook = (function()
+-- 🔫 [NewGuns v1] FABRICATION DES ARMES + REGEN COIL
+-- Lit les modèles de Workspace ▸ « new guns and regen coil. » ▸ Model (rien n'y est modifié)
+-- et fabrique un vrai Tool par arme dans ServerStorage ▸ NewGuns, sur le modèle de ton AK47
+-- (Handle, Flash, Receiver, WeaponHud, Recoil) : chaque pièce est remise droite, mise à
+-- l'échelle de tes armes, soudée au Handle ; la main, le canon et le repère de visée sont
+-- calculés depuis la forme de l'arme. Chaque arme reçoit 4 petits scripts :
+--   Stats (ses chiffres), GunClient, GunServer, GunWeld (qui appellent GunTypes).
+-- Le Regen Coil est copié dans ServerStorage ▸ RegenCoil avec un nouveau script serveur
+-- (l'ancien script est DÉSACTIVÉ, pas supprimé).
+local SS = game:GetService("ServerStorage")
+local RS = game:GetService("ReplicatedStorage")
+local ID = "NewGuns"
+
+-- 📋 LES 129 ARMES : N = nom du Tool, Src = nom du modèle source, T = type, F/U = avant/dessus du modèle source
+local ROWS = {
+	{ N = "Beretta 92fs", Src = "Beretta 92fs", Mesh = nil, T = "PISTOL", Sight = "Iron", Fire = "PISTOL", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 34, FireRate = 1/5, ClipSize = 15, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 1.7 } },
+	{ N = "Beretta M1951", Src = "Beretta M1951", Mesh = nil, T = "PISTOL", Sight = "Iron", Fire = "PISTOL", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 38, FireRate = 1/5, ClipSize = 8, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 1.7 } },
+	{ N = "Desert Eagle", Src = "Deagle", Mesh = nil, T = "PISTOL", Sight = "Iron", Fire = "PISTOL", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 48, FireRate = 1/3, ClipSize = 7, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 1.7 } },
+	{ N = "FNX-45", Src = "FNX-45", Mesh = nil, T = "PISTOL", Sight = "Iron", Fire = "PISTOL", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 37, FireRate = 1/5, ClipSize = 15, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 1.7 } },
+	{ N = "Five-seven", Src = "Five-seven", Mesh = nil, T = "PISTOL", Sight = "Iron", Fire = "PISTOL", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 30, FireRate = 1/6, ClipSize = 20, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 1.7 } },
+	{ N = "Glock 17", Src = "Glock 17", Mesh = nil, T = "PISTOL", Sight = "Iron", Fire = "PISTOL", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 32, FireRate = 1/6, ClipSize = 17, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 1.7 } },
+	{ N = "M1911", Src = "M1911", Mesh = nil, T = "PISTOL", Sight = "Iron", Fire = "PISTOL", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 40, FireRate = 1/5, ClipSize = 7, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 1.7 } },
+	{ N = "MP443", Src = "MP443", Mesh = nil, T = "PISTOL", Sight = "Iron", Fire = "PISTOL", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 34, FireRate = 1/5, ClipSize = 17, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 1.7 } },
+	{ N = "PB", Src = "PB", Mesh = nil, T = "PISTOL", Sight = "Iron", Fire = "PISTOL", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 30, FireRate = 1/5, ClipSize = 8, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 1.7 } },
+	{ N = "PM Makarov", Src = "PM Makarov", Mesh = nil, T = "PISTOL", Sight = "Iron", Fire = "PISTOL", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 30, FireRate = 1/5, ClipSize = 8, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 1.7 } },
+	{ N = "USP", Src = "USP", Mesh = nil, T = "PISTOL", Sight = "Iron", Fire = "PISTOL", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 36, FireRate = 1/5, ClipSize = 12, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 1.7 } },
+	{ N = "Stechkin APS", Src = "Stechkin APS", Mesh = nil, T = "MPISTOL", Sight = "Iron", Fire = "PISTOL", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 15, FireRate = 1/12, ClipSize = 20, SpareAmmo = 600, Headshot = 1.7, Pellets = 1, Reload = 1.8 } },
+	{ N = "Chiappa Rhino", Src = "Chiappa Rhino", Mesh = nil, T = "REVOLVER", Sight = "Iron", Fire = "REV", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 60, FireRate = 0.4, ClipSize = 6, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 2.3 } },
+	{ N = "Manurhin Mr93", Src = "Manurhin Mr93", Mesh = nil, T = "REVOLVER", Sight = "Iron", Fire = "REV", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 60, FireRate = 0.4, ClipSize = 6, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 2.3 } },
+	{ N = "Mateba 2006m", Src = "Mateba 2006m", Mesh = nil, T = "REVOLVER", Sight = "Iron", Fire = "REV", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 64, FireRate = 0.4, ClipSize = 6, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 2.3 } },
+	{ N = "S&W 29", Src = "S&W 29", Mesh = nil, T = "REVOLVER", Sight = "Iron", Fire = "REV", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 68, FireRate = 0.45, ClipSize = 6, SpareAmmo = 600, Headshot = 1.8, Pellets = 1, Reload = 2.3 } },
+	{ N = "Taurus Raging Judge", Src = "Taurus Raging Judge", Mesh = nil, T = "REVOLVER", Sight = "Iron", Fire = "REV", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 14, FireRate = 1/2, ClipSize = 5, SpareAmmo = 600, Headshot = 1.8, Pellets = 6, Reload = 2.3 } },
+	{ N = "Colt 9mm", Src = "Colt 9mm", Mesh = nil, T = "SMG", Sight = "Iron", Fire = "SMG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 16, FireRate = 1/12, ClipSize = 32, SpareAmmo = 510, Headshot = 1.7, Pellets = 1, Reload = 2.2 } },
+	{ N = "Danuvia 43M", Src = "Danuvia 43M", Mesh = nil, T = "SMG", Sight = "Iron", Fire = "SMG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 17, FireRate = 1/11, ClipSize = 40, SpareAmmo = 510, Headshot = 1.7, Pellets = 1, Reload = 2.2 } },
+	{ N = "FN P-90", Src = "FN P-90", Mesh = nil, T = "SMG", Sight = "Iron", Fire = "SMG", F = {0,0,1}, U = {1,0,0}, Bp = true, S = { Damage = 14, FireRate = 1/15, ClipSize = 50, SpareAmmo = 510, Headshot = 1.7, Pellets = 1, Reload = 2.2 } },
+	{ N = "IMI UZI", Src = "IMI UZI", Mesh = nil, T = "SMG", Sight = "Iron", Fire = "SMG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 17, FireRate = 1/10, ClipSize = 32, SpareAmmo = 510, Headshot = 1.7, Pellets = 1, Reload = 2.2 } },
+	{ N = "Kriss Vector", Src = "Kriss Vector", Mesh = nil, T = "SMG", Sight = "Iron", Fire = "SMG", F = {1,0,0}, U = {0,0,1}, Bp = false, S = { Damage = 14, FireRate = 1/18, ClipSize = 25, SpareAmmo = 510, Headshot = 1.7, Pellets = 1, Reload = 2.2 } },
+	{ N = "MP5", Src = "MP5", Mesh = nil, T = "SMG", Sight = "Iron", Fire = "SMG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 16, FireRate = 1/13, ClipSize = 30, SpareAmmo = 510, Headshot = 1.7, Pellets = 1, Reload = 2.2 } },
+	{ N = "MP5SD", Src = "MP5SD", Mesh = nil, T = "SMG", Sight = "Iron", Fire = "SMG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 15, FireRate = 1/13, ClipSize = 30, SpareAmmo = 510, Headshot = 1.7, Pellets = 1, Reload = 2.2 } },
+	{ N = "MP7", Src = "MP7", Mesh = nil, T = "SMG", Sight = "Iron", Fire = "SMG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 14, FireRate = 1/15, ClipSize = 40, SpareAmmo = 510, Headshot = 1.7, Pellets = 1, Reload = 2.2 } },
+	{ N = "MP9", Src = "MP9", Mesh = nil, T = "SMG", Sight = "Iron", Fire = "SMG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 14, FireRate = 1/16, ClipSize = 30, SpareAmmo = 510, Headshot = 1.7, Pellets = 1, Reload = 2.2 } },
+	{ N = "Sig MPX", Src = "Sig MPX", Mesh = nil, T = "SMG", Sight = "Iron", Fire = "SMG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 15, FireRate = 1/14, ClipSize = 30, SpareAmmo = 510, Headshot = 1.7, Pellets = 1, Reload = 2.2 } },
+	{ N = "vz 26", Src = "vz 26", Mesh = nil, T = "SMG", Sight = "Iron", Fire = "SMG", F = {1,0,0}, U = {0,0,1}, Bp = false, S = { Damage = 17, FireRate = 1/11, ClipSize = 32, SpareAmmo = 510, Headshot = 1.7, Pellets = 1, Reload = 2.2 } },
+	{ N = "A-545", Src = "A-545", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "A91", Src = "A91", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = true, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "AAI ACR", Src = "AAI ACR", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "AEK 971", Src = "AEK 971", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "AEK-918G", Src = "AEK-918G", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "AG-043", Src = "AG-043", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "AKM", Src = "AKM", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 28, FireRate = 1/9, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "AKS-74U", Src = "AKS-74U", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 24, FireRate = 1/12, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "AMB-17", Src = "AMB-17", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "AMD-65", Src = "AMD-65", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 28, FireRate = 1/9, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "APS", Src = "APS", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "AR-18", Src = "AR-18", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "AS VAL", Src = "AS VAL", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 25, FireRate = 1/13, ClipSize = 20, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "AUG A-3", Src = "AUG A-3", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = true, S = { Damage = 26, FireRate = 1/11, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Ak-109", Src = "Ak-109", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Ak-47", Src = "Ak-47", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 28, FireRate = 1/9, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Ak-74", Src = "Ak-74", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Beretta ARX-160", Src = "Beretta ARX-160", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "C7A2", Src = "C7A2", Mesh = nil, T = "AR", Sight = "X3", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/12, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "CZ 805 Bren", Src = "CZ 805 Bren", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Colt ACR", Src = "Colt ACR", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "DT MDR-C", Src = "DT MDR-C", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = true, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "FAMAS", Src = "FAMAS", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = true, S = { Damage = 24, FireRate = 1/15, ClipSize = 25, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "FB Beryl", Src = "FB Beryl", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "G36", Src = "G36", Mesh = nil, T = "AR", Sight = "X3", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/12, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "HK XM8", Src = "HK XM8", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "HK33", Src = "HK33", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "HK416", Src = "HK416", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Honeybadger", Src = "Honeybadger", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 25, FireRate = 1/13, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Howa Type-89", Src = "Howa Type-89", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "IMI Galil", Src = "IMI Galil", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 27, FireRate = 1/10, ClipSize = 35, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "IWI ACE", Src = "IWI ACE", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Kalashnikov SR-1", Src = "Kalashnikov SR-1", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "L85A2", Src = "L85A2", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = true, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "M16A1", Src = "M16A1", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "M4A4", Src = "M4A4", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Mk47 mutant", Src = "Mk47 mutant", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 29, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Strix AR", Src = "Model", Mesh = "rbxassetid://9132817089", T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "OTs Groza", Src = "OTs Groza", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = true, S = { Damage = 27, FireRate = 1/10, ClipSize = 20, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Perun X16", Src = "Perun X16", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "STG-44", Src = "STG-44", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 29, FireRate = 1/8, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Scar L", Src = "Scar L", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "TKB-0146", Src = "TKB-0146", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = true, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "TKB-408", Src = "TKB-408", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = true, S = { Damage = 26, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Type-86", Src = "Type-86", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = true, S = { Damage = 26, FireRate = 1/11, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "Vz.58", Src = "Vz.58", Mesh = nil, T = "AR", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 28, FireRate = 1/12, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4 } },
+	{ N = "An-94", Src = "An-94", Mesh = nil, T = "BURST", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 30, FireRate = 1/18, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.4, BurstCount = 2, BurstDelay = 0.3 } },
+	{ N = "ASH 12.7", Src = "ASH 12.7", Mesh = nil, T = "BATTLE", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 40, FireRate = 1/6, ClipSize = 10, SpareAmmo = 400, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "Ak-308", Src = "Ak-308", Mesh = nil, T = "BATTLE", Sight = "Iron", Fire = "AK", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 34, FireRate = 1/7, ClipSize = 20, SpareAmmo = 400, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "B&T APC-308", Src = "B&T APC-308", Mesh = nil, T = "BATTLE", Sight = "Iron", Fire = "RIFLE", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 34, FireRate = 1/7, ClipSize = 20, SpareAmmo = 400, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "Beretta ARX-200", Src = "Beretta ARX-200", Mesh = nil, T = "BATTLE", Sight = "Iron", Fire = "RIFLE", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 34, FireRate = 1/7, ClipSize = 20, SpareAmmo = 400, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "FN FAL", Src = "FN FAL", Mesh = nil, T = "BATTLE", Sight = "Iron", Fire = "RIFLE", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 35, FireRate = 1/7, ClipSize = 20, SpareAmmo = 400, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "HCAR", Src = "HCAR", Mesh = nil, T = "BATTLE", Sight = "Iron", Fire = "RIFLE", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 34, FireRate = 1/8, ClipSize = 20, SpareAmmo = 400, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "HK G3", Src = "HK G3", Mesh = nil, T = "BATTLE", Sight = "Iron", Fire = "RIFLE", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 35, FireRate = 1/9, ClipSize = 20, SpareAmmo = 400, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "Zastava M17", Src = "Zastava M17", Mesh = nil, T = "BATTLE", Sight = "Iron", Fire = "RIFLE", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 34, FireRate = 1/7, ClipSize = 20, SpareAmmo = 400, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "Dragunov MA", Src = "Dragunov MA", Mesh = nil, T = "DMR", Sight = "Iron", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 60, FireRate = 1/3, ClipSize = 10, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "FD338", Src = "FD338", Mesh = nil, T = "DMR", Sight = "Iron", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 74, FireRate = 1/3, ClipSize = 10, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "HK417", Src = "HK417", Mesh = nil, T = "DMR", Sight = "Iron", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 60, FireRate = 1/3, ClipSize = 20, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "M14 EBR", Src = "M14 EBR", Mesh = nil, T = "DMR", Sight = "Iron", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 58, FireRate = 1/3, ClipSize = 20, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "PSG-1", Src = "PSG-1", Mesh = nil, T = "DMR", Sight = "Sniper", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 70, FireRate = 0.2857, ClipSize = 5, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "SL-9", Src = "SL-9", Mesh = nil, T = "DMR", Sight = "Iron", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 60, FireRate = 1/3, ClipSize = 10, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "SR-25", Src = "SR-25", Mesh = nil, T = "DMR", Sight = "Iron", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 60, FireRate = 1/3, ClipSize = 20, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "SVD", Src = "SVD", Mesh = nil, T = "DMR", Sight = "Sniper", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 65, FireRate = 1/3, ClipSize = 10, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "SVDK", Src = "SVDK", Mesh = nil, T = "DMR", Sight = "Iron", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 72, FireRate = 1/3, ClipSize = 10, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "SVDM", Src = "SVDM", Mesh = nil, T = "DMR", Sight = "Iron", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 60, FireRate = 1/3, ClipSize = 10, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "SVDS", Src = "SVDS", Mesh = nil, T = "DMR", Sight = "Iron", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 60, FireRate = 1/3, ClipSize = 10, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "SVU", Src = "SVU", Mesh = nil, T = "DMR", Sight = "Iron", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 58, FireRate = 1/4, ClipSize = 10, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "VSK 94", Src = "VSK 94", Mesh = nil, T = "DMR", Sight = "Iron", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 48, FireRate = 1/5, ClipSize = 20, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "VSS Vintorez", Src = "VSS Vintorez", Mesh = nil, T = "DMR", Sight = "Sniper", Fire = "SEMI", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 45, FireRate = 1/5, ClipSize = 20, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "Wa 2000", Src = "Wa 2000", Mesh = nil, T = "DMR", Sight = "Sniper", Fire = "SEMI", F = {1,0,0}, U = {0,0,-1}, Bp = true, S = { Damage = 72, FireRate = 1/3, ClipSize = 6, SpareAmmo = 300, Headshot = 2.0, Pellets = 1, Reload = 2.6 } },
+	{ N = "Accuracy International AX50", Src = "Acuuracy International AX50", Mesh = nil, T = "SNIPER", Sight = "Sniper", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 140, FireRate = 1.1, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "Anzio 20mm", Src = "Anzio 20mm", Mesh = nil, T = "SNIPER", Sight = "Sniper", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 160, FireRate = 1.5, ClipSize = 3, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 3.4, Range = 2000 } },
+	{ N = "Barrett M99", Src = "Barrett M99", Mesh = nil, T = "SNIPER", Sight = "Sniper", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = true, S = { Damage = 145, FireRate = 0.9, ClipSize = 1, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.0, Range = 2000 } },
+	{ N = "Bushmaster Ba-50", Src = "Bushmaster Ba-50", Mesh = nil, T = "SNIPER", Sight = "X3", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 135, FireRate = 1.1, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "DSR-1", Src = "DSR-1", Mesh = nil, T = "SNIPER", Sight = "Iron", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = true, S = { Damage = 120, FireRate = 1.1, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "L118a1", Src = "L118a1", Mesh = nil, T = "SNIPER", Sight = "Sniper", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 125, FireRate = 1.1, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "M200", Src = "M200", Mesh = nil, T = "SNIPER", Sight = "Sniper", Fire = "SNIPER", F = {1,0,0}, U = {0,0,-1}, Bp = false, S = { Damage = 125, FireRate = 1.1, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "M24A2", Src = "M24A2", Mesh = nil, T = "SNIPER", Sight = "Sniper", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 115, FireRate = 1.1, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "McMillan CS5", Src = "McMillan CS5", Mesh = nil, T = "SNIPER", Sight = "Sniper", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 125, FireRate = 1.1, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "PGM Hecate II", Src = "PGM Hecate II", Mesh = nil, T = "SNIPER", Sight = "Sniper", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 140, FireRate = 1.1, ClipSize = 7, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "Sako TRG-42", Src = "Sako TRG-42", Mesh = nil, T = "SNIPER", Sight = "Sniper", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 125, FireRate = 1.1, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "Savage Arms Axis II", Src = "Savage Arms Axis II", Mesh = nil, T = "SNIPER", Sight = "Sniper", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 110, FireRate = 1.1, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "Serbu BFG 50", Src = "Serbu BFG 50", Mesh = nil, T = "SNIPER", Sight = "Sniper", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 145, FireRate = 0.9, ClipSize = 1, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.0, Range = 2000 } },
+	{ N = "Snipex Alligator", Src = "Snipex Alligator", Mesh = nil, T = "SNIPER", Sight = "X4", Fire = "SNIPER", F = {1,0,0}, U = {0,0,-1}, Bp = false, S = { Damage = 150, FireRate = 1.3, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "Snipex T-rex", Src = "Snipex T-rex", Mesh = nil, T = "SNIPER", Sight = "Sniper", Fire = "SNIPER", F = {1,0,0}, U = {0,0,-1}, Bp = false, S = { Damage = 150, FireRate = 1.3, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "Steyr Scout", Src = "Steyr Scout", Mesh = nil, T = "SNIPER", Sight = "X4", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 105, FireRate = 0.9, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "Truvelo CMS 20", Src = "Truvelo CMS 20", Mesh = nil, T = "SNIPER", Sight = "X3", Fire = "SNIPER", F = {1,0,0}, U = {0,0,-1}, Bp = false, S = { Damage = 150, FireRate = 1.3, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "Zastava black arrow", Src = "Zastava black arrow", Mesh = nil, T = "SNIPER", Sight = "Sniper", Fire = "SNIPER", F = {1,0,0}, U = {0,0,-1}, Bp = false, S = { Damage = 140, FireRate = 1.1, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 2.8, Range = 2000 } },
+	{ N = "Barrett M82A1", Src = "Barrett M82A1", Mesh = nil, T = "AMR", Sight = "Sniper", Fire = "SNIPER", F = {1,0,0}, U = {0,0,-1}, Bp = false, S = { Damage = 110, FireRate = 0.6, ClipSize = 10, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 3.2, Range = 2000 } },
+	{ N = "OSV-96", Src = "OSV-96", Mesh = nil, T = "AMR", Sight = "Iron", Fire = "SNIPER", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 110, FireRate = 0.6, ClipSize = 5, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 3.2, Range = 2000 } },
+	{ N = "Mossberg 590", Src = "Mossberg 590", Mesh = nil, T = "PUMP", Sight = "Iron", Fire = "SG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 15, FireRate = 0.55, ClipSize = 8, SpareAmmo = 250, Headshot = 1.5, Pellets = 12, Reload = 1/2 } },
+	{ N = "Spas 12", Src = "Spas 12", Mesh = nil, T = "PUMP", Sight = "Iron", Fire = "SG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 15, FireRate = 1/2, ClipSize = 8, SpareAmmo = 250, Headshot = 1.5, Pellets = 12, Reload = 1/2 } },
+	{ N = "Armsel Striker", Src = "Armsel Striker", Mesh = nil, T = "SEMISG", Sight = "Iron", Fire = "SG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 12, FireRate = 0.35, ClipSize = 12, SpareAmmo = 250, Headshot = 1.5, Pellets = 10, Reload = 0.45 } },
+	{ N = "Benelli M4", Src = "Benelli M4", Mesh = nil, T = "SEMISG", Sight = "Iron", Fire = "SG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 12, FireRate = 0.32, ClipSize = 7, SpareAmmo = 250, Headshot = 1.5, Pellets = 10, Reload = 0.45 } },
+	{ N = "Ithaca Mag-10", Src = "Itacha Mag-10", Mesh = nil, T = "SEMISG", Sight = "Iron", Fire = "SG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 14, FireRate = 0.4, ClipSize = 3, SpareAmmo = 250, Headshot = 1.5, Pellets = 10, Reload = 0.45 } },
+	{ N = "AA-12", Src = "AA-12", Mesh = nil, T = "AUTOSG", Sight = "Iron", Fire = "SG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 10, FireRate = 1/5, ClipSize = 20, SpareAmmo = 250, Headshot = 1.5, Pellets = 8, Reload = 2.6 } },
+	{ N = "K3", Src = "K3", Mesh = nil, T = "LMG", Sight = "Iron", Fire = "LMG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 22, FireRate = 1/12, ClipSize = 100, SpareAmmo = 500, Headshot = 1.7, Pellets = 1, Reload = 4.2 } },
+	{ N = "Kodiak LMG", Src = "Model", Mesh = "rbxassetid://9128281727", T = "LMG", Sight = "Iron", Fire = "LMG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 24, FireRate = 1/11, ClipSize = 100, SpareAmmo = 500, Headshot = 1.7, Pellets = 1, Reload = 4.2 } },
+	{ N = "PKM", Src = "PKM", Mesh = nil, T = "LMG", Sight = "Iron", Fire = "LMG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 28, FireRate = 1/10, ClipSize = 100, SpareAmmo = 500, Headshot = 1.7, Pellets = 1, Reload = 4.2 } },
+	{ N = "Ultimax 100", Src = "Ultimax 100", Mesh = nil, T = "LMG", Sight = "Iron", Fire = "LMG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 22, FireRate = 1/10, ClipSize = 100, SpareAmmo = 500, Headshot = 1.7, Pellets = 1, Reload = 4.2 } },
+	{ N = "Panzerfaust 3", Src = "Panzerfaust 3", Mesh = nil, T = "LAUNCHER", Sight = "Launcher", Fire = "RPG", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 200, FireRate = 1/8, ClipSize = 1, SpareAmmo = 1000, Headshot = 1.0, Pellets = 1, Reload = 3.0, Range = 2000 } },
+}
+
+-- ════════════════════════════════════════════════════════════
+-- 📐 RÈGLES DE FORME (mesurées sur tes armes : AK47, Deagle, Sniper, RPG)
+-- repère de l'arme : X = droite, Y = haut, Z = vers l'ARRIÈRE (crosse)
+-- ════════════════════════════════════════════════════════════
+local LONG_SCALE, PISTOL_SCALE, MAX_LEN = 0.73, 1.15, 9   -- les nouveaux modèles sont ~1,37× plus grands que tes armes
+local PISTOL_T = { PISTOL = true, MPISTOL = true, REVOLVER = true }
+-- où est la main (part de la longueur, depuis la crosse)
+local HAND = { AR = 0.42, BATTLE = 0.42, BURST = 0.42, AUTOSG = 0.42, LMG = 0.42, DMR = 0.40, SMG = 0.40,
+	PUMP = 0.40, SEMISG = 0.40, SNIPER = 0.34, AMR = 0.34, LAUNCHER = 0.54 }
+local BULLPUP_HAND = 0.58
+-- Tool.Grip de TON AK47 (armes longues) et de TON Deagle (pistolets)
+local GRIP_LONG = CFrame.new(0.2, -0.4, 0.2, 0.97014, 0, 0.24254, 0, 1, 0, -0.24254, 0, 0.97014)
+local GRIP_PISTOL = CFrame.new(0, -0.3, 0.15, 0.94916, 0, 0.31478, -0.00316, 0.99995, 0.00954, -0.31477, -0.01005, 0.94912)
+local LABEL = { PISTOL = "Pistolet", MPISTOL = "Pistolet automatique", REVOLVER = "Revolver", SMG = "SMG",
+	AR = "Fusil d'assaut", BURST = "Fusil d'assaut (rafale)", BATTLE = "Fusil de combat", DMR = "Fusil de précision",
+	SNIPER = "Sniper à verrou", AMR = "Anti-matériel", PUMP = "Fusil à pompe", SEMISG = "Fusil à pompe semi-auto",
+	AUTOSG = "Fusil à pompe automatique", LMG = "Mitrailleuse", LAUNCHER = "Lance-roquette" }
+
+local function srcRoot() return workspace:FindFirstChild("new guns and regen coil.") end
+local function srcContainer()
+	local r = srcRoot()
+	return r and r:FindFirstChild("Model")
+end
+local function meshIdOf(p)
+	local ok, v = pcall(function() return p.MeshId end)
+	if ok and type(v) == "string" and v ~= "" then return v end
+	local ok2, c = pcall(function() return p.MeshContent end)
+	if ok2 and c then
+		local ok3, u = pcall(function() return c.Uri end)
+		if ok3 and type(u) == "string" then return u end
+	end
+	return ""
+end
+-- le modèle source d'une arme (les 2 armes appelées « Model » sont reconnues par leur mesh)
+local function findSrc(container, row)
+	if row.Mesh then
+		local id = string.match(row.Mesh, "%d+")
+		for _, m in ipairs(container:GetChildren()) do
+			if m.Name == row.Src and m:IsA("Model") then
+				for _, p in ipairs(m:GetDescendants()) do
+					if p:IsA("MeshPart") and string.find(meshIdOf(p), id, 1, true) then return m end
+				end
+			end
+		end
+		return nil
+	end
+	local m = container:FindFirstChild(row.Src)
+	return (m and m:IsA("Model")) and m or nil
+end
+
+-- boîte englobante des pièces, dans le repère « frame »
+local function aabb(parts, frame, scale)
+	scale = scale or 1
+	local lo = Vector3.new(math.huge, math.huge, math.huge)
+	local hi = -lo
+	for _, p in ipairs(parts) do
+		local cf = frame:ToObjectSpace(p.CFrame)
+		local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = cf:GetComponents()
+		local s = p.Size / 2
+		local e = Vector3.new(
+			math.abs(r00) * s.X + math.abs(r01) * s.Y + math.abs(r02) * s.Z,
+			math.abs(r10) * s.X + math.abs(r11) * s.Y + math.abs(r12) * s.Z,
+			math.abs(r20) * s.X + math.abs(r21) * s.Y + math.abs(r22) * s.Z)
+		lo = lo:Min(cf.Position - e)
+		hi = hi:Max(cf.Position + e)
+	end
+	return lo * scale, hi * scale
+end
+local function clearJoints(inst)
+	for _, d in ipairs(inst:GetDescendants()) do
+		if d:IsA("JointInstance") or d:IsA("WeldConstraint") then d:Destroy() end
+	end
+end
+local function setEnabled(s, on)
+	if not pcall(function() s.Enabled = on end) then pcall(function() s.Disabled = not on end) end
+end
+local function fmtNum(x)
+	if type(x) ~= "number" then return tostring(x) end
+	if x > 0 and x < 1 then
+		local inv = 1 / x
+		local r = math.floor(inv + 0.5)
+		if r > 1 and math.abs(inv - r) < 1e-4 then return "1/" .. r end
+	end
+	if x == math.floor(x) then return tostring(math.floor(x)) end
+	return string.format("%.4g", x)
+end
+
+-- ════════════════════════════════════════════════════════════
+-- 📜 PETITS SCRIPTS DE CHAQUE ARME
+-- ════════════════════════════════════════════════════════════
+local CLIENT_SRC = [==[
+-- [NewGuns v1] Client de l'arme : tout vient de ReplicatedStorage ▸ WeaponSystem ▸ GunTypes
+-- (animations, tir, visée par TYPE) + le module « Stats » de cette arme. Ne rien changer ici.
+local RS = game:GetService("ReplicatedStorage")
+local WC = require(RS.WeaponSystem.WeaponController)
+local AnimLive = require(RS:WaitForChild("AnimLive"))
+local GunTypes = require(RS.WeaponSystem:WaitForChild("GunTypes"))
+AnimLive.Setup(WC, script.Parent, GunTypes.Client(script.Parent))
+]==]
+local SERVER_SRC = [==[
+-- [NewGuns v1] Serveur de l'arme : dégâts, cadence et munitions vérifiés par WeaponServer.
+local RS = game:GetService("ReplicatedStorage")
+local GunTypes = require(RS:WaitForChild("WeaponSystem"):WaitForChild("GunTypes"))
+GunTypes.ServerSetup(script.Parent)
+]==]
+local WELD_SRC = [==[
+-- [NewGuns v1] Bras du personnage (3e personne) : la prise en main du TYPE de l'arme.
+local RS = game:GetService("ReplicatedStorage")
+local WeaponWeld = require(RS.WeaponSystem.WeaponWeld)
+local GunTypes = require(RS.WeaponSystem:WaitForChild("GunTypes"))
+WeaponWeld.Setup(script.Parent, GunTypes.Weld(script.Parent))
+]==]
+
+local function statsSource(row, fire)
+	local s = row.S
+	local o = {}
+	local function add(l) table.insert(o, l) end
+	add(string.format("-- 📋 STATS de « %s » — %s · viseur %s   [NewGuns v1]", row.N, LABEL[row.T] or row.T, row.Sight))
+	add("-- Change les chiffres ICI : le client ET le serveur relisent ce module (rien d'autre à toucher).")
+	add("return {")
+	add(string.format("\tType = %q,        -- PISTOL MPISTOL REVOLVER SMG AR BURST BATTLE DMR SNIPER AMR PUMP SEMISG AUTOSG LMG LAUNCHER", row.T))
+	add(string.format("\tSight = %q,       -- Iron RedDot Holo X2 X3 X4 Sniper Launcher (visée + sensibilité)", row.Sight))
+	add(string.format("\tFire = %q,        -- famille du son de tir (GunTypes.FireSounds)", row.Fire))
+	add(string.format("\tDamage = %s,        -- dégâts par balle%s", fmtNum(s.Damage), (s.Pellets or 1) > 1 and " (par PLOMB)" or ""))
+	add(string.format("\tFireRate = %s,      -- secondes entre deux tirs", fmtNum(s.FireRate)))
+	add(string.format("\tClipSize = %s, SpareAmmo = %s,   -- chargeur / réserve", fmtNum(s.ClipSize), fmtNum(s.SpareAmmo)))
+	add(string.format("\tHeadshot = %s,      -- multiplicateur de dégâts à la tête", fmtNum(s.Headshot)))
+	add(string.format("\tPellets = %s,       -- plombs par tir", fmtNum(s.Pellets or 1)))
+	add(string.format("\tReload = %s,        -- secondes de rechargement%s", fmtNum(s.Reload),
+		(row.T == "PUMP" or row.T == "SEMISG") and " (PAR CARTOUCHE)" or ""))
+	add(string.format("\tRange = %s,", fmtNum(s.Range or 1000)))
+	if s.BurstCount then
+		add(string.format("\tBurstCount = %s, BurstDelay = %s,   -- coups par rafale / pause entre deux rafales", fmtNum(s.BurstCount), fmtNum(s.BurstDelay or 0.3)))
+	end
+	if fire then
+		add("\t-- 🔊 sons : ceux de tes armes (aucun nouveau son). Change l'Id pour changer le son de tir.")
+		add(string.format("\tSounds = { Fire = { Id = %q, Volume = %s } },", fire.Id, fmtNum(fire.Volume or 0.5)))
+	end
+	add("\t-- réglages fins optionnels : ADS = { FOV = 55 }, Client = { Feel = { CamUp = 1 } }")
+	add("}")
+	return table.concat(o, "\n")
+end
+
+-- ════════════════════════════════════════════════════════════
+-- 💚 REGEN COIL (script serveur)
+-- ════════════════════════════════════════════════════════════
+local REGEN_SRC = [==[
+-- 💚 REGEN COIL — version serveur (anti-cumul, anti-triche)   [NewGuns v1]
+-- Tant que le coil est TENU en main : +3 PV par seconde (par pas de 0,5 s), jamais au-dessus
+-- du maximum. Tout est décidé ICI, côté serveur : le client ne peut rien changer.
+-- Même principe que ton Speed Coil : un attribut sur le Humanoid empêche deux coils de soigner
+-- en même temps, et tout s'arrête au rangement, à la mort ou si l'outil disparaît.
+local HEAL_PER_SEC = 3     -- PV rendus par seconde
+local STEP = 0.5           -- un petit soin toutes les 0,5 s
+
+local tool = script.Parent
+local handle = tool:WaitForChild("Handle")
+local sound = handle:FindFirstChild("CoilSound")
+local fx = handle:FindFirstChild("RegenFX")
+local ACTIVE = "RegenCoil_Active"                       -- attribut du Humanoid : quel coil soigne
+local myId = game:GetService("HttpService"):GenerateGUID(false)
+local gen = 0
+local current = nil
+
+local function setFx(on) if fx then fx.Enabled = on end end
+
+local function stop()
+	gen += 1
+	setFx(false)
+	local hum = current
+	current = nil
+	if hum and hum:GetAttribute(ACTIVE) == myId then hum:SetAttribute(ACTIVE, nil) end
+end
+
+tool.Equipped:Connect(function()
+	local char = tool.Parent
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return end
+	stop()
+	gen += 1
+	local my = gen
+	current = hum
+	hum:SetAttribute(ACTIVE, myId)   -- le dernier coil sorti est le seul qui soigne
+	if sound then sound:Play() end
+	hum.Died:Once(function() if my == gen then stop() end end)
+	task.spawn(function()
+		while true do
+			task.wait(STEP)   -- on attend AVANT de soigner : sortir/ranger vite ne rend rien
+			if my ~= gen or tool.Parent ~= char or hum.Parent ~= char or hum.Health <= 0 then break end
+			if hum:GetAttribute(ACTIVE) ~= myId then break end
+			local healing = hum.Health < hum.MaxHealth
+			setFx(healing)   -- ✨ particules vertes seulement quand on soigne vraiment
+			if healing then
+				hum.Health = math.min(hum.MaxHealth, hum.Health + HEAL_PER_SEC * STEP)
+			end
+		end
+		if my == gen then stop() end
+	end)
+end)
+tool.Unequipped:Connect(stop)
+tool.AncestryChanged:Connect(function(_, parent)
+	if parent == nil then stop() end
+end)
+]==]
+
+local function makeRegenFX(handle)
+	local e = Instance.new("ParticleEmitter")
+	e.Name = "RegenFX"
+	e.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	e.Color = ColorSequence.new(Color3.fromRGB(120, 255, 140), Color3.fromRGB(40, 200, 90))
+	e.LightEmission = 0.7
+	e.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 0) })
+	e.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1) })
+	e.Lifetime = NumberRange.new(0.7, 1.1)
+	e.Rate = 14
+	e.Speed = NumberRange.new(1.5, 2.5)
+	e.SpreadAngle = Vector2.new(35, 35)
+	e.Acceleration = Vector3.new(0, 2, 0)
+	e.EmissionDirection = Enum.NormalId.Top
+	e.Enabled = false
+	e:SetAttribute("InstalledBy", ID)
+	e.Parent = handle
+	return e
+end
+
+-- ════════════════════════════════════════════════════════════
+-- 🔧 FABRICATION D'UNE ARME
+-- ════════════════════════════════════════════════════════════
+local function buildGun(row, container, T, GT)
+	local AK, RPG = T.AK, T.RPG
+	local src = findSrc(container, row)
+	assert(src, "modèle source « " .. row.Src .. " » introuvable")
+	local parts = {}
+	for _, p in ipairs(src:GetDescendants()) do
+		if p:IsA("BasePart") then table.insert(parts, p) end
+	end
+	assert(#parts > 0, "aucune pièce dans le modèle source")
+
+	-- 1) repère de l'arme (canon devant, dessus en haut), centré sur la boîte
+	local wlo, whi = aabb(parts, CFrame.new())
+	local c = (wlo + whi) / 2
+	local fwd = Vector3.new(row.F[1], row.F[2], row.F[3])
+	local up = Vector3.new(row.U[1], row.U[2], row.U[3])
+	local F = CFrame.lookAt(c, c + fwd, up)
+	local lo0, hi0 = aabb(parts, F)
+	local len0 = hi0.Z - lo0.Z
+	local s = PISTOL_T[row.T] and PISTOL_SCALE or LONG_SCALE
+	if len0 * s > MAX_LEN then s = MAX_LEN / len0 end
+	local lo, hi = lo0 * s, hi0 * s
+	local L, Hgt = hi.Z - lo.Z, hi.Y - lo.Y
+	local rear, front = hi.Z, lo.Z
+
+	-- 2) pièces copiées, remises droites et à l'échelle (repère de l'arme = monde)
+	local body = Instance.new("Model")
+	body.Name = "Body"
+	local glass = {}
+	for _, p in ipairs(parts) do
+		local rel = F:ToObjectSpace(p.CFrame)
+		local np = p:Clone()
+		clearJoints(np)
+		for _, ch in ipairs(np:GetChildren()) do
+			if ch:IsA("Script") or ch:IsA("LocalScript") then ch:Destroy() end
+		end
+		np.Size = p.Size * s
+		np.CFrame = CFrame.new(rel.Position * s) * rel.Rotation
+		np.Anchored = false
+		np.CanCollide = false
+		np.CanTouch = false
+		np.Massless = true
+		np.Parent = body
+		if p.Material == Enum.Material.Glass then table.insert(glass, np) end
+	end
+
+	-- 3) dessus de la carcasse (sous la lunette s'il y en a une)
+	local top = hi.Y
+	local glo, ghi = nil, nil
+	if #glass > 0 then
+		local high = {}
+		for _, g in ipairs(glass) do
+			local a, b = aabb({ g }, CFrame.new())
+			if ((a.Y + b.Y) / 2 - lo.Y) / math.max(Hgt, 1e-3) > 0.6 then table.insert(high, g) end
+		end
+		if #high > 0 then
+			glo, ghi = aabb(high, CFrame.new())
+			top = glo.Y - 0.05
+		end
+	end
+
+	-- 4) Handle (main), canon, repère d'œil
+	local isPistol = PISTOL_T[row.T] == true
+	local handlePos, muzzle
+	if isPistol then
+		handlePos = Vector3.new(0, top - 0.50 * Hgt, rear - 0.50 * L)
+		muzzle = Vector3.new(0, top - 0.15 * Hgt, front)
+	else
+		local frac = row.Bp and BULLPUP_HAND or (HAND[row.T] or 0.42)
+		local hand = Vector3.new(0, top - 0.80, rear - frac * L)
+		handlePos = hand + Vector3.new(-0.2, 0.4, -0.2)
+		muzzle = Vector3.new(0, top - 0.30, front)
+	end
+	local eye, back, rx
+	if glo then   -- lunette / point rouge : au centre du verre, à l'arrière du verre
+		eye = Vector3.new(0, (glo.Y + ghi.Y) / 2, ghi.Z)
+		back, rx = 0.25, 0
+	elseif isPistol then
+		eye = Vector3.new(0, top + 0.03, rear - 0.08 * L)
+		back, rx = 0.8, 0
+	elseif row.Sight ~= "Iron" and row.Sight ~= "Launcher" then   -- lunette sans verre repéré
+		eye = Vector3.new(0, hi.Y - 0.10, rear - 0.30 * L)
+		back, rx = 0.25, 0
+	else
+		eye = Vector3.new(0, top + 0.06, rear - (row.Bp and 0.45 or 0.25) * L)
+		back, rx = 0.25, -1
+	end
+
+	local handle = AK.Handle:Clone()
+	clearJoints(handle)
+	handle.Name = "Handle"
+	handle.CFrame = CFrame.new(handlePos)
+	handle.Anchored = false
+	handle.CanCollide = false
+	handle.Transparency = 1
+
+	local flashT = (row.T == "LAUNCHER") and RPG or AK
+	local flash = flashT.Flash:Clone()
+	clearJoints(flash)
+	flash.Name = "Flash"
+	flash.CFrame = CFrame.new(muzzle) * flashT.Handle.CFrame:ToObjectSpace(flashT.Flash.CFrame).Rotation
+	flash.Anchored = false
+	flash.CanCollide = false
+	flash.Massless = true
+
+	local tool = Instance.new("Tool")
+	tool.Name = row.N
+	tool.Grip = isPistol and GRIP_PISTOL or GRIP_LONG
+	tool.CanBeDropped = false
+	tool.RequiresHandle = true
+	tool.ToolTip = (LABEL[row.T] or row.T) .. " · " .. row.N
+	tool:SetAttribute("GunType", row.T)
+	tool:SetAttribute("GunSight", row.Sight)
+	tool:SetAttribute("NewGuns", 1)
+
+	handle.Parent = tool
+	flash.Parent = tool
+	local holder = Instance.new("Model")   -- même nom que chez ton RPG (« Part »)
+	holder.Name = "Part"
+	body.Parent = holder
+	holder.Parent = tool
+
+	-- 🚀 lance-roquette : la roquette de TON RPG, posée dans le tube
+	if row.T == "LAUNCHER" then
+		local mis = RPG.Part:FindFirstChild("Missile")
+		assert(mis, "RPG ▸ Part ▸ Missile introuvable")
+		local m = mis:Clone()
+		clearJoints(m)
+		local rot = RPG.Handle.CFrame:ToObjectSpace(mis:GetPivot()).Rotation
+		m:PivotTo(CFrame.new(muzzle) * rot)
+		local size = m:GetExtentsSize()
+		local mlen = math.max(size.X, size.Y, size.Z)
+		local bb = m:GetBoundingBox()
+		local want = Vector3.new(0, muzzle.Y, front + 0.25 * mlen)
+		m:PivotTo(m:GetPivot() + (want - bb.Position))
+		for _, d in ipairs(m:GetDescendants()) do
+			if d:IsA("BasePart") then d.Anchored = false; d.CanCollide = false; d.Massless = true end
+		end
+		m.Parent = holder
+	end
+
+	-- 5) tout est soudé au Handle (vraies Welds : le viewmodel les garde)
+	for _, d in ipairs(tool:GetDescendants()) do
+		if d:IsA("BasePart") and d ~= handle then
+			local w = Instance.new("Weld")
+			w.Name = "GunWeld"
+			w.Part0 = handle
+			w.Part1 = d
+			w.C0 = handle.CFrame:ToObjectSpace(d.CFrame)
+			w.Parent = d
+		end
+	end
+
+	-- 6) visée : repère d'œil (coordonnées du Handle) + AimPoint en secours
+	local e = eye - handlePos
+	local vals = { e.X, e.Y, e.Z, rx, 0, 0, back }
+	local keys = { "SightX", "SightY", "SightZ", "SightRX", "SightRY", "SightRZ", "SightBack" }
+	for i = 1, 7 do tool:SetAttribute(keys[i], vals[i]) end
+	tool:SetAttribute("SightOn", true)
+	tool:SetAttribute("SightDefault", string.format("%.4f,%.4f,%.4f,%.2f,0,0,%.2f", e.X, e.Y, e.Z, rx, back))
+	local ap = Instance.new("Attachment")
+	ap.Name = "AimPoint"
+	ap.Position = e
+	ap.Parent = handle
+
+	-- 7) objets réseau / HUD de ton AK47 (le RPG pour le lance-roquette)
+	local rcv = Instance.new("RemoteEvent")
+	rcv.Name = "Receiver"
+	rcv.Parent = tool
+	local hud = AK:FindFirstChild("WeaponHud")
+	if hud then hud:Clone().Parent = tool end
+	local rec = flashT:FindFirstChild("Recoil") or AK:FindFirstChild("Recoil")
+	if rec and rec:IsA("Animation") then rec:Clone().Parent = tool end
+
+	-- 8) Stats + scripts
+	local fire = GT and GT.FireSounds and GT.FireSounds[row.Fire] or nil
+	local st = Instance.new("ModuleScript")
+	st.Name = "Stats"
+	st.Source = statsSource(row, fire)
+	st.Parent = tool
+	local cl = Instance.new("LocalScript")
+	cl.Name = "GunClient"
+	cl.Source = CLIENT_SRC
+	cl.Parent = tool
+	local sv = Instance.new("Script")
+	sv.Name = "GunServer"
+	sv.Source = SERVER_SRC
+	sv.Parent = tool
+	local wd = Instance.new("Script")
+	wd.Name = "GunWeld"
+	wd.Source = WELD_SRC
+	wd.Parent = tool
+
+	-- 9) sons posés tout de suite dans le Handle (le serveur les revérifie au jeu)
+	if GT and GT.EnsureSounds then
+		local S = {}
+		for k, v in pairs(row.S) do S[k] = v end
+		S.Type, S.Sight, S.Fire = row.T, row.Sight, row.Fire
+		if fire then S.Sounds = { Fire = { Id = fire.Id, Volume = fire.Volume } } end
+		pcall(GT.EnsureSounds, tool, S)
+	end
+	return tool, s
+end
+
+-- ════════════════════════════════════════════════════════════
+local function templates()
+	local AK = SS:FindFirstChild("AK47")
+	local RPG = SS:FindFirstChild("RPG")
+	if not (AK and AK:IsA("Tool") and AK:FindFirstChild("Handle") and AK:FindFirstChild("Flash")) then
+		return nil, "ServerStorage ▸ AK47 (avec Handle et Flash) introuvable : il sert de modèle."
+	end
+	if not (RPG and RPG:IsA("Tool") and RPG:FindFirstChild("Handle") and RPG:FindFirstChild("Flash")
+		and RPG:FindFirstChild("Part") and RPG.Part:FindFirstChild("Missile")) then
+		return nil, "ServerStorage ▸ RPG (avec Handle, Flash, Part ▸ Missile) introuvable : il sert de modèle au lance-roquette."
+	end
+	return { AK = AK, RPG = RPG }
+end
+
+local H = {}
+function H.prepare(reverse)
+	local folder = SS:FindFirstChild("NewGuns")
+	local coil = SS:FindFirstChild("RegenCoil")
+	local mineF = folder ~= nil and folder:GetAttribute("InstalledBy") == ID
+	local mineC = coil ~= nil and coil:GetAttribute("InstalledBy") == ID
+	if reverse then
+		return { installed = mineF or mineC, lines = {} }
+	end
+	if folder and not mineF then
+		return { err = "ServerStorage ▸ NewGuns existe déjà et n'a pas été créé par cet installeur. Renomme-le, puis relance." }
+	end
+	if coil and not mineC then
+		return { err = "ServerStorage ▸ RegenCoil existe déjà et n'a pas été créé par cet installeur. Renomme-le, puis relance." }
+	end
+	if mineF or mineC then
+		return { installed = true, lines = { "🔫 armes déjà fabriquées (ServerStorage ▸ NewGuns)" } }
+	end
+	local container = srcContainer()
+	if not container then
+		return { err = "Workspace ▸ « new guns and regen coil. » ▸ Model introuvable (les modèles des nouvelles armes)." }
+	end
+	if not srcRoot():FindFirstChild("RegenCoil") then
+		return { err = "Workspace ▸ « new guns and regen coil. » ▸ RegenCoil introuvable." }
+	end
+	local T, terr = templates()
+	if not T then return { err = terr } end
+	local found, missing = 0, {}
+	for _, row in ipairs(ROWS) do
+		if findSrc(container, row) then found += 1 else table.insert(missing, row.N) end
+	end
+	local lines = { string.format("🔫 fabriquera %d arme(s) dans ServerStorage ▸ NewGuns (%d modèle(s) trouvé(s) sur %d)",
+		found, found, #ROWS) }
+	if #missing > 0 then table.insert(lines, "[ERREUR] modèle(s) introuvable(s) (sautés) : " .. table.concat(missing, ", ")) end
+	if not RS:FindFirstChild("WeaponSounds") then
+		table.insert(lines, "⚠️ ReplicatedStorage ▸ WeaponSounds introuvable : les sons de rechargement seront muets")
+	end
+	table.insert(lines, "💚 copiera le Regen Coil dans ServerStorage ▸ RegenCoil (nouveau script serveur)")
+	return { installed = false, lines = lines }
+end
+
+function H.apply()
+	local out = {}
+	local function log(l) table.insert(out, l) end
+	local container = srcContainer()
+	local T = assert(templates())
+	local GT = nil
+	local okG, resG = pcall(function()
+		return require(RS:WaitForChild("WeaponSystem"):WaitForChild("GunTypes", 5))
+	end)
+	if okG and type(resG) == "table" then GT = resG
+	else log("[ERREUR] GunTypes illisible (" .. tostring(resG) .. ") : les sons seront posés au lancement du jeu") end
+
+	local folder = Instance.new("Folder")
+	folder.Name = "NewGuns"
+	folder:SetAttribute("InstalledBy", ID)
+	folder:SetAttribute("InstalledAt", os.date("%Y-%m-%d %H:%M"))
+	local okN, bad = 0, 0
+	for _, row in ipairs(ROWS) do
+		local ok, tool, sc = pcall(buildGun, row, container, T, GT)
+		if ok and tool then
+			tool.Parent = folder
+			okN += 1
+			log(string.format("[OK] %-28s %-9s viseur %-8s échelle %.2f", row.N, row.T, row.Sight, sc))
+		else
+			bad += 1
+			log("[ERREUR] " .. row.N .. " : " .. tostring(tool))
+		end
+	end
+	folder.Parent = SS
+
+	-- 💚 Regen Coil
+	local okC, errC = pcall(function()
+		local srcCoil = srcRoot():FindFirstChild("RegenCoil")
+		local coil = srcCoil:Clone()
+		for _, d in ipairs(coil:GetDescendants()) do
+			if d:IsA("Script") or d:IsA("LocalScript") then
+				setEnabled(d, false)   -- ancien script : désactivé, PAS supprimé
+				d:SetAttribute("DisabledBy", ID)
+			end
+		end
+		local h = coil:FindFirstChild("Handle")
+		assert(h, "le Regen Coil n'a pas de Handle")
+		makeRegenFX(h)
+		pcall(function() coil.CanBeDropped = false end)
+		local ns = Instance.new("Script")
+		ns.Name = "new regen"
+		ns.Source = REGEN_SRC
+		ns.Parent = coil
+		coil.Name = "RegenCoil"
+		coil:SetAttribute("InstalledBy", ID)
+		coil.Parent = SS
+	end)
+	if okC then log("[OK] Regen Coil → ServerStorage ▸ RegenCoil (script « new regen », ancien script désactivé)")
+	else log("[ERREUR] Regen Coil : " .. tostring(errC)) end
+
+	table.insert(out, 1, string.format("🔫 RÉSUMÉ : %d arme(s) fabriquée(s), %d erreur(s) · Regen Coil %s",
+		okN, bad, okC and "OK" or "ERREUR"))
+	return out
+end
+
+function H.revert()
+	local out = {}
+	local folder = SS:FindFirstChild("NewGuns")
+	if folder and folder:GetAttribute("InstalledBy") == ID then
+		folder.Parent = nil
+		table.insert(out, "🗑️ retiré : ServerStorage ▸ NewGuns (Ctrl+Z pour annuler)")
+	end
+	local coil = SS:FindFirstChild("RegenCoil")
+	if coil and coil:GetAttribute("InstalledBy") == ID then
+		coil.Parent = nil
+		table.insert(out, "🗑️ retiré : ServerStorage ▸ RegenCoil")
+	end
+	return out
+end
+
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

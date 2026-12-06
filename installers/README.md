@@ -1,8 +1,22 @@
-# 🛠️ Installeurs v102 + v104 + v105 + v106 + v107 + v108 + v109 + v110 + v111 + v112
+# 🛠️ Installeurs v102 + v104 + v105 + v106 + v107 + v108 + v109 + v110 + v111 + v112 + v113
 
-## 🆕 Paquet v112 (base : whole_game.rbxl) — fichier `INSTALLERS_v112.rbxmx`
+## 🆕 Paquet v113 (base : whole_game.rbxl) — fichier `INSTALLERS_v113.rbxmx`
+Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v113.rbxmx`
+(dossier `INSTALLERS_v113`). Le prochain paquet sera v114. Jeu arrêté, Barre de commande, UNE ligne :
+```lua
+require(game.ServerStorage.INSTALLERS_v113.NewGuns)()   -- APRÈS StreakUI_MAJ5 (v112)
+```
+Détails complets (créé / modifié / supprimé, tableau des 129 armes, tests, points incertains) : `NewGuns/LISEZMOI.md`.
+
+| Installeur v113 | Scripts modifiés (et pourquoi) |
+|---|---|
+| NewGuns | **crée** ReplicatedStorage ▸ WeaponSystem ▸ GunTypes (animations / tir / visée par type), ServerStorage ▸ NewGuns (129 armes), ServerStorage ▸ RegenCoil (soin serveur anti-cumul + particules) · **modifie** WeaponController (mode Rafale ; rechargement annoncé au serveur), WeaponServer (munitions vérifiées serveur pour les nouvelles armes ; lance-roquette explosif), AnimLive (garde la visée calculée des nouvelles armes), StreakRewardsConfig (4 armes pour toujours : jours 30 / 45 / 65 / 80), Streak system (+rewards) (sauvegarde des armes pour toujours), tp1v1 new gestion (l'arène trouve les armes de NewGuns) · **supprime** rien |
+
+---
+
+## 📦 Paquet v112 (base : whole_game.rbxl) — fichier `INSTALLERS_v112.rbxmx`
 Studio ▸ clic droit sur **ServerStorage** ▸ *Insert from File…* ▸ `INSTALLERS_v112.rbxmx`
-(dossier `INSTALLERS_v112`). Le prochain paquet sera v113. Jeu arrêté, Barre de commande, une ligne à la fois :
+(dossier `INSTALLERS_v112`). Jeu arrêté, Barre de commande, une ligne à la fois :
 ```lua
 require(game.ServerStorage.INSTALLERS_v112.StreakUI_MAJ5)()       -- APRÈS StreakUI_FIN (v111) ou StreakUI_PERM (v110)
 require(game.ServerStorage.INSTALLERS_v112.SettingsPlus_MAJ4)()   -- APRÈS SettingsPlus_MAJ2 (v106)
