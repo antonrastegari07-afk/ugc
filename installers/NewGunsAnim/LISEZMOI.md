@@ -44,7 +44,7 @@ en **1re personne** (viewmodel) et en **3e personne** (vu par les autres joueurs
 ## 3 bis. 🗑️ Supprimer le gros modèle « new guns and regen coil. » (après l'installation)
 L'installeur garde une **copie des 3 modèles** utiles dans `ServerStorage ▸ NewGunsAnim_Sources` (jamais retirée, même à la désinstallation) : les armes fabriquées n'ont plus besoin de Workspace.
 Quand les 3 armes marchent :
-1. Si tu veux garder le **Regen Coil** pour plus tard : glisse `Workspace ▸ new guns and regen coil. ▸ RegenCoil` dans `ServerStorage` **avant**.
+1. Si tu veux garder le **Regen Coil** pour plus tard : glisse sa pièce `Workspace ▸ new guns and regen coil. ▸ Handle` (celle avec le son `CoilSound`) dans `ServerStorage` **avant**.
 2. Supprime `Workspace ▸ new guns and regen coil.` (les 126 autres armes partent avec).
 3. Réinstaller plus tard reste possible : l'installeur prend alors la copie de `NewGunsAnim_Sources`.
 
