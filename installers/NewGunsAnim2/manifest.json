@@ -1,0 +1,125 @@
+{
+  "id": "NewGunsAnim",
+  "title": "🔫 3 armes ANIMÉES v2 (Honey Badger, Barrett M82A1, Mk47 Mutant) + Regen Coil + récompenses de streak",
+  "version": 2,
+  "marker": "[NewGunsAnim v2]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/ww/x",
+  "bundle": "v115",
+  "targets": [
+    {
+      "path": [
+        "ReplicatedStorage",
+        "WeaponSystem",
+        "WeaponController"
+      ],
+      "class": "ModuleScript",
+      "edits": [
+        "G1",
+        "W1",
+        "W2",
+        "G5",
+        "G6",
+        "G3",
+        "G4",
+        "G7",
+        "G2",
+        "G8"
+      ]
+    },
+    {
+      "path": [
+        "ReplicatedStorage",
+        "WeaponSystem",
+        "WeaponServer"
+      ],
+      "class": "ModuleScript",
+      "edits": [
+        "S1",
+        "S2",
+        "S3",
+        "S4"
+      ]
+    },
+    {
+      "path": [
+        "ReplicatedStorage",
+        "AnimLive"
+      ],
+      "class": "ModuleScript",
+      "edits": [
+        "A1",
+        "A2"
+      ]
+    },
+    {
+      "path": [
+        "ServerScriptService",
+        "tp1v1 new gestion"
+      ],
+      "class": "Script",
+      "edits": [
+        "T1"
+      ]
+    },
+    {
+      "path": [
+        "ReplicatedStorage",
+        "StreakRewardsConfig"
+      ],
+      "class": "ModuleScript",
+      "edits": [
+        "R1"
+      ]
+    },
+    {
+      "path": [
+        "ServerScriptService",
+        "Streak system (+rewards)"
+      ],
+      "class": "Script",
+      "edits": [
+        "P1",
+        "P2"
+      ]
+    }
+  ],
+  "creates": [
+    {
+      "parent": [
+        "ReplicatedStorage",
+        "WeaponSystem"
+      ],
+      "name": "GunTypes",
+      "class": "ModuleScript",
+      "file": "GunTypes.lua"
+    },
+    {
+      "parent": [
+        "ReplicatedStorage",
+        "WeaponSystem"
+      ],
+      "name": "GunAnimConfig",
+      "class": "ModuleScript",
+      "file": "GunAnimConfig.lua"
+    },
+    {
+      "parent": [
+        "ReplicatedStorage",
+        "WeaponSystem"
+      ],
+      "name": "GunAnimator",
+      "class": "ModuleScript",
+      "file": "GunAnimator.lua"
+    },
+    {
+      "parent": [
+        "StarterPlayer",
+        "StarterPlayerScripts"
+      ],
+      "name": "GunAnimObserver",
+      "class": "LocalScript",
+      "file": "GunAnimObserver.lua"
+    }
+  ],
+  "hook": "generator.hook.lua"
+}
