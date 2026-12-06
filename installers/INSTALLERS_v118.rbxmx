@@ -340,6 +340,151 @@ return Core]]></ProtectedString>
 		</Item>
 		<Item class="ModuleScript" referent="RBX2">
 			<Properties>
+				<string name="Name">ChatTips118</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	💡 Tips du chat : seulement les utiles (groupe +10% en 1er, amis, PROOF, giveaways, feedback), Fredoka One, 1 au join puis toutes les 5 min  —  installeur v118
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v118.ChatTips118)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v118.ChatTips118)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v118.ChatTips118)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "ChatTips118", title = "💡 Tips du chat : seulement les utiles (groupe +10% en 1er, amis, PROOF, giveaways, feedback), Fredoka One, 1 au join puis toutes les 5 min",
+	version = 1, marker = "[ChatTips118]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "ChatTips" }, class = "LocalScript", edits = {
+			{ -- C1
+				find = [=[
+local ENABLED  = true
+local FIRST    = 120     -- 1er tip : 2 min après l'arrivée
+local INTERVAL = 240     -- puis un tip toutes les 4 min
+local COLOR    = Color3.fromRGB(120, 205, 255)
+local PREFIX   = "💡 [TIP] "]=],
+				replace = [=[
+local ENABLED  = true
+local FIRST    = 6       -- [ChatTips118] 1er tip AU JOIN (quelques secondes, le temps que le chat soit prêt)
+local INTERVAL = 300     -- [ChatTips118] puis un tip toutes les 5 min
+local COLOR    = Color3.fromRGB(120, 205, 255)
+local PREFIX   = "💡 [TIP] "
+local FONT     = "FredokaOne"   -- [ChatTips118] police des tips]=],
+			},
+			{ -- C2
+				find = [=[
+-- armes permanentes de la streak (lues dans StreakRewardsConfig : suivent tes changements)
+local function streakTip()
+	local m = RS:FindFirstChild("StreakRewardsConfig")
+	local ok, C = pcall(function() return m and require(m) end)
+	local list = {}
+	if ok and type(C) == "table" and type(C.Rewards) == "table" then
+		for day, r in pairs(C.Rewards) do
+			if type(day) == "number" and type(r) == "table" and r.type == "perm" and r.kind == "gun" then
+				table.insert(list, { day = day, name = (tostring(r.label or r.toolName or "?"):gsub("%s*%(Permanent%)", "")) })
+			end
+		end
+	end
+	table.sort(list, function(a, b) return a.day < b.day end)
+	if #list == 0 then
+		return "Join every day to grow your Daily Streak: free points, spins, boosts and weapons!"
+	end
+	local parts = {}
+	for _, g in ipairs(list) do table.insert(parts, g.name .. " (day " .. g.day .. ")") end
+	return "Join every day to grow your Daily Streak! Some weapons are yours FOREVER: " .. table.concat(parts, ", ") .. "."
+end
+
+local TIPS = {
+	"Invite your friends! When a NEW friend joins from your invite, you BOTH get 3,000 points (up to 10 friends).",
+	streakTip,
+	"You get a FREE spin every 24 hours. Don't forget to spin!",
+	"Be in the TOP 100 of the Kill Leaderboard to get the Mk47 Mutant in every 1v1 fight!",
+	"Join our group to get the Deagle in your 1v1 fights!",
+	"Join our Discord: a secret code there gives you 10,000 points!",
+	"Send us your feedback in the game and get 1,000 points!",
+	"Open Settings to change the sky, the music, your tracers and more!",
+	"In a 1v1, press B (or the VIEW button on mobile) to switch between first person and shoulder view.",
+	"On PC, press V to inspect the Honey Badger, the Barrett M82A1 and the Mk47 Mutant.",
+	"The Regen Coil heals you super fast while you hold it!",
+}]=],
+				replace = [=[
+-- [ChatTips118] seulement les tips utiles. Le « community server » = ton Discord, sans écrire le mot
+-- (Roblox interdit d'envoyer les joueurs hors de Roblox depuis le jeu ; le lien officiel est dans
+-- les Social Links de la page du jeu, ça c'est autorisé).
+local JOIN_TIP = "Join our GROUP: +10% POINTS forever, and you get the Deagle in your 1v1 fights!"
+local TIPS = {
+	JOIN_TIP,
+	"Invite your friends! When a NEW friend joins from your invite, you BOTH get 3,000 points (up to 10 friends).",
+	"Want PROOF the UGC are real? Our community server is full of PROOF from real winners! Find it in the Social Links on the game page.",
+	"Every UGC win is posted as PROOF in our community server. Go check it (Social Links on the game page)!",
+	"We host GIVEAWAYS in our community server! Find it in the Social Links on the game page.",
+	"Send us your feedback in the game and get 1,000 points!",
+}]=],
+			},
+			{ -- C3
+				find = [=[
+		general:DisplaySystemMessage(string.format("<font color='rgb(%d,%d,%d)'>%s</font>",
+			math.floor(COLOR.R * 255), math.floor(COLOR.G * 255), math.floor(COLOR.B * 255), msg))]=],
+				replace = [=[
+		general:DisplaySystemMessage(string.format("<font face='%s' color='rgb(%d,%d,%d)'>%s</font>", FONT,   -- [ChatTips118] Fredoka One
+			math.floor(COLOR.R * 255), math.floor(COLOR.G * 255), math.floor(COLOR.B * 255), msg))]=],
+			},
+			{ -- C4
+				find = [=[
+			StarterGui:SetCore("ChatMakeSystemMessage", { Text = msg, Color = COLOR, Font = Enum.Font.GothamBold })]=],
+				replace = [=[
+			StarterGui:SetCore("ChatMakeSystemMessage", { Text = msg, Color = COLOR, Font = Enum.Font.FredokaOne })]=],
+			},
+			{ -- C5
+				find = [=[
+task.wait(FIRST)]=],
+				replace = [=[
+task.wait(FIRST)
+-- [ChatTips118] anti-spam : un nouveau tip seulement si un AUTRE message est passé dans le chat
+-- depuis le dernier tip (sinon on attend). Nos tips ne comptent pas.
+local otherMsg = false
+pcall(function()
+	TextChatService.MessageReceived:Connect(function(m)
+		local txt = m and m.Text or ""
+		if m.TextSource ~= nil or not string.find(txt, PREFIX, 1, true) then otherMsg = true end
+	end)
+end)
+local function watchChat(p) p.Chatted:Connect(function() otherMsg = true end) end   -- ancien chat
+for _, p in ipairs(Players:GetPlayers()) do watchChat(p) end
+Players.PlayerAdded:Connect(watchChat)
+-- [ChatTips118] au join : le tip du groupe (on attend que le chat soit prêt, 20 s max)
+for _ = 1, 20 do
+	local ch = TextChatService:FindFirstChild("TextChannels")
+	if ch and ch:FindFirstChild("RBXGeneral") then break end
+	task.wait(1)
+end
+post(JOIN_TIP)
+otherMsg = false
+-- 1er tour sans le tip du groupe (il vient d'être montré)
+bag = {}
+for i = 2, #TIPS do bag[#bag + 1] = i end
+for i = #bag, 2, -1 do local j = math.random(1, i); bag[i], bag[j] = bag[j], bag[i] end
+task.wait(INTERVAL)]=],
+			},
+			{ -- C6
+				find = [=[
+	local t = nextTip()]=],
+				replace = [=[
+	while not otherMsg do task.wait(5) end   -- [ChatTips118] personne n'a écrit depuis le dernier tip : on attend
+	while LP:GetAttribute("InArena") == true do task.wait(5) end
+	local t = nextTip()
+	otherMsg = false]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX3">
+			<Properties>
 				<string name="Name">Fixes118</string>
 				<ProtectedString name="Source"><![CDATA[--[[
 	❄️ Flocons qui s'empilent en tournant (vrai fix) · 🏆 présentoir Mk47 : arme plus grosse + contour noir, rond plus petit, texte plus gros et plus haut, plus loin du panneau  —  installeur v118

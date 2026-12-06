@@ -1,0 +1,12 @@
+{
+  "id": "ChatTips118",
+  "title": "💡 Tips du chat : seulement les utiles (groupe +10% en 1er, amis, PROOF, giveaways, feedback), Fredoka One, 1 au join puis toutes les 5 min",
+  "version": 1,
+  "marker": "[ChatTips118]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/ww2/x",
+  "bundle": "v118",
+  "targets": [
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "ChatTips"], "class": "LocalScript", "edits": ["C1", "C2", "C3", "C4", "C5", "C6"] }
+  ],
+  "creates": []
+}
