@@ -33,7 +33,7 @@ Désinstaller : `require(game.ServerStorage.INSTALLERS_v118.Fixes118)("uninstall
 | 6 studs devant le panneau | **9 studs** | `Front` |
 | hauteur 3,4 | 4,3 (l'arme plus grande ne touche pas le sol) | `Height` |
 
-Le contour est un `Highlight` local, un par présentoir, sans remplissage. Roblox en autorise 31 à la fois par joueur.
+Le contour est un `Highlight` local, un par présentoir, sans remplissage. Il n'est **allumé que de près** (moins de 160 studs), comme les particules. Roblox en autorise 31 à la fois par joueur.
 
 ## Tests
 

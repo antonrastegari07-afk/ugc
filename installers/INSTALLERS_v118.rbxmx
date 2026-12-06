@@ -559,8 +559,9 @@ local SPEC = {
 ]=],
 				replace = [=[
 	gun.Parent = folder
+	local hl
 	if CFG.Outline then   -- [Fixes118] contour noir (1 Highlight local par présentoir, sans remplissage)
-		local hl = Instance.new("Highlight")
+		hl = Instance.new("Highlight")
 		hl.Name = "Outline"
 		hl.FillTransparency = 1
 		hl.OutlineColor = CFG.Outline
@@ -602,6 +603,19 @@ local SPEC = {
 		TextXAlignment = Enum.TextXAlignment.Center, TextStrokeTransparency = 0.3, Size = UDim2.new(1, 0, 0, 26), ZIndex = 1 })
 	label(bb, { Text = CFG.Title, TextSize = 30, TextXAlignment = Enum.TextXAlignment.Center, TextStrokeTransparency = 0.3,   -- [Fixes118] 20 → 30
 		Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, 0, 0, 38), ZIndex = 1 })]=],
+			},
+			{ -- M7
+				find = [=[
+	shows[board] = { parts = parts, rel = rel, center = center, k = k, emitters = { sparks, glow }, folder = folder, on = true }]=],
+				replace = [=[
+	shows[board] = { parts = parts, rel = rel, center = center, k = k, emitters = { sparks, glow }, folder = folder, on = true, hl = hl }   -- [Fixes118] hl]=],
+			},
+			{ -- M8
+				find = [=[
+			for _, e in ipairs(s.emitters) do e.Enabled = near end]=],
+				replace = [=[
+			for _, e in ipairs(s.emitters) do e.Enabled = near end
+			if s.hl then s.hl.Enabled = near end   -- [Fixes118] contour seulement de près (économie GPU, surtout mobile)]=],
 			},
 		} },
 	},

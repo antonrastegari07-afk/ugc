@@ -7,7 +7,7 @@
   "bundle": "v118",
   "targets": [
     { "path": ["StarterPlayer", "StarterPlayerScripts", "PersonalEffects"], "class": "LocalScript", "edits": ["P1", "P2"] },
-    { "path": ["StarterPlayer", "StarterPlayerScripts", "KillTopShowcase"], "class": "LocalScript", "edits": ["M1", "M2", "M3", "M4", "M5", "M6"] }
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "KillTopShowcase"], "class": "LocalScript", "edits": ["M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"] }
   ],
   "creates": []
 }
