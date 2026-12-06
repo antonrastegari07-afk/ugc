@@ -1,8 +1,7 @@
-# Cornes v2 : plus hautes, plus fines, halo plus bas
+# Cornes v2 : plus grandes, posées sur la tête
 Base : ton export Studio `roblox_rig_with_color_horns_on_.obj` (mesh Handle1).
-- Cornes **~32 % plus hautes** : étirées vers le haut à partir de la jonction avec la tête (pointe 6,13 → 6,55 dans ta scène).
-- Cornes **écartées vers l'extérieur** (jusqu'à +12 % aux pointes, la base reste collée à la tête).
-- Cornes **même épaisseur que l original**.
-- Halo **à la même hauteur que l'original**.
-- Mêmes UV que ton fichier : ta texture modifiée s'applique sans changement. 3 986 triangles.
-`before_after.png` : en haut avant, en bas après. `edit.py` : paramètres (hauteur, finesse, descente du halo).
+- Chaque corne est **agrandie uniformément de 30 %** autour de sa racine (là où elle touche la tête) : mêmes proportions, motif des tranches intact, pas d'étirement.
+- Cornes **rapprochées de 0,07 stud** vers la tête pour que la racine reste bien posée dessus.
+- Halo **inchangé** (même taille, même hauteur).
+- Mêmes UV que ton fichier : ta texture s'applique sans changement. 3 986 triangles.
+`before_after.png` : en haut l'original, en bas la nouvelle version. `scale.py` : paramètres (agrandissement, rapprochement).
