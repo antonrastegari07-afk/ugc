@@ -1,0 +1,1712 @@
+{
+ "HoneyBadger": {
+  "HoneyBadger_FP_Idle": {
+   "dur": 4.0,
+   "loop": true,
+   "priority": "Action",
+   "frames": 241,
+   "keyframes": 13,
+   "markers": []
+  },
+  "HoneyBadger_FP_Walk": {
+   "dur": 1.0,
+   "loop": true,
+   "priority": "Action",
+   "frames": 61,
+   "keyframes": 13,
+   "markers": []
+  },
+  "HoneyBadger_FP_Sprint": {
+   "dur": 0.7,
+   "loop": true,
+   "priority": "Action",
+   "frames": 43,
+   "keyframes": 27,
+   "markers": []
+  },
+  "HoneyBadger_FP_EquipFirst": {
+   "dur": 1.25,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 76,
+   "keyframes": 69,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Equip",
+     "value": ""
+    },
+    {
+     "t": 0.4666666666666667,
+     "frame": 28,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 0.6166666666666667,
+     "frame": 37,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_FP_Equip": {
+   "dur": 0.45,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 28,
+   "keyframes": 27,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Equip",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_FP_Unequip": {
+   "dur": 0.32,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 20,
+   "keyframes": 20,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Unequip",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_FP_FireHip": {
+   "dur": 0.22,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 14,
+   "keyframes": 9,
+   "markers": []
+  },
+  "HoneyBadger_FP_FireADS": {
+   "dur": 0.22,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 14,
+   "keyframes": 9,
+   "markers": []
+  },
+  "HoneyBadger_FP_ADSIn": {
+   "dur": 0.26,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 17,
+   "keyframes": 13,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "AimIn",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_FP_ADSOut": {
+   "dur": 0.22,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 14,
+   "keyframes": 12,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "AimOut",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_FP_ReloadTac": {
+   "dur": 2.0,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 121,
+   "keyframes": 114,
+   "markers": [
+    {
+     "t": 0.31666666666666665,
+     "frame": 19,
+     "name": "MagOut",
+     "value": ""
+    },
+    {
+     "t": 0.5666666666666667,
+     "frame": 34,
+     "name": "MagDrop",
+     "value": ""
+    },
+    {
+     "t": 0.9,
+     "frame": 54,
+     "name": "MagPouch",
+     "value": ""
+    },
+    {
+     "t": 0.9,
+     "frame": 54,
+     "name": "MagShow",
+     "value": ""
+    },
+    {
+     "t": 1.2833333333333334,
+     "frame": 77,
+     "name": "MagIn",
+     "value": ""
+    },
+    {
+     "t": 1.3666666666666667,
+     "frame": 82,
+     "name": "MagTap",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_FP_ReloadEmpty": {
+   "dur": 2.5,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 151,
+   "keyframes": 127,
+   "markers": [
+    {
+     "t": 0.18333333333333332,
+     "frame": 11,
+     "name": "MagOut",
+     "value": ""
+    },
+    {
+     "t": 0.3333333333333333,
+     "frame": 20,
+     "name": "MagDrop",
+     "value": ""
+    },
+    {
+     "t": 0.6333333333333333,
+     "frame": 38,
+     "name": "MagPouch",
+     "value": ""
+    },
+    {
+     "t": 0.6333333333333333,
+     "frame": 38,
+     "name": "MagShow",
+     "value": ""
+    },
+    {
+     "t": 1.0833333333333333,
+     "frame": 65,
+     "name": "MagIn",
+     "value": ""
+    },
+    {
+     "t": 1.1666666666666667,
+     "frame": 70,
+     "name": "MagTap",
+     "value": ""
+    },
+    {
+     "t": 1.5166666666666666,
+     "frame": 91,
+     "name": "BoltRelease",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_FP_Inspect": {
+   "dur": 3.2,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 193,
+   "keyframes": 156,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Inspect",
+     "value": ""
+    },
+    {
+     "t": 0.7833333333333333,
+     "frame": 47,
+     "name": "Selector",
+     "value": ""
+    },
+    {
+     "t": 1.0,
+     "frame": 60,
+     "name": "Selector",
+     "value": ""
+    },
+    {
+     "t": 1.9166666666666667,
+     "frame": 115,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 2.3666666666666667,
+     "frame": 142,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_FP_DryFire": {
+   "dur": 0.35,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 22,
+   "keyframes": 7,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "DryFire",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_TP_Idle": {
+   "dur": 4.0,
+   "loop": true,
+   "priority": "Action",
+   "frames": 241,
+   "keyframes": 11,
+   "markers": []
+  },
+  "HoneyBadger_TP_Walk": {
+   "dur": 1.0,
+   "loop": true,
+   "priority": "Action",
+   "frames": 61,
+   "keyframes": 13,
+   "markers": []
+  },
+  "HoneyBadger_TP_Sprint": {
+   "dur": 0.7,
+   "loop": true,
+   "priority": "Action",
+   "frames": 43,
+   "keyframes": 21,
+   "markers": []
+  },
+  "HoneyBadger_TP_EquipFirst": {
+   "dur": 1.25,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 76,
+   "keyframes": 71,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Equip",
+     "value": ""
+    },
+    {
+     "t": 0.4666666666666667,
+     "frame": 28,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 0.6166666666666667,
+     "frame": 37,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_TP_Equip": {
+   "dur": 0.45,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 28,
+   "keyframes": 27,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Equip",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_TP_Unequip": {
+   "dur": 0.32,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 20,
+   "keyframes": 20,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Unequip",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_TP_FireHip": {
+   "dur": 0.22,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 14,
+   "keyframes": 9,
+   "markers": []
+  },
+  "HoneyBadger_TP_FireADS": {
+   "dur": 0.22,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 14,
+   "keyframes": 9,
+   "markers": []
+  },
+  "HoneyBadger_TP_ADSIn": {
+   "dur": 0.24,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 15,
+   "keyframes": 11,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "AimIn",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_TP_ADSOut": {
+   "dur": 0.22,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 14,
+   "keyframes": 12,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "AimOut",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_TP_ReloadTac": {
+   "dur": 2.0,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 121,
+   "keyframes": 118,
+   "markers": [
+    {
+     "t": 0.31666666666666665,
+     "frame": 19,
+     "name": "MagOut",
+     "value": ""
+    },
+    {
+     "t": 0.5666666666666667,
+     "frame": 34,
+     "name": "MagDrop",
+     "value": ""
+    },
+    {
+     "t": 0.9,
+     "frame": 54,
+     "name": "MagPouch",
+     "value": ""
+    },
+    {
+     "t": 0.9,
+     "frame": 54,
+     "name": "MagShow",
+     "value": ""
+    },
+    {
+     "t": 1.2833333333333334,
+     "frame": 77,
+     "name": "MagIn",
+     "value": ""
+    },
+    {
+     "t": 1.3666666666666667,
+     "frame": 82,
+     "name": "MagTap",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_TP_ReloadEmpty": {
+   "dur": 2.5,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 151,
+   "keyframes": 131,
+   "markers": [
+    {
+     "t": 0.18333333333333332,
+     "frame": 11,
+     "name": "MagOut",
+     "value": ""
+    },
+    {
+     "t": 0.3333333333333333,
+     "frame": 20,
+     "name": "MagDrop",
+     "value": ""
+    },
+    {
+     "t": 0.6333333333333333,
+     "frame": 38,
+     "name": "MagPouch",
+     "value": ""
+    },
+    {
+     "t": 0.6333333333333333,
+     "frame": 38,
+     "name": "MagShow",
+     "value": ""
+    },
+    {
+     "t": 1.0833333333333333,
+     "frame": 65,
+     "name": "MagIn",
+     "value": ""
+    },
+    {
+     "t": 1.1666666666666667,
+     "frame": 70,
+     "name": "MagTap",
+     "value": ""
+    },
+    {
+     "t": 1.5166666666666666,
+     "frame": 91,
+     "name": "BoltRelease",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_TP_Inspect": {
+   "dur": 3.2,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 193,
+   "keyframes": 161,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Inspect",
+     "value": ""
+    },
+    {
+     "t": 0.7833333333333333,
+     "frame": 47,
+     "name": "Selector",
+     "value": ""
+    },
+    {
+     "t": 1.0,
+     "frame": 60,
+     "name": "Selector",
+     "value": ""
+    },
+    {
+     "t": 1.9166666666666667,
+     "frame": 115,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 2.3666666666666667,
+     "frame": 142,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_TP_DryFire": {
+   "dur": 0.35,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 22,
+   "keyframes": 10,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "DryFire",
+     "value": ""
+    }
+   ]
+  },
+  "HoneyBadger_TP_AimIdle": {
+   "dur": 4.0,
+   "loop": true,
+   "priority": "Action2",
+   "frames": 241,
+   "keyframes": 5,
+   "markers": []
+  }
+ },
+ "Barrett": {
+  "Barrett_FP_Idle": {
+   "dur": 4.6,
+   "loop": true,
+   "priority": "Action",
+   "frames": 277,
+   "keyframes": 13,
+   "markers": []
+  },
+  "Barrett_FP_Walk": {
+   "dur": 1.1,
+   "loop": true,
+   "priority": "Action",
+   "frames": 67,
+   "keyframes": 21,
+   "markers": []
+  },
+  "Barrett_FP_Sprint": {
+   "dur": 0.8,
+   "loop": true,
+   "priority": "Action",
+   "frames": 49,
+   "keyframes": 20,
+   "markers": []
+  },
+  "Barrett_FP_EquipFirst": {
+   "dur": 2.7,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 163,
+   "keyframes": 137,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Equip",
+     "value": ""
+    },
+    {
+     "t": 1.3,
+     "frame": 78,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 1.55,
+     "frame": 93,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_FP_Equip": {
+   "dur": 0.8,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 49,
+   "keyframes": 47,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Equip",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_FP_Unequip": {
+   "dur": 0.45,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 28,
+   "keyframes": 28,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Unequip",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_FP_FireHip": {
+   "dur": 0.62,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 38,
+   "keyframes": 29,
+   "markers": []
+  },
+  "Barrett_FP_FireADS": {
+   "dur": 0.62,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 38,
+   "keyframes": 26,
+   "markers": []
+  },
+  "Barrett_FP_ADSIn": {
+   "dur": 0.26,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 17,
+   "keyframes": 16,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "AimIn",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_FP_ADSOut": {
+   "dur": 0.22,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 14,
+   "keyframes": 11,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "AimOut",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_FP_ReloadTac": {
+   "dur": 4.4,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 265,
+   "keyframes": 233,
+   "markers": [
+    {
+     "t": 0.7833333333333333,
+     "frame": 47,
+     "name": "MagRelease",
+     "value": ""
+    },
+    {
+     "t": 1.0666666666666667,
+     "frame": 64,
+     "name": "MagOut",
+     "value": ""
+    },
+    {
+     "t": 1.5,
+     "frame": 90,
+     "name": "MagDrop",
+     "value": ""
+    },
+    {
+     "t": 2.05,
+     "frame": 123,
+     "name": "MagPouch",
+     "value": ""
+    },
+    {
+     "t": 2.05,
+     "frame": 123,
+     "name": "MagShow",
+     "value": ""
+    },
+    {
+     "t": 3.1666666666666665,
+     "frame": 190,
+     "name": "MagIn",
+     "value": ""
+    },
+    {
+     "t": 3.2666666666666666,
+     "frame": 196,
+     "name": "MagTap",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_FP_ReloadEmpty": {
+   "dur": 5.5,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 331,
+   "keyframes": 294,
+   "markers": [
+    {
+     "t": 0.8333333333333334,
+     "frame": 50,
+     "name": "MagRelease",
+     "value": ""
+    },
+    {
+     "t": 1.1166666666666667,
+     "frame": 67,
+     "name": "MagOut",
+     "value": ""
+    },
+    {
+     "t": 1.55,
+     "frame": 93,
+     "name": "MagDrop",
+     "value": ""
+    },
+    {
+     "t": 2.1333333333333333,
+     "frame": 128,
+     "name": "MagPouch",
+     "value": ""
+    },
+    {
+     "t": 2.1333333333333333,
+     "frame": 128,
+     "name": "MagShow",
+     "value": ""
+    },
+    {
+     "t": 3.3,
+     "frame": 198,
+     "name": "MagIn",
+     "value": ""
+    },
+    {
+     "t": 3.4,
+     "frame": 204,
+     "name": "MagTap",
+     "value": ""
+    },
+    {
+     "t": 4.016666666666667,
+     "frame": 241,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 4.266666666666667,
+     "frame": 256,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_FP_Inspect": {
+   "dur": 4.0,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 241,
+   "keyframes": 179,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Inspect",
+     "value": ""
+    },
+    {
+     "t": 0.6166666666666667,
+     "frame": 37,
+     "name": "Heavy",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_FP_DryFire": {
+   "dur": 0.35,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 22,
+   "keyframes": 8,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "DryFire",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_FP_Cycle": {
+   "dur": 1.2,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 73,
+   "keyframes": 65,
+   "markers": [
+    {
+     "t": 0.45,
+     "frame": 27,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 0.5333333333333333,
+     "frame": 32,
+     "name": "ShellEject",
+     "value": ""
+    },
+    {
+     "t": 0.6166666666666667,
+     "frame": 37,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_TP_Idle": {
+   "dur": 4.6,
+   "loop": true,
+   "priority": "Action",
+   "frames": 277,
+   "keyframes": 10,
+   "markers": []
+  },
+  "Barrett_TP_Walk": {
+   "dur": 1.1,
+   "loop": true,
+   "priority": "Action",
+   "frames": 67,
+   "keyframes": 14,
+   "markers": []
+  },
+  "Barrett_TP_Sprint": {
+   "dur": 0.8,
+   "loop": true,
+   "priority": "Action",
+   "frames": 49,
+   "keyframes": 17,
+   "markers": []
+  },
+  "Barrett_TP_EquipFirst": {
+   "dur": 2.7,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 163,
+   "keyframes": 134,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Equip",
+     "value": ""
+    },
+    {
+     "t": 1.3,
+     "frame": 78,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 1.55,
+     "frame": 93,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_TP_Equip": {
+   "dur": 0.8,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 49,
+   "keyframes": 46,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Equip",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_TP_Unequip": {
+   "dur": 0.45,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 28,
+   "keyframes": 28,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Unequip",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_TP_FireHip": {
+   "dur": 0.62,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 38,
+   "keyframes": 24,
+   "markers": []
+  },
+  "Barrett_TP_FireADS": {
+   "dur": 0.62,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 38,
+   "keyframes": 20,
+   "markers": []
+  },
+  "Barrett_TP_ADSIn": {
+   "dur": 0.24,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 15,
+   "keyframes": 12,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "AimIn",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_TP_ADSOut": {
+   "dur": 0.22,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 14,
+   "keyframes": 12,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "AimOut",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_TP_ReloadTac": {
+   "dur": 4.4,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 265,
+   "keyframes": 237,
+   "markers": [
+    {
+     "t": 0.7833333333333333,
+     "frame": 47,
+     "name": "MagRelease",
+     "value": ""
+    },
+    {
+     "t": 1.0666666666666667,
+     "frame": 64,
+     "name": "MagOut",
+     "value": ""
+    },
+    {
+     "t": 1.5,
+     "frame": 90,
+     "name": "MagDrop",
+     "value": ""
+    },
+    {
+     "t": 2.05,
+     "frame": 123,
+     "name": "MagPouch",
+     "value": ""
+    },
+    {
+     "t": 2.05,
+     "frame": 123,
+     "name": "MagShow",
+     "value": ""
+    },
+    {
+     "t": 3.1666666666666665,
+     "frame": 190,
+     "name": "MagIn",
+     "value": ""
+    },
+    {
+     "t": 3.2666666666666666,
+     "frame": 196,
+     "name": "MagTap",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_TP_ReloadEmpty": {
+   "dur": 5.5,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 331,
+   "keyframes": 293,
+   "markers": [
+    {
+     "t": 0.8333333333333334,
+     "frame": 50,
+     "name": "MagRelease",
+     "value": ""
+    },
+    {
+     "t": 1.1166666666666667,
+     "frame": 67,
+     "name": "MagOut",
+     "value": ""
+    },
+    {
+     "t": 1.55,
+     "frame": 93,
+     "name": "MagDrop",
+     "value": ""
+    },
+    {
+     "t": 2.1333333333333333,
+     "frame": 128,
+     "name": "MagPouch",
+     "value": ""
+    },
+    {
+     "t": 2.1333333333333333,
+     "frame": 128,
+     "name": "MagShow",
+     "value": ""
+    },
+    {
+     "t": 3.3,
+     "frame": 198,
+     "name": "MagIn",
+     "value": ""
+    },
+    {
+     "t": 3.4,
+     "frame": 204,
+     "name": "MagTap",
+     "value": ""
+    },
+    {
+     "t": 4.016666666666667,
+     "frame": 241,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 4.266666666666667,
+     "frame": 256,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_TP_Inspect": {
+   "dur": 4.0,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 241,
+   "keyframes": 166,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Inspect",
+     "value": ""
+    },
+    {
+     "t": 0.6166666666666667,
+     "frame": 37,
+     "name": "Heavy",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_TP_DryFire": {
+   "dur": 0.35,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 22,
+   "keyframes": 10,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "DryFire",
+     "value": ""
+    }
+   ]
+  },
+  "Barrett_TP_AimIdle": {
+   "dur": 4.6,
+   "loop": true,
+   "priority": "Action2",
+   "frames": 277,
+   "keyframes": 6,
+   "markers": []
+  },
+  "Barrett_TP_Cycle": {
+   "dur": 1.2,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 73,
+   "keyframes": 63,
+   "markers": [
+    {
+     "t": 0.45,
+     "frame": 27,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 0.5333333333333333,
+     "frame": 32,
+     "name": "ShellEject",
+     "value": ""
+    },
+    {
+     "t": 0.6166666666666667,
+     "frame": 37,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  }
+ },
+ "Mk47": {
+  "Mk47_FP_Idle": {
+   "dur": 4.2,
+   "loop": true,
+   "priority": "Action",
+   "frames": 253,
+   "keyframes": 13,
+   "markers": []
+  },
+  "Mk47_FP_Walk": {
+   "dur": 1.0,
+   "loop": true,
+   "priority": "Action",
+   "frames": 61,
+   "keyframes": 25,
+   "markers": []
+  },
+  "Mk47_FP_Sprint": {
+   "dur": 0.75,
+   "loop": true,
+   "priority": "Action",
+   "frames": 46,
+   "keyframes": 26,
+   "markers": []
+  },
+  "Mk47_FP_EquipFirst": {
+   "dur": 1.4,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 85,
+   "keyframes": 69,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Equip",
+     "value": ""
+    },
+    {
+     "t": 0.4666666666666667,
+     "frame": 28,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 0.6166666666666667,
+     "frame": 37,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_FP_Equip": {
+   "dur": 0.55,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 34,
+   "keyframes": 32,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Equip",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_FP_Unequip": {
+   "dur": 0.36,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 23,
+   "keyframes": 23,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Unequip",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_FP_FireHip": {
+   "dur": 0.26,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 17,
+   "keyframes": 14,
+   "markers": []
+  },
+  "Mk47_FP_FireADS": {
+   "dur": 0.26,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 17,
+   "keyframes": 12,
+   "markers": []
+  },
+  "Mk47_FP_ADSIn": {
+   "dur": 0.26,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 17,
+   "keyframes": 16,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "AimIn",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_FP_ADSOut": {
+   "dur": 0.22,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 14,
+   "keyframes": 11,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "AimOut",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_FP_ReloadTac": {
+   "dur": 2.4,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 145,
+   "keyframes": 134,
+   "markers": [
+    {
+     "t": 0.4166666666666667,
+     "frame": 25,
+     "name": "MagOut",
+     "value": ""
+    },
+    {
+     "t": 0.7333333333333333,
+     "frame": 44,
+     "name": "MagDrop",
+     "value": ""
+    },
+    {
+     "t": 1.0833333333333333,
+     "frame": 65,
+     "name": "MagPouch",
+     "value": ""
+    },
+    {
+     "t": 1.0833333333333333,
+     "frame": 65,
+     "name": "MagShow",
+     "value": ""
+    },
+    {
+     "t": 1.5833333333333333,
+     "frame": 95,
+     "name": "MagIn",
+     "value": ""
+    },
+    {
+     "t": 1.6833333333333333,
+     "frame": 101,
+     "name": "MagTap",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_FP_ReloadEmpty": {
+   "dur": 2.9,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 175,
+   "keyframes": 152,
+   "markers": [
+    {
+     "t": 0.4,
+     "frame": 24,
+     "name": "MagOut",
+     "value": ""
+    },
+    {
+     "t": 0.7,
+     "frame": 42,
+     "name": "MagDrop",
+     "value": ""
+    },
+    {
+     "t": 1.0,
+     "frame": 60,
+     "name": "MagPouch",
+     "value": ""
+    },
+    {
+     "t": 1.0,
+     "frame": 60,
+     "name": "MagShow",
+     "value": ""
+    },
+    {
+     "t": 1.3666666666666667,
+     "frame": 82,
+     "name": "MagIn",
+     "value": ""
+    },
+    {
+     "t": 1.75,
+     "frame": 105,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 1.8833333333333333,
+     "frame": 113,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_FP_Inspect": {
+   "dur": 3.4,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 205,
+   "keyframes": 169,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Inspect",
+     "value": ""
+    },
+    {
+     "t": 2.6166666666666667,
+     "frame": 157,
+     "name": "MagTap",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_FP_DryFire": {
+   "dur": 0.35,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 22,
+   "keyframes": 7,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "DryFire",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_TP_Idle": {
+   "dur": 4.2,
+   "loop": true,
+   "priority": "Action",
+   "frames": 253,
+   "keyframes": 11,
+   "markers": []
+  },
+  "Mk47_TP_Walk": {
+   "dur": 1.0,
+   "loop": true,
+   "priority": "Action",
+   "frames": 61,
+   "keyframes": 13,
+   "markers": []
+  },
+  "Mk47_TP_Sprint": {
+   "dur": 0.75,
+   "loop": true,
+   "priority": "Action",
+   "frames": 46,
+   "keyframes": 25,
+   "markers": []
+  },
+  "Mk47_TP_EquipFirst": {
+   "dur": 1.4,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 85,
+   "keyframes": 71,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Equip",
+     "value": ""
+    },
+    {
+     "t": 0.4666666666666667,
+     "frame": 28,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 0.6166666666666667,
+     "frame": 37,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_TP_Equip": {
+   "dur": 0.55,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 34,
+   "keyframes": 34,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Equip",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_TP_Unequip": {
+   "dur": 0.36,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 23,
+   "keyframes": 23,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Unequip",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_TP_FireHip": {
+   "dur": 0.26,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 17,
+   "keyframes": 14,
+   "markers": []
+  },
+  "Mk47_TP_FireADS": {
+   "dur": 0.26,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 17,
+   "keyframes": 12,
+   "markers": []
+  },
+  "Mk47_TP_ADSIn": {
+   "dur": 0.24,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 15,
+   "keyframes": 12,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "AimIn",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_TP_ADSOut": {
+   "dur": 0.22,
+   "loop": false,
+   "priority": "Action3",
+   "frames": 14,
+   "keyframes": 12,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "AimOut",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_TP_ReloadTac": {
+   "dur": 2.4,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 145,
+   "keyframes": 136,
+   "markers": [
+    {
+     "t": 0.4166666666666667,
+     "frame": 25,
+     "name": "MagOut",
+     "value": ""
+    },
+    {
+     "t": 0.7333333333333333,
+     "frame": 44,
+     "name": "MagDrop",
+     "value": ""
+    },
+    {
+     "t": 1.0833333333333333,
+     "frame": 65,
+     "name": "MagPouch",
+     "value": ""
+    },
+    {
+     "t": 1.0833333333333333,
+     "frame": 65,
+     "name": "MagShow",
+     "value": ""
+    },
+    {
+     "t": 1.5833333333333333,
+     "frame": 95,
+     "name": "MagIn",
+     "value": ""
+    },
+    {
+     "t": 1.6833333333333333,
+     "frame": 101,
+     "name": "MagTap",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_TP_ReloadEmpty": {
+   "dur": 2.9,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 175,
+   "keyframes": 157,
+   "markers": [
+    {
+     "t": 0.4,
+     "frame": 24,
+     "name": "MagOut",
+     "value": ""
+    },
+    {
+     "t": 0.7,
+     "frame": 42,
+     "name": "MagDrop",
+     "value": ""
+    },
+    {
+     "t": 1.0,
+     "frame": 60,
+     "name": "MagPouch",
+     "value": ""
+    },
+    {
+     "t": 1.0,
+     "frame": 60,
+     "name": "MagShow",
+     "value": ""
+    },
+    {
+     "t": 1.3666666666666667,
+     "frame": 82,
+     "name": "MagIn",
+     "value": ""
+    },
+    {
+     "t": 1.75,
+     "frame": 105,
+     "name": "ChargePull",
+     "value": ""
+    },
+    {
+     "t": 1.8833333333333333,
+     "frame": 113,
+     "name": "ChargeRelease",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_TP_Inspect": {
+   "dur": 3.4,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 205,
+   "keyframes": 161,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "Inspect",
+     "value": ""
+    },
+    {
+     "t": 2.6166666666666667,
+     "frame": 157,
+     "name": "MagTap",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_TP_DryFire": {
+   "dur": 0.35,
+   "loop": false,
+   "priority": "Action4",
+   "frames": 22,
+   "keyframes": 10,
+   "markers": [
+    {
+     "t": 0.0,
+     "frame": 0,
+     "name": "DryFire",
+     "value": ""
+    }
+   ]
+  },
+  "Mk47_TP_AimIdle": {
+   "dur": 4.2,
+   "loop": true,
+   "priority": "Action2",
+   "frames": 253,
+   "keyframes": 7,
+   "markers": []
+  }
+ }
+}

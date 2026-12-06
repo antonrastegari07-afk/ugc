@@ -1,0 +1,3110 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v116</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">NewGunsAnim</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🔫 3 armes ANIMÉES v3 (Honey Badger, Barrett M82A1, Mk47 Mutant) + Regen Coil + streak à vie + Mk47 du top kills  —  installeur v116
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v116.NewGunsAnim)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v116.NewGunsAnim)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v116.NewGunsAnim)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "NewGunsAnim", title = "🔫 3 armes ANIMÉES v3 (Honey Badger, Barrett M82A1, Mk47 Mutant) + Regen Coil + streak à vie + Mk47 du top kills",
+	version = 3, marker = "[NewGunsAnim v3]",
+	targets = {
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- G1
+				find = [=[
+local FX2 = require(ReplicatedStorage:WaitForChild("WeaponSystem"):WaitForChild("WeaponFX2"))]=],
+				replace = [=[
+local FX2 = require(ReplicatedStorage:WaitForChild("WeaponSystem"):WaitForChild("WeaponFX2"))
+-- [NewGunsAnim v3] animations des 3 armes animées (module absent ou en erreur = rien ne change)
+local NGA = nil
+pcall(function()
+	local m = ReplicatedStorage.WeaponSystem:FindFirstChild("GunAnimator")
+	if m then NGA = require(m) end
+end)]=],
+			},
+			{ -- W1
+				find = [=[
+		local function stopBurst()
+			return not Extra.holdFire()
+				or not (LeftButtonDown or AutoShooting)
+				or AmmoInClip <= 0 or Reloading or Extra.wallStop()   -- [Combat C6d]
+				or not MyHumanoid or MyHumanoid.Health <= 0
+		end
+		repeat
+			fireOneVolley()
+			NextAllowedShot = os.clock() + cfg.FireRate   -- 🆕 verrouille jusqu'au prochain tir autorisé
+			if stopBurst() then break end
+			nextShot += cfg.FireRate
+			if nextShot < os.clock() - cfg.FireRate then nextShot = os.clock() end
+			-- on sort de l'attente dès que le bouton est relâché
+			repeat RunService.Heartbeat:Wait()
+			until os.clock() >= nextShot or not (LeftButtonDown or AutoShooting)
+			if stopBurst() then break end   -- 🩹 relâché pendant l'attente → pas de 2e coup
+		until false]=],
+				replace = [=[
+		-- [NewGunsAnim v3] 🔫 RAFALE (FireMode = "Burst") : un clic = BurstCount coups, même si on relâche
+		--    le bouton ; puis une petite pause (BurstDelay) avant la rafale suivante.
+		local burstLeft = (cfg.FireMode == "Burst") and math.max(1, math.floor(cfg.BurstCount or 3)) or nil
+		local function stopBurst()
+			if burstLeft then
+				return burstLeft <= 0 or AmmoInClip <= 0 or Reloading or Extra.wallStop()
+					or not MyHumanoid or MyHumanoid.Health <= 0 or tool.Parent ~= MyCharacter
+			end
+			return not Extra.holdFire()
+				or not (LeftButtonDown or AutoShooting)
+				or AmmoInClip <= 0 or Reloading or Extra.wallStop()   -- [Combat C6d]
+				or not MyHumanoid or MyHumanoid.Health <= 0
+		end
+		repeat
+			fireOneVolley()
+			NextAllowedShot = os.clock() + cfg.FireRate   -- 🆕 verrouille jusqu'au prochain tir autorisé
+			if burstLeft then
+				burstLeft -= 1
+				if burstLeft <= 0 then NextAllowedShot = os.clock() + math.max(cfg.FireRate, cfg.BurstDelay or 0.3) end
+			end
+			if stopBurst() then break end
+			nextShot += cfg.FireRate
+			if nextShot < os.clock() - cfg.FireRate then nextShot = os.clock() end
+			-- on sort de l'attente dès que le bouton est relâché (sauf pendant une rafale)
+			repeat RunService.Heartbeat:Wait()
+			until os.clock() >= nextShot or (not burstLeft and not (LeftButtonDown or AutoShooting))
+			if stopBurst() then break end   -- 🩹 relâché pendant l'attente → pas de 2e coup
+		until false]=],
+			},
+			{ -- W2
+				find = [=[
+		if AmmoInClip == cfg.ClipSize or SpareAmmo <= 0 then return end
+		Reloading = true
+		Extra.reloadAimAt, Extra.chamberAimAt = nil, nil]=],
+				replace = [=[
+		if AmmoInClip == cfg.ClipSize or SpareAmmo <= 0 then return end
+		Reloading = true
+		if cfg.ServerAmmo then pcall(function() Receiver:FireServer("ReloadStart") end) end   -- [NewGunsAnim v3] le serveur compte les balles
+		Extra.reloadAimAt, Extra.chamberAimAt = nil, nil]=],
+			},
+			{ -- G5
+				find = [=[
+		SetAiming(false) -- garde Extra.aimInput pour reprendre après le geste]=],
+				replace = [=[
+		SetAiming(false) -- garde Extra.aimInput pour reprendre après le geste
+		if Extra.GA then pcall(Extra.GA.reload, AmmoInClip == 0) end   -- [NewGunsAnim v3] rechargement animé]=],
+			},
+			{ -- G6
+				find = [=[
+		Extra.inspecting = true
+		local dur = I.Time or 2.2]=],
+				replace = [=[
+		Extra.inspecting = true
+		if Extra.GA then pcall(Extra.GA.inspect) end   -- [NewGunsAnim v3] inspection animée
+		local dur = I.Time or 2.2]=],
+			},
+			{ -- G3
+				find = [=[
+		viewmodel.Parent = camera
+	end
+	-- cache/réaffiche TOUT le perso localement]=],
+				replace = [=[
+		viewmodel.Parent = camera
+		-- [NewGunsAnim v3] arme animée : bras + arme passent sur des Motor6D animés
+		if Extra.GA then pcall(Extra.GA.fpBuilt, viewmodel, vmRoot, handleClone, cfg) end
+	end
+	-- cache/réaffiche TOUT le perso localement]=],
+			},
+			{ -- G4
+				find = [=[
+		AmmoInClip -= 1; UpdateAmmo(AmmoInClip)
+		AutoshootHoldElapsed = 0
+		Extra.scheduleBolt()   -- 🆕 verrou / levier après le coup]=],
+				replace = [=[
+		AmmoInClip -= 1; UpdateAmmo(AmmoInClip)
+		AutoshootHoldElapsed = 0
+		Extra.scheduleBolt()   -- 🆕 verrou / levier après le coup
+		if Extra.GA then pcall(Extra.GA.fire) end   -- [NewGunsAnim v3] animation de tir]=],
+			},
+			{ -- G7
+				find = [=[
+				if AmmoInClip == 0 and not Reloading then task.spawn(Reload) end]=],
+				replace = [=[
+				if AmmoInClip == 0 and not Reloading then
+					if Extra.GA and SpareAmmo <= 0 then pcall(Extra.GA.dry) end   -- [NewGunsAnim v3] clic à vide
+					task.spawn(Reload)
+				end]=],
+			},
+			{ -- G2
+				find = [=[
+		MyMouse     = mouse]=],
+				replace = [=[
+		MyMouse     = mouse
+		-- [NewGunsAnim v3] arme animée ? (Extra.GA reste nil pour toutes tes autres armes)
+		if Extra.GA then pcall(Extra.GA.unequipped) end
+		Extra.GA = nil
+		if NGA and tool:GetAttribute("GunAnimSet") then
+			local okGA, ga = pcall(NGA.new, tool, {
+				cfg = cfg,
+				aiming = function() return Aiming end,
+				lockAim = function() return Extra.lockAimOn end,
+				ammo = function() return AmmoInClip end,
+				reloading = function() return Reloading end,
+				inspecting = function() return Extra.inspecting end,
+				fp = IsActuallyFirstPerson,
+			})
+			if okGA and ga then
+				Extra.GA = ga
+				pcall(ga.equipped, MyCharacter, MyHumanoid)
+				-- [NewGunsAnim v3] on peut tirer PENDANT la clanche de sortie : le tir coupe l'animation en douceur
+			end
+		end]=],
+			},
+			{ -- G8
+				find = [=[
+		Extra.ghostOff()   -- 👻 l'arme rangée / lâchée retrouve ses collisions]=],
+				replace = [==[
+		Extra.ghostOff()   -- 👻 l'arme rangée / lâchée retrouve ses collisions
+		if Extra.GA then pcall(Extra.GA.unequipped) end   -- [NewGunsAnim v3]]==],
+			},
+			{ -- G9
+				find = [=[
+		Extra.playGunTrack(CK.GunTrack, T)   -- 🔫
+		-- 🆕 ANIMATION DE L'ANIM STUDIO (les deux bras + tes douilles)]=],
+				replace = [=[
+		Extra.playGunTrack(CK.GunTrack, T)   -- 🔫
+		if Extra.GA and Extra.GA.cycle then pcall(Extra.GA.cycle, T) end   -- [NewGunsAnim v3] clanche animée (Barrett)
+		-- 🆕 ANIMATION DE L'ANIM STUDIO (les deux bras + tes douilles)]=],
+			},
+			{ -- G10
+				find = [=[
+			-- (inspection retirée : la touche V ne fait plus rien)]=],
+				replace = [=[
+			-- (inspection retirée : la touche V ne fait plus rien)
+			-- [NewGunsAnim v3] … sauf sur les 3 armes ANIMÉES (Honey Badger, Barrett, Mk47) : V = inspection
+			if not IsMobile and input.KeyCode==Enum.KeyCode.V and Extra.GA then task.spawn(Extra.playInspect) end]=],
+			},
+			{ -- G11
+				find = [=[
+			table.insert(keys, {key="B",action="Views"})]=],
+				replace = [==[
+			table.insert(keys, {key="B",action="Views"})
+			if tool:GetAttribute("GunAnimSet") then table.insert(keys, {key="V",action="Inspect"}) end   -- [NewGunsAnim v3]]==],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponServer" }, class = "ModuleScript", edits = {
+			{ -- S1
+				find = [=[
+	local isExplosive = listHas(CombatSettings.HitValidation and CombatSettings.HitValidation.ExplosiveWeapons, tool.Name)]=],
+				replace = [=[
+	local isExplosive = listHas(CombatSettings.HitValidation and CombatSettings.HitValidation.ExplosiveWeapons, tool.Name)
+		or cfg.Explosive == true   -- [NewGunsAnim v3] lance-roquette des nouvelles armes (comme le RPG)]=],
+			},
+			{ -- S2
+				find = [=[
+	Receiver.OnServerEvent:Connect(function(player, action, ...)]=],
+				replace = [=[
+	-- ════════════════════════════════════════════════════════
+	-- [NewGunsAnim v3] 🔒 MUNITIONS VÉRIFIÉES PAR LE SERVEUR
+	-- Seulement les armes qui donnent cfg.ServerAmmo (les nouvelles armes de
+	-- ServerStorage ▸ NewGuns). Tes anciennes armes ne changent pas.
+	--   • chaque tir (« Flash ») coûte 1 balle au chargeur du serveur ;
+	--   • chaque dégât doit venir d'un vrai tir récent (crédit de tir) ;
+	--   • le rechargement doit être annoncé (« ReloadStart ») et durer assez.
+	-- Marge large (lag) : un joueur normal n'est jamais bloqué, un tricheur
+	-- ne peut ni tirer sans fin ni envoyer des dégâts sans tirer.
+	-- ════════════════════════════════════════════════════════
+	local SA = (type(cfg.ServerAmmo) == "table" and not isExplosive) and cfg.ServerAmmo or nil
+	local ammo = nil
+	if SA then
+		ammo = {
+			size = math.max(1, math.floor(tonumber(SA.ClipSize) or 1)),
+			clip = math.max(1, math.floor(tonumber(SA.ClipSize) or 1)),
+			spare = math.max(0, math.floor(tonumber(SA.SpareAmmo) or 0)),
+			credit = 0, lastV = nil, vHits = 0, reloadAt = nil, lastShotAt = -10,
+		}
+	end
+	local function ammoSettle()
+		if not ammo or not ammo.reloadAt then return end
+		local el = os.clock() - ammo.reloadAt
+		if SA.Style == "Shell" then
+			-- cartouche par cartouche : ce qui a eu le temps d'entrer (marge 40 %)
+			local per = math.max(0.05, (tonumber(SA.TimePerShell) or 0.5) * 0.6)
+			local n = math.min(math.floor(el / per), ammo.size - ammo.clip, ammo.spare)
+			if n > 0 then ammo.clip += n; ammo.spare -= n end
+			ammo.reloadAt = nil
+		elseif el >= math.max(0.1, (tonumber(SA.ReloadTime) or 1) * 0.7) then
+			local n = math.min(ammo.size - ammo.clip, ammo.spare)
+			if n > 0 then ammo.clip += n; ammo.spare -= n end
+			ammo.reloadAt = nil
+		end
+		-- (chargeur : trop tôt → on garde le rechargement en cours, il comptera dès que le temps est passé)
+	end
+
+	Receiver.OnServerEvent:Connect(function(player, action, ...)]=],
+			},
+			{ -- S3
+				find = [=[
+		elseif action == "Flash" then
+			if not budgetOk(player.UserId, "fx", maxHitsPerSec + 10) then return end]=],
+				replace = [=[
+		elseif action == "ReloadStart" then   -- [NewGunsAnim v3]
+			if not ammo then return end
+			if not budgetOk(player.UserId, "rld", 4) then return end
+			ammoSettle()
+			ammo.reloadAt = os.clock()
+
+		elseif action == "Flash" then
+			if not budgetOk(player.UserId, "fx", maxHitsPerSec + 10) then return end
+			if data[1] and ammo then   -- [NewGunsAnim v3] 1 tir = 1 balle
+				ammoSettle()
+				if ammo.clip <= 0 then return end   -- plus de balles côté serveur : tir ni montré ni compté
+				ammo.clip -= 1
+				local nowA = os.clock()
+				if nowA - ammo.lastShotAt > 1.5 then ammo.credit = 0 end
+				ammo.credit = math.min(ammo.credit + 1, 3)
+				ammo.lastShotAt = nowA
+			end]=],
+			},
+			{ -- S4
+				find = [=[
+			local info = (type(data[6]) == "table") and data[6] or nil]=],
+				replace = [=[
+			local info = (type(data[6]) == "table") and data[6] or nil
+			if ammo then   -- [NewGunsAnim v3] le dégât doit venir d'un vrai tir récent
+				local nowA = os.clock()
+				if info and info.v ~= nil then
+					if info.v == ammo.lastV then
+						ammo.vHits += 1
+						if ammo.vHits > math.max(1, cfg.Pellets or 1) + 2 then return end
+					elseif ammo.credit > 0 and nowA - ammo.lastShotAt <= 1.5 then
+						ammo.credit -= 1
+						ammo.lastV, ammo.vHits = info.v, 1
+					else
+						return
+					end
+				elseif nowA - ammo.lastShotAt > 1 then
+					return
+				end
+			end]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "AnimLive" }, class = "ModuleScript", edits = {
+			{ -- A1
+				find = [=[
+		tool:SetAttribute("SightOn", nil)
+		for i = 1, 7 do tool:SetAttribute(SIGK[i], nil) end]=],
+				replace = [=[
+		-- [NewGunsAnim v3] arme générée : rien de publié pour elle → on garde le repère
+		-- d'œil calculé à la fabrication (attribut texte SightDefault = "X,Y,Z,RX,RY,RZ,Back")
+		local def = tool:GetAttribute("SightDefault")
+		if type(def) == "string" and def ~= "" then
+			local i = 0
+			for v in string.gmatch(def, "[^,]+") do
+				i += 1
+				if i <= 7 then tool:SetAttribute(SIGK[i], tonumber(v) or ((i == 7) and 0.25 or 0)) end
+			end
+			tool:SetAttribute("SightOn", true)
+			return
+		end
+		tool:SetAttribute("SightOn", nil)
+		for i = 1, 7 do tool:SetAttribute(SIGK[i], nil) end]=],
+			},
+			{ -- A2
+				find = [=[
+	local p = (type(w) == "table") and w._port or nil
+	if type(p) ~= "table" then
+		for i = 1, 6 do tool:SetAttribute(PORTK[i], nil) end
+		return
+	end]=],
+				replace = [=[
+	local p = (type(w) == "table") and w._port or nil
+	if type(p) ~= "table" then
+		-- [NewGunsAnim v3] arme générée : rien de publié → on garde la fenêtre d'éjection
+		-- mesurée à la fabrication (attribut texte PortDefault = "X,Y,Z,RX,RY,RZ")
+		local def = tool:GetAttribute("PortDefault")
+		if type(def) == "string" and def ~= "" then
+			local i = 0
+			for v in string.gmatch(def, "[^,]+") do
+				i += 1
+				if i <= 6 then tool:SetAttribute(PORTK[i], tonumber(v) or 0) end
+			end
+			return
+		end
+		for i = 1, 6 do tool:SetAttribute(PORTK[i], nil) end
+		return
+	end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "tp1v1 new gestion" }, class = "Script", edits = {
+			{ -- T1
+				find = [=[
+		local baseTool = ServerStorage:FindFirstChild(baseName)
+		if baseTool and baseTool:IsA("Tool") then return baseTool:Clone() end]=],
+				replace = [=[
+		local baseTool = ServerStorage:FindFirstChild(baseName)
+		if not baseTool then   -- [NewGunsAnim v3] les nouvelles armes sont dans ServerStorage ▸ NewGuns
+			local ng = ServerStorage:FindFirstChild("NewGuns")
+			baseTool = ng and ng:FindFirstChild(baseName)
+		end
+		if baseTool and baseTool:IsA("Tool") then return baseTool:Clone() end]=],
+			},
+			{ -- T2
+				find = [=[
+	local streakWeapons = (_G.GetStreakTempWeapons   and _G.GetStreakTempWeapons(player.UserId))   or {}]=],
+				replace = [=[
+	local streakWeapons = (_G.GetStreakTempWeapons   and _G.GetStreakTempWeapons(player.UserId))   or {}
+	-- 🏆 [NewGunsAnim v3] TOP 100 du classement des kills → Mk47 Mutant pour ce 1v1 (perdu s'il sort du top)
+	do
+		local KILL_TOP_GUN = "Mk47 mutant"   -- nom EXACT du Tool (ServerStorage ▸ NewGuns)
+		local okTop, inTop = pcall(function() return _G.IsInKillTop and _G.IsInKillTop(player.UserId) end)
+		if okTop and inTop then
+			local copy = {}
+			for k, v in pairs(streakWeapons) do copy[k] = v end
+			copy[KILL_TOP_GUN] = true
+			streakWeapons = copy
+		end
+	end]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "StreakRewardsConfig" }, class = "ModuleScript", edits = {
+			{ -- R1
+				find = [=[
+	[40]  = { type = "perm", kind = "gear", toolName = "Slap Hand",    image = "rbxassetid://120851567501837", label = "Slap Hand (Permanent)" },
+	[50]  = { type = "perm", kind = "gun",  toolName = "ShotGun",      image = "rbxassetid://93286076885365",  label = "ShotGun (Permanent)" },
+	[60]  = { type = "perm", kind = "gear", toolName = "SpeedCoil",    image = "rbxassetid://99170415",        label = "Speed Coil (Permanent)" },
+	[75]  = { type = "perm", kind = "gun",  toolName = "AK47",         image = "rbxassetid://103303630616096", label = "AK47 (Permanent)" },
+	[90]  = { type = "perm", kind = "gear", toolName = "Gravity Coil", image = "rbxassetid://16619617",        label = "Gravity Coil (Permanent)" },
+	[100] = { type = "perm", kind = "gun",  toolName = "Minigun",      image = "rbxassetid://132199729083079", label = "Minigun (Permanent)" },]=],
+				replace = [=[
+	-- 🔫 [NewGunsAnim v3] récompenses permanentes = 2 armes ANIMÉES + le Regen Coil, gardées À VIE une fois récupérées
+	--    (avant : Slap Hand 40 · ShotGun 50 · Speed Coil 60 · AK47 75 · Gravity Coil 90 · Minigun 100)
+	--    Le Mk47 Mutant n'est plus ici : c'est la récompense du TOP 100 du classement des kills.
+	--    🖼️ images : provisoires (images existantes) → remplace « image » par l'image de chaque objet.
+	[40]  = { type = "perm", kind = "gear", toolName = "RegenCoil",     image = "rbxassetid://16619617",        label = "Regen Coil (Permanent)" },
+	[65]  = { type = "perm", kind = "gun",  toolName = "Honeybadger",   image = "rbxassetid://103303630616096", label = "Honey Badger (Permanent)" },
+	[100] = { type = "perm", kind = "gun",  toolName = "Barrett M82A1", image = "rbxassetid://132199729083079", label = "Barrett M82A1 (Permanent)" },]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "Streak system (+rewards)" }, class = "Script", edits = {
+			{ -- P1
+				find = [=[
+		local tpl = SS:FindFirstChild(name)]=],
+				replace = [==[
+		local tpl = SS:FindFirstChild(name)
+		if not tpl and SS:FindFirstChild("NewGuns") then tpl = SS.NewGuns:FindFirstChild(name) end   -- [NewGunsAnim v3]]==],
+			},
+			{ -- P2
+				find = [=[
+			granted = game:GetService("ServerStorage"):FindFirstChild(reward.toolName) ~= nil]=],
+				replace = [=[
+			-- [NewGunsAnim v3] les 3 armes animées sont rangées dans ServerStorage ▸ NewGuns
+			local SSg = game:GetService("ServerStorage")
+			granted = SSg:FindFirstChild(reward.toolName) ~= nil
+				or (SSg:FindFirstChild("NewGuns") ~= nil and SSg.NewGuns:FindFirstChild(reward.toolName) ~= nil)]=],
+			},
+			{ -- P3
+				find = [=[
+	local mx = 0
+	for day in pairs(rec.claimedSet) do if day > mx then mx = day end end
+	if mx > 0 and rec.streak < mx then
+		rec.claimedSet = {}]=],
+				replace = [=[
+	-- [NewGunsAnim v3] ♾️ les récompenses PERMANENTES déjà récupérées sont gardées À VIE :
+	-- elles ne comptent pas pour le « nouveau cycle » et restent marquées comme récupérées.
+	local function isPermDay(day)
+		local r = Config.Rewards[day]
+		return r ~= nil and r.type == "perm"
+	end
+	local mx = 0
+	for day in pairs(rec.claimedSet) do if day > mx and not isPermDay(day) then mx = day end end
+	if mx > 0 and rec.streak < mx then
+		local kept = {}
+		for day in pairs(rec.claimedSet) do if isPermDay(day) then kept[day] = true end end
+		rec.claimedSet = kept]=],
+			},
+			{ -- P4
+				find = [=[
+		if r.type == "perm" and r.kind == kind and rec.claimedSet[day] and s >= day then out[r.toolName] = true end]=],
+				replace = [=[
+		-- [NewGunsAnim v3] ♾️ À VIE : une fois récupérée, la récompense reste même si la streak est perdue
+		if r.type == "perm" and r.kind == kind and rec.claimedSet[day] then out[r.toolName] = true end]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "streak + Howtoplay + Settings Buttons" }, class = "LocalScript", edits = {
+			{ -- U1
+				find = [=[
+					(res.label or "Reward") .. " — yours as long as your streak lasts!",]=],
+				replace = [=[
+					(res.label or "Reward") .. " — yours FOREVER!",   -- [NewGunsAnim v3] gardée à vie, même si la streak est perdue]=],
+			},
+			{ -- U2
+				find = [=[
+		"Days with the gold PERMANENT tag. Yours as long as your streak lasts! Weapons work in 1v1 fights. Slap Hand and coils go in your backpack."
+		.. " If you lose your streak, you lose them. Reach the day again to win them back.", GOLDC)]=],
+				replace = [=[
+		-- [NewGunsAnim v3] ♾️ gardées À VIE une fois récupérées (même si la streak est perdue)
+		"Days with the gold PERMANENT tag. Claim it once and it is yours FOREVER, even if you lose your streak!"
+		.. " It stays marked as claimed (green ✓). Weapons work in 1v1 fights. The Regen Coil goes in your backpack.", GOLDC)]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "Leaderboards unifed" }, class = "Script", edits = {
+			{ -- L1
+				find = [=[
+for _, b in ipairs(BOARD_LIST) do
+	cachedBoards[b.id] = {}
+	lastSaved[b.id]    = {}
+end]=],
+				replace = [=[
+for _, b in ipairs(BOARD_LIST) do
+	cachedBoards[b.id] = {}
+	lastSaved[b.id]    = {}
+end
+-- 🔫 [NewGunsAnim v3] « ce joueur est-il dans le TOP affiché du classement des KILLS ? »
+-- Lu par « tp1v1 new gestion » au début de chaque 1v1 : dans le top → Mk47 Mutant ; sorti du top → plus d'arme.
+-- Même liste que celle affichée (top 100, reconstruite toutes les 2 min), décidée côté SERVEUR uniquement.
+_G.IsInKillTop = function(userId)
+	for _, e in ipairs(cachedBoards["Kills"] or {}) do
+		if e.userId == userId then return true end
+	end
+	return false
+end]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "ReplicatedStorage", "WeaponSystem" }, name = "GunTypes", class = "ModuleScript",
+			source = [=[
+-- ============================================================
+-- GunTypes  (ModuleScript)
+-- Emplacement : ReplicatedStorage/WeaponSystem/GunTypes
+-- ============================================================
+-- UN cerveau par TYPE d'arme pour les guns du dossier ServerStorage/NewGuns.
+-- Chaque gun n'a qu'une petite ModuleScript « Stats » (dégâts, cadence,
+-- chargeur, viseur, sons). Tout le reste vient d'ici, par type :
+--   • la logique de tir (semi, auto, rafale, pompe + plombs, verrou)
+--   • les animations 1re ET 3e personne (sortie, armement, rechargement
+--     normal + à vide, inspection), reprises de TES armes réglées
+--     (AK47, Deagle, Magnum, AutoPistol, ShotGun, Sniper, RPG)
+--   • la visée par type de viseur (iron, red dot, holo, x2, x3, x4, sniper)
+--   • les sons (ceux de tes armes + ta banque ReplicatedStorage/WeaponSounds)
+-- Le tir passe toujours par ton WeaponController / WeaponServer : rien
+-- de parallèle. Tu changes une animation ici → tout le type suit.
+-- ============================================================
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local GunTypes = {}
+local id = CFrame.new()
+local rad = math.rad
+
+local function copy(t)
+	if type(t) ~= "table" then return t end
+	local o = {}
+	for k, v in pairs(t) do o[k] = copy(v) end
+	return o
+end
+local function merge(dst, src)
+	for k, v in pairs(src) do
+		if type(v) == "table" and type(dst[k]) == "table" and #v == 0 then merge(dst[k], v)
+		else dst[k] = copy(v) end
+	end
+	return dst
+end
+GunTypes.copy, GunTypes.merge = copy, merge
+
+-- ════════════════════════════════════════════════════════════
+-- 🎬 ANIMATIONS (poses par keyframes sur les bras, comme tes armes)
+-- ════════════════════════════════════════════════════════════
+-- Rechargement de fusil = celui de TON AK47 (le même que la Scar / l'AutoPistol)
+local RIFLE_KEYS = {
+	{ t = 0.00, r = id, l = id },
+	{ t = 0.05, ease = "out", r = CFrame.Angles(0, rad(6), rad(3)),
+		l = CFrame.new(0.08, -0.10, 0.05) * CFrame.Angles(rad(8), 0, 0) },
+	{ t = 0.16, ease = "in", r = CFrame.Angles(0, rad(14), rad(6)),
+		l = CFrame.new(0.10, -0.30, 0.12) * CFrame.Angles(rad(20), 0, rad(-6)) },
+	{ t = 0.30, ease = "out", r = CFrame.Angles(0, rad(16), rad(7)),
+		l = CFrame.new(0.02, -0.95, 0.14) * CFrame.Angles(rad(42), 0, 0) },
+	{ t = 0.44, ease = "out", r = CFrame.Angles(0, rad(16), rad(7)),
+		l = CFrame.new(-0.02, -0.40, 0.24) * CFrame.Angles(rad(34), 0, rad(8)) },
+	{ t = 0.54, ease = "out", r = CFrame.new(0, -0.02, 0) * CFrame.Angles(0, rad(11), rad(4)),
+		l = CFrame.new(0.00, -0.18, 0.14) * CFrame.Angles(rad(16), 0, rad(6)) },
+	{ t = 0.62, ease = "in", r = CFrame.Angles(0, rad(5), 0),
+		l = CFrame.new(-0.04, -0.06, 0.05) * CFrame.Angles(rad(4), 0, rad(-3)) },
+	{ t = 0.68, ease = "in", r = CFrame.new(0, 0, 0.04) * CFrame.Angles(0, rad(4), 0),
+		l = CFrame.new(-0.05, -0.01, 0.02) * CFrame.Angles(rad(1), 0, 0) },
+	{ t = 0.76, ease = "out", r = CFrame.Angles(0, rad(2), rad(-2)),
+		l = CFrame.new(0.10, 0.03, -0.03) * CFrame.Angles(0, rad(-5), 0) },
+	{ t = 0.84, ease = "out", r = CFrame.new(0, -0.01, -0.02) * CFrame.Angles(0, rad(2), rad(-10)),
+		l = CFrame.new(0.17, 0.04, -0.09) * CFrame.Angles(0, rad(-9), 0) },
+	{ t = 0.90, ease = "in", r = CFrame.new(0, -0.015, -0.04) * CFrame.Angles(0, rad(2), rad(-16)),
+		l = CFrame.new(0.21, 0.025, -0.14) * CFrame.Angles(0, rad(-11), 0) },
+	{ t = 0.95, ease = "snap", r = CFrame.new(0, 0, -0.01) * CFrame.Angles(0, rad(1), rad(3)),
+		l = CFrame.new(0.06, 0.00, 0.00) },
+	{ t = 1.00, ease = "out", r = id, l = id },
+}
+-- Rechargement TACTIQUE (il reste une balle en chambre) : même geste, SANS
+-- tirer la culasse → plus court. Les 8 premières poses de l'AK, recalées.
+local function tactical(keys, cutT, endT)
+	local out = {}
+	for _, k in ipairs(keys) do
+		if k.t <= cutT then
+			local c = copy(k); c.t = k.t / cutT * endT
+			table.insert(out, c)
+		end
+	end
+	table.insert(out, { t = 1.00, ease = "out", r = id, l = id })
+	return out
+end
+local RIFLE_TAC_KEYS = tactical(RIFLE_KEYS, 0.68, 0.86)
+
+-- Pistolet = celui de TON Deagle (et du Magnum)
+local PISTOL_KEYS = {
+	{ t = 0.00, r = id, l = id },
+	{ t = 0.14, ease = "in", r = CFrame.Angles(0, rad(18), rad(8)),
+		l = CFrame.new(0.15, -0.55, 0.00) * CFrame.Angles(rad(20), 0, 0) },
+	{ t = 0.32, ease = "out", r = CFrame.Angles(0, rad(18), rad(8)),
+		l = CFrame.new(0.10, -1.15, 0.10) * CFrame.Angles(rad(45), 0, 0) },
+	{ t = 0.50, ease = "out", r = CFrame.Angles(0, rad(14), rad(6)),
+		l = CFrame.new(0.02, -0.55, 0.18) * CFrame.Angles(rad(25), 0, 0) },
+	{ t = 0.60, ease = "out", r = CFrame.new(0, -0.04, 0) * CFrame.Angles(0, rad(12), rad(4)),
+		l = CFrame.new(0.00, -0.32, 0.12) * CFrame.Angles(rad(14), 0, 0) },
+	{ t = 0.72, ease = "in", r = CFrame.Angles(0, rad(8), 0),
+		l = CFrame.new(-0.05, -0.10, 0.20) * CFrame.Angles(rad(6), 0, 0) },
+	{ t = 0.82, ease = "in", r = CFrame.new(0, 0, 0.06) * CFrame.Angles(0, rad(6), 0),
+		l = CFrame.new(-0.05, -0.05, 0.26) * CFrame.Angles(rad(4), 0, 0) },
+	{ t = 0.90, ease = "snap", r = CFrame.new(0, 0, 0.01), l = CFrame.new(-0.02, -0.03, 0.10) },
+	{ t = 1.00, ease = "out", r = id, l = id },
+}
+local PISTOL_TAC_KEYS = tactical(PISTOL_KEYS, 0.82, 0.90)
+
+-- Verrou = celui de TON Sniper
+local BOLT_KEYS = {
+	{ t = 0.00, r = id, l = id },
+	{ t = 0.12, ease = "out", r = CFrame.Angles(0, 0, rad(-22)) * CFrame.new(0, 0.05, 0),
+		l = CFrame.new(0.06, 0, 0.10) * CFrame.Angles(rad(4), 0, 0) },
+	{ t = 0.22, ease = "in", r = CFrame.Angles(0, 0, rad(-18)) * CFrame.new(0, 0.05, 0.22),
+		l = CFrame.new(0.10, 0.10, 0.14) * CFrame.Angles(rad(10), 0, 0) },
+	{ t = 0.36, ease = "out", r = CFrame.Angles(0, 0, rad(-8)) * CFrame.new(0, 0.30, 0.10),
+		l = CFrame.new(0.08, 0.12, 0.18) * CFrame.Angles(rad(16), rad(-6), 0) },
+	{ t = 0.52, ease = "out", r = CFrame.Angles(0, 0, rad(-4)) * CFrame.new(0, 0.20, 0.05),
+		l = CFrame.new(0.06, 0.08, 0.22) * CFrame.Angles(rad(22), rad(-8), 0) },
+	{ t = 0.64, ease = "in", r = CFrame.Angles(0, 0, rad(-20)) * CFrame.new(0, 0.04, 0.08),
+		l = CFrame.new(0.04, 0.04, 0.14) * CFrame.Angles(rad(10), rad(-4), 0) },
+	{ t = 0.76, ease = "snap", r = CFrame.Angles(0, 0, rad(-5)) * CFrame.new(0, 0.02, 0.02),
+		l = CFrame.new(0.02, 0.02, 0.06) * CFrame.Angles(rad(4), 0, 0) },
+	{ t = 1.00, ease = "out", r = id, l = id },
+}
+-- Lance-roquette = celui de TON RPG
+local ROCKET_KEYS = {
+	{ t = 0.00, r = id, l = id },
+	{ t = 0.22, ease = "out", r = CFrame.Angles(0, rad(6), rad(4)),
+		l = CFrame.new(0.10, -1.05, 0.15) * CFrame.Angles(rad(48), 0, 0) },
+	{ t = 0.48, ease = "out", r = CFrame.Angles(0, rad(10), rad(6)),
+		l = CFrame.new(-0.05, -0.35, 0.45) * CFrame.Angles(rad(26), rad(8), 0) },
+	{ t = 0.64, ease = "out", r = CFrame.new(0, -0.02, 0) * CFrame.Angles(0, rad(7), rad(3)),
+		l = CFrame.new(-0.02, -0.18, 0.30) * CFrame.Angles(rad(14), 0, 0) },
+	{ t = 0.78, ease = "in", r = CFrame.new(0, 0, 0.05),
+		l = CFrame.new(-0.02, -0.10, -0.05) * CFrame.Angles(rad(4), 0, 0) },
+	{ t = 0.90, ease = "out", r = CFrame.new(0, 0, -0.01), l = CFrame.new(0.04, -0.02, 0.02) },
+	{ t = 1.00, ease = "out", r = id, l = id },
+}
+-- 🔍 INSPECTION (touche V / bouton mobile) : on tourne l'arme pour la regarder
+local INSPECT_LONG = {
+	{ t = 0.00, r = id, l = id },
+	{ t = 0.16, ease = "out", r = CFrame.Angles(rad(4), rad(-10), rad(-24)),
+		l = CFrame.new(0.06, -0.08, 0.10) * CFrame.Angles(rad(6), 0, 0) },
+	{ t = 0.40, ease = "linear", r = CFrame.Angles(rad(5), rad(-12), rad(-28)),
+		l = CFrame.new(0.08, -0.10, 0.12) * CFrame.Angles(rad(8), 0, 0) },
+	{ t = 0.56, ease = "out", r = CFrame.Angles(rad(-2), rad(10), rad(22)),
+		l = CFrame.new(-0.04, -0.20, 0.06) * CFrame.Angles(rad(14), 0, 0) },
+	{ t = 0.80, ease = "linear", r = CFrame.Angles(rad(-3), rad(12), rad(26)),
+		l = CFrame.new(-0.05, -0.22, 0.08) * CFrame.Angles(rad(16), 0, 0) },
+	{ t = 1.00, ease = "out", r = id, l = id },
+}
+local INSPECT_PISTOL = {
+	{ t = 0.00, r = id, l = id },
+	{ t = 0.18, ease = "out", r = CFrame.Angles(rad(6), rad(-14), rad(-38)),
+		l = CFrame.new(0.10, -0.35, 0.05) * CFrame.Angles(rad(18), 0, 0) },
+	{ t = 0.42, ease = "linear", r = CFrame.Angles(rad(8), rad(-16), rad(-42)),
+		l = CFrame.new(0.10, -0.38, 0.05) * CFrame.Angles(rad(20), 0, 0) },
+	{ t = 0.60, ease = "out", r = CFrame.Angles(rad(-4), rad(16), rad(34)),
+		l = CFrame.new(0.10, -0.40, 0.05) * CFrame.Angles(rad(20), 0, 0) },
+	{ t = 0.82, ease = "linear", r = CFrame.Angles(rad(-5), rad(18), rad(38)),
+		l = CFrame.new(0.10, -0.40, 0.05) * CFrame.Angles(rad(20), 0, 0) },
+	{ t = 1.00, ease = "out", r = id, l = id },
+}
+local INSPECT_SOUNDS = { { t = 0.10, name = "InspA" }, { t = 0.52, name = "InspB" } }
+
+-- Armement de sortie d'arme = celui de TON AK47
+local RIFLE_COCK = {
+	Enabled = true, Time = 0.45, OnlyFirstEquip = true,
+	Sound = "Cock", SoundRelease = "CockRelease",
+	LeftGrab    = CFrame.new(-0.350, -0.300, 0.320) * CFrame.Angles(rad(-3.0), rad(-20.0), rad(-10.0)),
+	PullBack    = CFrame.new(-0.200, 0.350, 0.550) * CFrame.Angles(rad(0.0), rad(10.0), rad(0.0)),
+	RightGuide  = CFrame.new(0.000, 0.000, -0.010) * CFrame.Angles(rad(0.0), rad(3.0), rad(-19.0)),
+	RightSettle = CFrame.new(-0.600, 0.000, -0.050) * CFrame.Angles(rad(0.0), rad(-1.0), rad(0.0)),
+}
+local RIFLE_EQUIP = {
+	Overshoot = 0.12, Cock = RIFLE_COCK,
+	FromR     = CFrame.new(-0.450, -0.600, 0.250) * CFrame.Angles(rad(35.0), rad(-12.0), rad(6.0)),
+	FromL     = CFrame.new(0.080, -0.700, 0.200) * CFrame.Angles(rad(32.0), rad(8.0), rad(0.0)),
+	FromBackR = CFrame.new(-0.350, 0.150, 0.550) * CFrame.Angles(rad(-55.0), rad(35.0), rad(-25.0)),
+	FromBackL = CFrame.new(0.100, -0.550, 0.300) * CFrame.Angles(rad(40.0), rad(10.0), rad(0.0)),
+}
+-- Verrou de TON Sniper (à la sortie ET après chaque tir)
+local BOLT_COCK = {
+	Enabled = true, Time = 0.55, OnlyFirstEquip = true,
+	AfterShot = true, AfterShotDelay = 0.18, AfterShotTime = 0.52,
+	Sound = "BoltLift", SoundRelease = "BoltLock",
+	LeftGrab    = CFrame.new(0.200, -0.100, 0.320) * CFrame.Angles(rad(14), rad(-10), rad(-18)),
+	PullBack    = CFrame.new(0.220, -0.090, 0.620) * CFrame.Angles(rad(10), rad(-12), rad(-22)),
+	RightGuide  = CFrame.new(0.000, -0.020, 0.030) * CFrame.Angles(rad(-2), rad(6), rad(-8)),
+	RightSettle = CFrame.new(0.000, -0.010, 0.020) * CFrame.Angles(rad(1), rad(2), rad(-2)),
+}
+
+-- ════════════════════════════════════════════════════════════
+-- 👐 PRISE EN MAIN (3e personne + bras du viewmodel)
+-- ════════════════════════════════════════════════════════════
+local function W(x, y, z, a, b, c) return CFrame.new(x, y, z) * CFrame.fromEulerAnglesXYZ(rad(a), rad(b), rad(c)) end
+local WELDS = {
+	rifle   = { Left = W(-0.1, 1.25, 0.6, 290, 10, -90),   Right = W(-1, -0.2, 0.35, -90, -15, 0) },     -- AK47 / Scar
+	pistol  = { Left = W(-0.35, 1.00, 0.80, 298, 5, -90),  Right = W(-0.85, -0.12, 0.50, -98, -10, 0) }, -- Deagle / Magnum
+	smg     = { Left = W(-0.30, 1.05, 0.75, 295, 6, -90),  Right = W(-0.90, -0.15, 0.45, -95, -12, 0) }, -- AutoPistol
+	shotgun = { Left = W(-0.05, 1.35, 0.70, 288, 8, -90),  Right = W(-1, -0.20, 0.40, -90, -14, 0) },    -- ShotGun
+	sniper  = { Left = W(-0.05, 1.40, 0.80, 286, 7, -90),  Right = W(-1, -0.18, 0.45, -90, -12, 0) },    -- Sniper
+}
+
+-- ════════════════════════════════════════════════════════════
+-- 🔊 SONS (aucun nouveau son : ceux de tes armes + ta banque WeaponSounds)
+-- ════════════════════════════════════════════════════════════
+GunTypes.FireSounds = {   -- = le FireSound de tes armes
+	AK     = { Id = "rbxassetid://140727869605556", Volume = 0.225 },  -- AK47
+	WEST   = { Id = "rbxassetid://139512769585750", Volume = 0.2 },    -- Scar / M4A1
+	RIFLE  = { Id = "rbxassetid://131859931053603", Volume = 0.5 },    -- Rifle_shot (Scar)
+	SEMI   = { Id = "rbxassetid://113450029049580", Volume = 0.5 },    -- Semi auto rifle gunshot (Scar)
+	SMG    = { Id = "rbxassetid://83499239189264",  Volume = 0.5 },    -- AutoPistol
+	PISTOL = { Id = "rbxassetid://95663900382635",  Volume = 0.15 },   -- Deagle
+	REV    = { Id = "rbxassetid://121976335605827", Volume = 0.3 },    -- Magnum
+	SG     = { Id = "rbxassetid://4804954860",      Volume = 0.25 },   -- ShotGun
+	SNIPER = { Id = "rbxassetid://5700090398",      Volume = 0.15 },   -- Sniper
+	LMG    = { Id = "rbxassetid://130364388010467", Volume = 0.335 },  -- Minigun
+	RPG    = { Id = "rbxassetid://8737374518",      Volume = 0.5 },    -- RPG
+}
+local BASE_SOUNDS = {
+	EquipSound = { Id = "rbxassetid://81773962988167", Volume = 0.88 },
+	Tick       = { Id = "rbxasset://sounds//clickfast.wav", Volume = 0.102 },
+}
+local RELOAD_SOUND = {   -- le Sound « Reload » de tes armes
+	rifle = { Id = "http://www.roblox.com/asset/?id=2691591", Volume = 0.15 },
+	pistol = { Id = "rbxassetid://99022682320295", Volume = 0.15 },
+	shotgun = { Id = "http://roblox.com/asset/?id=10209845", Volume = 0.25 },   -- une cartouche qui entre
+	rocket = { Id = "rbxassetid://5278373892", Volume = 0.5 },
+}
+-- noms utilisés par les animations → chemin dans ReplicatedStorage/WeaponSounds
+local BANK = {
+	common = { InspA = "Character/Cloth Movement SFX", InspB = "Clicks/Gun Grab Hard Grabs 6 (SFX)" },
+	rifleAK = { MagOut = "Mags/AKM Mag Out", MagDrop = "Mags/BCM Mag Drop", MagIn = "Mags/AKM Mag In",
+		Bolt = "Bolts/AKM Bolt Back", Cock = "Bolts/ak74_bolt_back_new", CockRelease = "Bolts/MP5 Bolt Release" },
+	rifle = { MagOut = "Mags/M4A1 Mag Out", MagDrop = "Mags/BCM Mag Drop", MagIn = "Mags/New M4A1 Mag In",
+		Bolt = "Bolts/MP5 Bolt Release", Cock = "Bolts/MP5 Bolt Back", CockRelease = "Bolts/MP5 Bolt Release" },
+	smg = { MagOut = "Mags/Glock Mag Out", MagDrop = "Mags/MCX Mag Drop", MagIn = "Mags/MP5 Mag In",
+		Bolt = "Bolts/MP5 Bolt Release", Slide = "Bolts/MP5 Bolt Release", Cock = "Bolts/MP5 Bolt Back",
+		CockRelease = "Bolts/MP5 Bolt Release" },
+	pistol = { MagOut = "Mags/Glock Mag Out", MagDrop = "Shells/9mmConcrete_shell_drop03", MagIn = "Mags/Glock Mag In",
+		Slide = "Bolts/MP5 Bolt Release" },
+	revolver = { CylOut = "Clicks/mmod revolver cylinder out", Eject = "Clicks/eject bullets revolver h1 high quality",
+		BulletsIn = "Clicks/mmod revolver bullets in", CylIn = "Clicks/mmod revolver cylinder in",
+		Hammer = "Clicks/revolver hammer" },
+	bolt = { BoltLift = "Bolts/kar98k bolt", BoltBack = "Bolts/Kar98K Bolt Back", RoundIn = "Clicks/HuntingBulletInsert-1",
+		BoltFwd = "Bolts/Kar98K Bolt Forward", BoltLock = "Bolts/Kar98_foley_reload_dry_bolt_close_01" },
+	shotgun = { Pump = "Pumps/pump back shotgun", PumpFwd = "Pumps/shotgun_pump_forward" },
+	lmg = { MagOut = "Mags/AKM Mag Out", MagDrop = "Mags/Ammo Rounds Drop 2 (SFX)", MagIn = "Mags/MAG pick up",
+		Bolt = "Bolts/AKM Bolt Back", Cock = "Bolts/AKM Bolt Back", CockRelease = "Bolts/MP5 Bolt Release" },
+	rocket = { RocketGrab = "Clicks/Gun Grab Hard Grabs 6 (SFX)", RocketIn = "Mags/MAG pick up", Lock = "Bolts/MP5 Bolt Release" },
+}
+-- son de chargeur spécial pour quelques pistolets (ta banque en a)
+local PISTOL_MAG_IN = { ["Desert Eagle"] = "Mags/Desert Eagle Mag In", ["M1911"] = "Mags/BO1 M1911 Mag In",
+	["USP"] = "Mags/USP Mag In" }
+
+-- ════════════════════════════════════════════════════════════
+-- 🧬 FAMILLES (animations + ressenti) — reprises de tes armes
+-- ════════════════════════════════════════════════════════════
+local FAMILY = {}
+FAMILY.rifle = {   -- AK47
+	Weld = "rifle", Bank = "rifle", Reload = "rifle",
+	Cfg = {
+		Autoshoot = "Simple", EquipSpeed = 1.6, AutoshootCooldown = 0.35, AutoshootBurstTime = 0.45,
+		Headshot = { Enabled = true, Sound = "HeadshotSound" },
+		DynamicSpread = { Moving = 0.010, Airborne = 0.040, PerShot = 0.0035 },
+		Idle = { Speed = 0.85, BobY = 0.007, BobZ = 0.0035, BobX = 0.0025,
+			RotPitch = rad(0.35), RotRoll = rad(0.22), RotYaw = rad(0.18) },
+		Feel = { RecoilKickBack = 0.04, RecoilKickUp = 3, RecoilRecover = 5, CamUp = 0.35, CamSide = 0.25 },
+		ADS = { AimSway = false, Enabled = true, FOV = 60, HipFOV = 70, LerpSpeed = 12,
+			VMOffset = CFrame.new(-0.650, -1.200, -0.600) * CFrame.Angles(rad(1.2), rad(-1.9), 0) },
+		Equip = RIFLE_EQUIP,
+		Inspect = { Enabled = true, Time = 2.2, Keyframes = INSPECT_LONG, SoundTrack = INSPECT_SOUNDS },
+		FX = { Tracer = { Color = Color3.fromRGB(255,213,0), LightColor = Color3.new(1,1,0), EveryN = 3 }, ShellsPerShot = 1 },
+	},
+}
+FAMILY.smg = {   -- AutoPistol
+	Weld = "smg", Bank = "smg", Reload = "rifle",
+	Cfg = {
+		Autoshoot = "Simple", EquipSpeed = 1.6, AutoshootCooldown = 0.40, AutoshootBurstTime = 0.35,
+		Headshot = { Enabled = true, Sound = "HeadshotSound" },
+		DynamicSpread = { Base = 0.004, Moving = 0.014, PerShot = 0.0025, Max = 0.050 },
+		Idle = { Speed = 1.05, BobY = 0.006, BobZ = 0.003, BobX = 0.002,
+			RotPitch = rad(0.30), RotRoll = rad(0.20), RotYaw = rad(0.16) },
+		Feel = { RecoilKickBack = 0.10, RecoilKickUp = 4, RecoilRecover = 16, CamUp = 0.5, CamSide = 0.3 },
+		ADS = { AimSway = false, Enabled = true, FOV = 63, HipFOV = 70, LerpSpeed = 13,
+			VMOffset = CFrame.new(-0.550, -1.275, -0.250) * CFrame.Angles(rad(-4.5), rad(1.9), 0) },
+		Viewmodel = { Offset = CFrame.new(0.000, -1.550, -0.350) * CFrame.Angles(rad(-7.6), rad(-2.0), rad(2.1)) },
+		Equip = { Overshoot = 0.16, Cock = RIFLE_COCK },
+		Inspect = { Enabled = true, Time = 2.0, Keyframes = INSPECT_LONG, SoundTrack = INSPECT_SOUNDS },
+		FX = { Tracer = { Color = Color3.fromRGB(255,213,0), LightColor = Color3.new(1,1,0), EveryN = 3 }, ShellsPerShot = 1 },
+	},
+}
+FAMILY.pistol = {   -- Deagle
+	Weld = "pistol", Bank = "pistol", Reload = "pistol",
+	Cfg = {
+		Autoshoot = "Simple", EquipSpeed = 1.6, AutoshootCooldown = 0.45, AutoshootBurstTime = 0.50,
+		Headshot = { Enabled = true, Sound = "HeadshotSound", TextSize = 38 },
+		DynamicSpread = { Base = 0.001, Moving = 0.018, Airborne = 0.055, PerShot = 0.010 },
+		Idle = { Speed = 0.80, BobY = 0.008, BobZ = 0.004, BobX = 0.003,
+			RotPitch = rad(0.40), RotRoll = rad(0.26), RotYaw = rad(0.20) },
+		Feel = { RecoilKickBack = 0.35, RecoilKickUp = 14, RecoilRecover = 9, CamUp = 2.2, CamSide = 0.7 },
+		ADS = { AimSway = false, Enabled = true, FOV = 55, HipFOV = 70, LerpSpeed = 12, SwayReduce = 0.7,
+			VMOffset = CFrame.new(-0.600, -1.425, -0.875) * CFrame.Angles(rad(-7.0), rad(8.5), 0) },
+		Viewmodel = { Offset = CFrame.new(0.000, -1.550, -0.450) * CFrame.Angles(rad(-8.4), rad(-0.1), rad(4.0)) },
+		Equip = { Overshoot = 0.14 },
+		Inspect = { Enabled = true, Time = 1.9, Keyframes = INSPECT_PISTOL, SoundTrack = INSPECT_SOUNDS },
+		FX = { Tracer = { Color = Color3.fromRGB(255,213,0), LightColor = Color3.new(1,1,0), EveryN = 1 },
+			ShellsPerShot = 1,
+			ViewmodelFlash = { Color1 = Color3.fromRGB(255,235,170), Color2 = Color3.fromRGB(255,150,40), SmokeAfter = 3 } },
+	},
+}
+FAMILY.revolver = {   -- Magnum
+	Weld = "pistol", Bank = "revolver", Reload = "revolver",
+	Cfg = copy(FAMILY.pistol.Cfg),
+}
+FAMILY.revolver.Cfg.FX.ShellsPerShot = 0   -- les douilles restent dans le barillet
+FAMILY.sniper = {   -- Sniper
+	Weld = "sniper", Bank = "bolt", Reload = "bolt",
+	Cfg = {
+		Autoshoot = "Delay", AutoshootHoldTime = 0.34, AutoshootCooldown = 0.60, EquipSpeed = 1.6,
+		Headshot = { Enabled = true, Sound = "HeadshotSound", TextSize = 42, Pop = 0.6,
+			Marker = { CrosshairPunch = 1.5, RingSize = 58, SpikeLength = 18 } },
+		DynamicSpread = { Base = 0.0005, Moving = 0.030, Airborne = 0.090, PerShot = 0.020, ADS = 0 },
+		Idle = { Speed = 0.70, BobY = 0.006, BobZ = 0.003, BobX = 0.002,
+			RotPitch = rad(0.25), RotRoll = rad(0.16), RotYaw = rad(0.12) },
+		Feel = { RecoilKickBack = 0.35, RecoilKickUp = 9, RecoilRecover = 5, CamUp = 6.0, CamSide = 0.15 },
+		ADS = { AimSway = false, Enabled = true, FOV = 55, HipFOV = 70, LerpSpeed = 11,
+			VMOffset = CFrame.new(-0.650, -1.200, -0.600) },
+		Equip = { Overshoot = 0.08, Cock = BOLT_COCK },
+		Inspect = { Enabled = true, Time = 2.3, Keyframes = INSPECT_LONG, SoundTrack = INSPECT_SOUNDS },
+		FX = { Tracer = { Color = Color3.fromRGB(220,245,255), Size = Vector3.new(0.10,0.10,1), Transparency = 0.2,
+				LightColor = Color3.fromRGB(180,220,255), LightBrightness = 6, EveryN = 1 },
+			Shell = { Size = Vector3.new(0.16,0.16,0.6), Color = Color3.fromRGB(196,160,60), Life = 1.6 },
+			ShellsPerShot = 1,
+			MuzzleLight = { Color = Color3.fromRGB(200,225,255), Brightness = 4, Range = 12 },
+			ViewmodelFlash = { Color1 = Color3.fromRGB(220,240,255), Color2 = Color3.fromRGB(120,170,255), SmokeAfter = 0 } },
+	},
+}
+FAMILY.heavy = {   -- anti-matériel semi-auto : ressenti du Sniper, chargeur de fusil
+	Weld = "sniper", Bank = "lmg", Reload = "rifle",
+	Cfg = copy(FAMILY.sniper.Cfg),
+}
+FAMILY.heavy.Cfg.Equip = { Overshoot = 0.06, Cock = RIFLE_COCK }
+FAMILY.heavy.Cfg.Feel = { RecoilKickBack = 0.45, RecoilKickUp = 10, RecoilRecover = 5, CamUp = 5.0, CamSide = 0.3 }
+FAMILY.dmr = {   -- fusil de précision semi-auto : base fusil, précision du sniper
+	Weld = "rifle", Bank = "rifle", Reload = "rifle",
+	Cfg = copy(FAMILY.rifle.Cfg),
+}
+FAMILY.dmr.Cfg.Autoshoot = "Delay"; FAMILY.dmr.Cfg.AutoshootHoldTime = 0.25; FAMILY.dmr.Cfg.AutoshootCooldown = 0.40
+FAMILY.dmr.Cfg.DynamicSpread = { Base = 0.001, Moving = 0.020, Airborne = 0.060, PerShot = 0.012, ADS = 0 }
+FAMILY.dmr.Cfg.Feel = { RecoilKickBack = 0.25, RecoilKickUp = 7, RecoilRecover = 7, CamUp = 2.5, CamSide = 0.3 }
+FAMILY.dmr.Cfg.FX.Tracer.EveryN = 1
+FAMILY.shotgun = {   -- ShotGun
+	Weld = "shotgun", Bank = "shotgun", Reload = "shell",
+	Cfg = {
+		Autoshoot = "Delay", AutoshootHoldTime = 0.30, AutoshootCooldown = 0.45, EquipSpeed = 1.6,
+		MinSpread = 0.02, MaxSpread = 0.04, AimInaccuracyStepAmount = 0.0133,
+		Headshot = { Enabled = true, Sound = "HeadshotSound", TextSize = 28, Marker = { CrosshairPunch = 1.45 } },
+		DynamicSpread = { Base = 0, Moving = 0.006, Airborne = 0.020, PerShot = 0 },
+		Idle = { Speed = 0.75, BobY = 0.009, BobZ = 0.004, BobX = 0.003,
+			RotPitch = rad(0.38), RotRoll = rad(0.26), RotYaw = rad(0.18) },
+		Feel = { RecoilKickBack = 0.35, RecoilKickUp = 6, RecoilRecover = 9, CamUp = 1.2, CamSide = 0.4 },
+		ADS = { AimSway = false, Enabled = true, FOV = 60, HipFOV = 70, LerpSpeed = 11, SwayReduce = 0.6,
+			VMOffset = CFrame.new(-0.550, -1.150, -0.600) * CFrame.Angles(rad(0.9), rad(-0.1), 0) },
+		SnapAssist = { Enabled = false },
+		Equip = { Overshoot = 0.10 },
+		Inspect = { Enabled = true, Time = 2.2, Keyframes = INSPECT_LONG, SoundTrack = INSPECT_SOUNDS },
+		FX = { Tracer = { Color = Color3.fromRGB(250,136,0), LightColor = Color3.new(1,1,0), LightBrightness = 1, EveryN = 1 },
+			Shell = { Size = Vector3.new(0.14,0.14,0.5), Color = Color3.fromRGB(190,35,35),
+				Material = Enum.Material.SmoothPlastic, Life = 1.5 },
+			ShellsPerShot = 1, MuzzleLight = { Brightness = 2.5, Range = 8 } },
+	},
+}
+FAMILY.lmg = {   -- mitrailleuse : base fusil, plus lourde
+	Weld = "rifle", Bank = "lmg", Reload = "rifle",
+	Cfg = copy(FAMILY.rifle.Cfg),
+}
+FAMILY.lmg.Cfg.Idle = { Speed = 0.55, BobY = 0.012, BobZ = 0.005, BobX = 0.004,
+	RotPitch = rad(0.30), RotRoll = rad(0.35), RotYaw = rad(0.22) }
+FAMILY.lmg.Cfg.Feel = { RecoilKickBack = 0.07, RecoilKickUp = 2, RecoilRecover = 16, CamUp = 0.25, CamSide = 0.4 }
+FAMILY.lmg.Cfg.DynamicSpread = { Base = 0.010, Moving = 0.022, PerShot = 0.002, Max = 0.045 }
+FAMILY.lmg.Cfg.Equip = { Overshoot = 0.05, Cock = RIFLE_COCK }
+FAMILY.lmg.Cfg.AutoshootCooldown = 0.25; FAMILY.lmg.Cfg.AutoshootBurstTime = 0.90
+FAMILY.lmg.Cfg.FX.Tracer.EveryN = 4; FAMILY.lmg.Cfg.FX.ShellsPerShot = 1
+FAMILY.rocket = {   -- RPG
+	Weld = "rifle", Bank = "rocket", Reload = "rocket",
+	Cfg = {
+		Autoshoot = "Simple", EquipSpeed = 1.6, CritThreshold = 100,
+		AutoshootCooldown = 0.80, AutoshootBurstTime = 0.20,
+		Headshot = { Enabled = false },
+		DynamicSpread = { Enabled = false },
+		Idle = { Speed = 0.60, BobY = 0.010, BobZ = 0.005, BobX = 0.0035,
+			RotPitch = rad(0.40), RotRoll = rad(0.30), RotYaw = rad(0.20) },
+		Feel = { RecoilKickBack = 0.55, RecoilKickUp = 10, RecoilRecover = 4, CamUp = 2.2, CamSide = 0.6 },
+		ADS = { AimSway = false, Enabled = true, FOV = 62, HipFOV = 70, LerpSpeed = 9,
+			VMOffset = CFrame.new(-0.650, -1.138, -0.600) * CFrame.Angles(rad(-0.1), rad(-1.8), 0),
+			Recoil = { Back = 0.18, Side = 0, Up = 0.0, Decay = 9, Max = 0.35 } },
+		Equip = { Overshoot = 0.06 },
+		Inspect = { Enabled = true, Time = 2.2, Keyframes = INSPECT_LONG, SoundTrack = INSPECT_SOUNDS },
+		FX = { FireFOVKick = 1.4, ShellsPerShot = 0,
+			MuzzleLight = { Color = Color3.fromRGB(255,170,90), Brightness = 6, Range = 16, Life = 0.10 },
+			ViewmodelFlash = { Color1 = Color3.fromRGB(255,235,170), Color2 = Color3.fromRGB(255,120,30), SmokeAfter = 1 } },
+		Rocket = {
+			ReloadProp = { Enabled = true,
+				HandOffset = CFrame.new(0.000, -1.250, -0.600) * CFrame.Angles(rad(-192.0), 0, 0),
+				SeatOffset = CFrame.new(-0.125, -2.150, 0.800) * CFrame.Angles(rad(154.0), rad(-20.0), 0),
+				SeatAt = 0.82 },
+			Enabled = true, Speed = 200, Gravity = 0, MaxLife = 6, ArmTime = 0.01,
+			MissileModelName = "Part", MissileName = "Missile", BoosterName = "Booster",
+			MissileOrient = CFrame.Angles(80, 0, 0),
+			Explosion = { Radius = 30, MaxDamage = 200, MinDamage = 200, RequireLineOfSight = true, SelfDamage = false,
+				Color = Color3.fromRGB(255,140,40), Size = 14, Sound = "Explosion", Shake = 1.0 },
+			Booster = { Color1 = Color3.fromRGB(255,235,170), Color2 = Color3.fromRGB(255,120,30),
+				Size = 1.6, LightColor = Color3.fromRGB(255,150,60), LightBrightness = 4, LightRange = 10 },
+		},
+	},
+}
+
+-- ════════════════════════════════════════════════════════════
+-- 🔁 RECHARGEMENTS (normal + à vide quand c'est utile)
+-- ════════════════════════════════════════════════════════════
+local function reloadFor(kind, S)
+	local T = S.Reload or 2.4
+	if kind == "rifle" then
+		return {
+			Style = "Keyframe", Time = T * 0.85,
+			SoundTrack = { { t = 0.16, name = "MagOut" }, { t = 0.36, name = "MagDrop" }, { t = 0.72, name = "MagIn" } },
+			Keyframes = RIFLE_TAC_KEYS,
+			-- 🆕 À VIDE : même geste + la culasse tirée à la fin (ton reload AK complet)
+			Empty = {
+				Style = "Keyframe", Time = T,
+				SoundTrack = { { t = 0.14, name = "MagOut" }, { t = 0.31, name = "MagDrop" },
+					{ t = 0.61, name = "MagIn" }, { t = 0.89, name = "Bolt" } },
+				Keyframes = RIFLE_KEYS,
+			},
+		}
+	elseif kind == "pistol" then
+		return {
+			Style = "Keyframe", Time = T * 0.85,
+			SoundTrack = { { t = 0.14, name = "MagOut" }, { t = 0.36, name = "MagDrop" }, { t = 0.78, name = "MagIn" } },
+			Keyframes = PISTOL_TAC_KEYS,
+			Empty = {
+				Style = "Keyframe", Time = T,
+				SoundTrack = { { t = 0.13, name = "MagOut" }, { t = 0.33, name = "MagDrop" },
+					{ t = 0.71, name = "MagIn" }, { t = 0.84, name = "Slide" } },
+				Keyframes = PISTOL_KEYS,
+			},
+		}
+	elseif kind == "revolver" then
+		return {
+			Style = "Keyframe", Time = T,
+			SoundTrack = { { t = 0.12, name = "CylOut" }, { t = 0.30, name = "Eject" },
+				{ t = 0.62, name = "BulletsIn" }, { t = 0.84, name = "CylIn" } },
+			Keyframes = PISTOL_KEYS,
+		}
+	elseif kind == "bolt" then
+		return {
+			Style = "Keyframe", Time = T,
+			SoundTrack = { { t = 0.12, name = "BoltLift" }, { t = 0.24, name = "BoltBack" },
+				{ t = 0.50, name = "RoundIn" }, { t = 0.65, name = "BoltFwd" }, { t = 0.78, name = "BoltLock" } },
+			Keyframes = BOLT_KEYS,
+		}
+	elseif kind == "rocket" then
+		return {
+			Style = "Keyframe", Time = T,
+			SoundTrack = { { t = 0.22, name = "RocketGrab" }, { t = 0.76, name = "RocketIn" }, { t = 0.90, name = "Lock" } },
+			Keyframes = ROCKET_KEYS,
+		}
+	else   -- "shell" : cartouche par cartouche (ton ShotGun)
+		return {
+			Style = "Shell", TimePerShell = T,
+			GunPose  = CFrame.new(-0.15, -0.08, 0.20) * CFrame.Angles(rad(-14), rad(12), 0),
+			HandDown = CFrame.new(0.12, -0.85, 0.20) * CFrame.Angles(rad(40), 0, 0),
+			HandPort = CFrame.new(0, -0.20, 0.05) * CFrame.Angles(rad(10), 0, 0),
+			Rack = 0.12,
+		}
+	end
+end
+
+-- ════════════════════════════════════════════════════════════
+-- 🧩 LES 15 TYPES
+-- ════════════════════════════════════════════════════════════
+--   Family = animations / ressenti   FireMode = logique de tir
+GunTypes.Types = {
+	PISTOL   = { Family = "pistol",   FireMode = "Semi", Label = "Pistolet" },
+	MPISTOL  = { Family = "pistol",   FireMode = "Auto", Label = "Pistolet automatique" },
+	REVOLVER = { Family = "revolver", FireMode = "Semi", Label = "Revolver" },
+	SMG      = { Family = "smg",      FireMode = "Auto", Label = "SMG" },
+	AR       = { Family = "rifle",    FireMode = "Auto", Label = "Fusil d'assaut" },
+	BURST    = { Family = "rifle",    FireMode = "Burst", Label = "Fusil d'assaut (rafale)" },
+	BATTLE   = { Family = "rifle",    FireMode = "Auto", Label = "Fusil de combat",
+		Over = { Feel = { RecoilKickBack = 0.08, RecoilKickUp = 5, RecoilRecover = 6, CamUp = 0.8, CamSide = 0.3 } } },
+	DMR      = { Family = "dmr",      FireMode = "Semi", Label = "Fusil de précision (DMR)" },
+	SNIPER   = { Family = "sniper",   FireMode = "Semi", Label = "Sniper à verrou" },
+	AMR      = { Family = "heavy",    FireMode = "Semi", Label = "Anti-matériel" },
+	PUMP     = { Family = "shotgun",  FireMode = "Semi", Label = "Fusil à pompe", Pump = true },
+	SEMISG   = { Family = "shotgun",  FireMode = "Semi", Label = "Fusil à pompe semi-auto" },
+	AUTOSG   = { Family = "shotgun",  FireMode = "Auto", Label = "Fusil à pompe automatique", ReloadKind = "rifle", Bank = "rifle" },
+	LMG      = { Family = "lmg",      FireMode = "Auto", Label = "Mitrailleuse" },
+	LAUNCHER = { Family = "rocket",   FireMode = "Semi", Label = "Lance-roquette", Explosive = true },
+}
+
+-- ════════════════════════════════════════════════════════════
+-- 🎯 VISEURS (FOV + sensibilité réduite en visée)
+-- ════════════════════════════════════════════════════════════
+--   Overlay = vraie lunette (cache l'arme et les bras, comme ton Sniper)
+GunTypes.Sights = {
+	Iron     = { ADS = { SensitivityScale = 0.75 } },                              -- FOV du type
+	RedDot   = { ADS = { FOV = 56, SensitivityScale = 0.68 } },
+	Holo     = { ADS = { FOV = 55, SensitivityScale = 0.66 } },
+	X2       = { ADS = { FOV = 42, SensitivityScale = 0.48 } },
+	X3       = { ADS = { FOV = 34, SensitivityScale = 0.40 } },
+	X4       = { ADS = { Scope = true, ScopeFOV = 30, SensitivityScale = 0.32 } },
+	Sniper   = { ADS = { Scope = true, ScopeFOV = 22, SensitivityScale = 0.22 } },
+	Launcher = { ADS = { FOV = 55, SensitivityScale = 0.6 } },
+}
+
+-- ════════════════════════════════════════════════════════════
+-- API
+-- ════════════════════════════════════════════════════════════
+local function statsOf(tool)
+	local m = tool:WaitForChild("Stats", 10)
+	assert(m, "[GunTypes] " .. tool.Name .. " : ModuleScript Stats introuvable")
+	return require(m)
+end
+local function typeOf(S)
+	return GunTypes.Types[S.Type] or GunTypes.Types.AR
+end
+GunTypes.StatsOf, GunTypes.TypeOf = statsOf, typeOf
+
+function GunTypes.ReloadKind(S)
+	local T = typeOf(S)
+	return T.ReloadKind or FAMILY[T.Family].Reload
+end
+
+-- 👉 CONFIG CLIENT complet (pour AnimLive.Setup / WeaponController)
+function GunTypes.Client(tool)
+	local S = statsOf(tool)
+	local T = typeOf(S)
+	local F = FAMILY[T.Family]
+	local cfg = copy(F.Cfg)
+	if T.Over then merge(cfg, T.Over) end
+	cfg.Damage, cfg.FireRate = S.Damage, S.FireRate
+	cfg.ClipSize, cfg.SpareAmmo = S.ClipSize, S.SpareAmmo
+	cfg.Pellets, cfg.Range = S.Pellets or 1, S.Range or 1000
+	cfg.FireMode = S.FireMode or T.FireMode
+	cfg.BurstCount, cfg.BurstDelay = S.BurstCount, S.BurstDelay
+	cfg.Headshot = cfg.Headshot or {}
+	if cfg.Headshot.Enabled ~= false then cfg.Headshot.Multiplier = S.Headshot or 2 end
+	cfg.Reload = reloadFor(GunTypes.ReloadKind(S), S)
+	if T.Pump then
+		-- la pompe doit tenir entre deux tirs (comme ton ShotGun)
+		local pt = math.clamp((S.FireRate or 0.6) - 0.16, 0.2, 0.42)
+		cfg.Reload.PumpAfterShot = { Delay = 0.06, Time = pt,
+			Grab = CFrame.new(0.10, -0.45, 0.40) * CFrame.Angles(rad(30), 0, 0), Back = 0.30,
+			Sound = "Pump", SoundForward = "PumpFwd" }
+	end
+	if (S.Pellets or 1) > 1 and T.Family ~= "shotgun" then
+		cfg.MinSpread, cfg.MaxSpread = 0.02, 0.035      -- revolver à plombs (Raging Judge)
+	end
+	if T.Explosive and cfg.Rocket then
+		cfg.Rocket.Explosion.MaxDamage, cfg.Rocket.Explosion.MinDamage = S.Damage, S.Damage
+	end
+	-- 🎯 viseur
+	local SG = GunTypes.Sights[S.Sight or "Iron"] or GunTypes.Sights.Iron
+	merge(cfg.ADS, SG.ADS)
+	if S.ADS then merge(cfg.ADS, S.ADS) end
+	-- 🔒 le serveur compte les munitions de ces armes : il doit savoir quand on recharge
+	cfg.ServerAmmo = not T.Explosive
+	cfg.Sounds = { Fire = "FireSound", Reload = "Reload", Equip = "EquipSound" }
+	if S.Client then merge(cfg, S.Client) end   -- réglage fin par arme (optionnel)
+	-- 🎬 [NewGunsAnim v3] arme ANIMÉE : les vraies animations jouent l'image et le son,
+	-- le contrôleur garde la logique (durées = celles des animations)
+	local animSet = tool:GetAttribute("GunAnimSet")
+	if animSet then
+		local okC, AC = pcall(function() return require(script.Parent:WaitForChild("GunAnimConfig", 5)) end)
+		if okC and AC and AC.Enabled(animSet) then
+			local D = AC.Durations[animSet] or {}
+			if cfg.Reload then
+				cfg.Reload.SoundTrack = {}
+				cfg.Reload.Time = D.ReloadTac or cfg.Reload.Time
+				if cfg.Reload.Empty then
+					cfg.Reload.Empty.SoundTrack = {}
+					cfg.Reload.Empty.Time = D.ReloadEmpty or cfg.Reload.Empty.Time
+				end
+			end
+			-- les poses « bras » du contrôleur restent à zéro : c'est l'animation qui bouge tout
+			local NOPOSE = { { t = 0, r = CFrame.new(), l = CFrame.new() }, { t = 1, r = CFrame.new(), l = CFrame.new() } }
+			if cfg.Equip then cfg.Equip.Cock = nil end
+			-- [NewGunsAnim v3] 🔁 clanche après CHAQUE tir (Barrett) : on réutilise le verrou du contrôleur
+			-- (tir bloqué pendant le geste, douille sortie quand la culasse recule). Réglages : GunAnimConfig ▸ C.Cycle
+			local CY = AC.Cycle and AC.Cycle[animSet]
+			if CY and cfg.Equip then
+				cfg.Equip.Cock = {
+					Enabled = false,              -- pas d'ancienne clanche à la sortie, ni après un rechargement à vide
+					AfterShot = true, AfterShotDelay = CY.Delay or 0.3, AfterShotTime = CY.Time or 1.2,
+					Keyframes = NOPOSE, GunTrack = {}, SoundTrack = {}, PartKeys = nil, MagTrack = nil,
+					ShellTrack = { { t = CY.ShellAt or 0.45 } },
+				}
+				cfg.FX = cfg.FX or {}
+				cfg.FX.ShellOnCock = true
+			end
+			-- [NewGunsAnim v3] 🔍 inspection (touche V) : l'animation « Inspect » de l'arme
+			cfg.Inspect = cfg.Inspect or {}
+			cfg.Inspect.Enabled = true
+			cfg.Inspect.FirstPersonOnly = false
+			cfg.Inspect.BlockFire = false
+			cfg.Inspect.Time = D.Inspect or cfg.Inspect.Time or 3
+			cfg.Inspect.Keyframes = NOPOSE
+			cfg.Inspect.GunTrack = {}
+			cfg.Inspect.SoundTrack, cfg.Inspect.PartKeys, cfg.Inspect.MagTrack, cfg.Inspect.ShellTrack = {}, nil, nil, nil
+			cfg.Parts = {}
+			cfg.FirePartKeys = nil
+			-- [NewGunsAnim v3] recul de la CAMÉRA propre à chaque arme animée : la vue monte à peine,
+			-- le recul se voit surtout dans l'animation (l'arme part vers l'arrière)
+			local RC = AC.Recoil and AC.Recoil[animSet]
+			if RC and cfg.Feel then merge(cfg.Feel, RC) end
+			cfg.GunAnimSet = animSet
+		end
+	end
+	return cfg
+end
+
+-- 👉 BRAS (Script weld)
+function GunTypes.Weld(tool)
+	local S = statsOf(tool)
+	local F = FAMILY[typeOf(S).Family]
+	local w = WELDS[F.Weld] or WELDS.rifle
+	return { Left = w.Left, Right = w.Right }
+end
+
+-- 👉 SONS DU HANDLE (créés par le SERVEUR → tout le monde les entend)
+local function bankSound(path)
+	local node = ReplicatedStorage:FindFirstChild("WeaponSounds")
+	for part in string.gmatch(path, "[^/]+") do
+		node = node and node:FindFirstChild(part)
+	end
+	return (node and node:IsA("Sound")) and node or nil
+end
+local function putSound(handle, name, spec)
+	if type(spec) == "string" then
+		if string.find(spec, "^rbxasset") or string.find(spec, "^http") then
+			spec = { Id = spec }
+		else
+			local src = bankSound(spec)
+			if not src then return end
+			local s = handle:FindFirstChild(name)
+			if s and s:IsA("Sound") and s.SoundId == src.SoundId then return end
+			if s then s:Destroy() end
+			s = src:Clone(); s.Name = name; s.Playing = false; s.Looped = false
+			s:SetAttribute("GunTypes", true)
+			s.Parent = handle
+			return
+		end
+	end
+	if type(spec) ~= "table" or not spec.Id then return end
+	local s = handle:FindFirstChild(name)
+	if not (s and s:IsA("Sound")) then
+		s = Instance.new("Sound"); s.Name = name
+		s.RollOffMinDistance = 10; s.RollOffMaxDistance = spec.MaxDistance or 10000
+		s:SetAttribute("GunTypes", true)
+		s.Parent = handle
+	end
+	s.SoundId = spec.Id
+	s.Volume = spec.Volume or 0.5
+	s.PlaybackSpeed = spec.Speed or 1
+end
+function GunTypes.EnsureSounds(tool, S)
+	local handle = tool:FindFirstChild("Handle"); if not handle then return end
+	local T = typeOf(S)
+	local F = FAMILY[T.Family]
+	local snd = S.Sounds or {}
+	putSound(handle, "FireSound", snd.Fire or GunTypes.FireSounds[S.Fire or "AK"])
+	local rk = GunTypes.ReloadKind(S)
+	local rs = (T.Family == "shotgun" and rk == "shell") and RELOAD_SOUND.shotgun
+		or (rk == "rocket" and RELOAD_SOUND.rocket)
+		or ((rk == "pistol" or rk == "revolver") and RELOAD_SOUND.pistol) or RELOAD_SOUND.rifle
+	putSound(handle, "Reload", snd.Reload or rs)
+	putSound(handle, "EquipSound", snd.Equip or BASE_SOUNDS.EquipSound)
+	putSound(handle, "Tick", snd.Tick or BASE_SOUNDS.Tick)
+	local bankName = T.Bank or F.Bank
+	if bankName == "rifle" and S.Fire == "AK" then bankName = "rifleAK" end
+	local names = {}
+	for k, v in pairs(BANK.common) do names[k] = v end
+	for k, v in pairs(BANK[bankName] or {}) do names[k] = v end
+	if F.Weld == "sniper" and T.Family == "sniper" then
+		for k, v in pairs(BANK.bolt) do names[k] = v end
+	end
+	if bankName == "pistol" and PISTOL_MAG_IN[tool.Name] then names.MagIn = PISTOL_MAG_IN[tool.Name] end
+	for name, path in pairs(names) do
+		putSound(handle, name, snd[name] or path)
+	end
+	for name, spec in pairs(snd) do   -- sons en plus déclarés dans Stats
+		if names[name] == nil and name ~= "Fire" and name ~= "Reload" and name ~= "Equip" and name ~= "Tick" then
+			putSound(handle, name, spec)
+		end
+	end
+end
+
+-- 👉 CONFIG SERVEUR (+ munitions vérifiées par le serveur)
+function GunTypes.Server(tool)
+	local S = statsOf(tool)
+	local T = typeOf(S)
+	local rk = GunTypes.ReloadKind(S)
+	local cfg = {
+		MaxDamage = S.Damage, FireRate = S.FireRate, Range = S.Range or 1000,
+		Pellets = S.Pellets or 1, HeadshotMultiplier = (T.Explosive and 1) or S.Headshot or 2,
+	}
+	if T.Explosive then
+		cfg.Explosive = true
+		cfg.Flash = { Color1 = Color3.fromRGB(255,235,170), Color2 = Color3.fromRGB(255,110,30), Size = 3.0, SpreadAngle = 26 }
+		cfg.Smoke = "Barrel"
+	else
+		local rt = S.Reload or 2.4
+		cfg.ServerAmmo = {
+			ClipSize = S.ClipSize, SpareAmmo = S.SpareAmmo,
+			Style = (rk == "shell") and "Shell" or "Mag",
+			-- le rechargement tactique est le plus court des deux
+			ReloadTime = ((rk == "rifle" or rk == "pistol") and rt * 0.85) or rt,
+			TimePerShell = rt,
+		}
+	end
+	return cfg
+end
+
+function GunTypes.ServerSetup(tool)
+	local S = statsOf(tool)
+	local ok, err = pcall(GunTypes.EnsureSounds, tool, S)
+	if not ok then warn("[GunTypes] sons de " .. tool.Name .. " : " .. tostring(err)) end
+	local WeaponServer = require(ReplicatedStorage:WaitForChild("WeaponSystem"):WaitForChild("WeaponServer"))
+	WeaponServer.Setup(tool, GunTypes.Server(tool))
+end
+
+return GunTypes]=] },
+		{ parent = { "ReplicatedStorage", "WeaponSystem" }, name = "GunAnimConfig", class = "ModuleScript",
+			source = [=[
+-- 🎬 GunAnimConfig — réglages des armes animées   [NewGunsAnim v3]
+-- 👉 SEUL fichier à modifier : Ids d'animation publiés, sons, secousse du Barrett.
+local RS = game:GetService("ReplicatedStorage")
+local C = {}
+
+-- ═══ 1) IDS D'ANIMATION PUBLIÉS ═══
+-- Dans Studio, tout marche SANS Id (les KeyframeSequences de WeaponSystem ▸ GunAnims sont utilisées).
+-- Pour le VRAI jeu : publie chaque KeyframeSequence (clic droit ▸ Save to Roblox / Animation Editor ▸ Publish)
+-- et colle son numéro ici. Tant qu'une arme n'a pas ses Ids « FP_Idle » et « TP_Idle », elle garde l'ancienne prise.
+C.Ids = {
+	HoneyBadger = {
+		FP_Idle = "",   -- HoneyBadger_FP_Idle
+		FP_Walk = "",   -- HoneyBadger_FP_Walk
+		FP_Sprint = "",   -- HoneyBadger_FP_Sprint
+		FP_EquipFirst = "",   -- HoneyBadger_FP_EquipFirst
+		FP_Equip = "",   -- HoneyBadger_FP_Equip
+		FP_Unequip = "",   -- HoneyBadger_FP_Unequip
+		FP_FireHip = "",   -- HoneyBadger_FP_FireHip
+		FP_FireADS = "",   -- HoneyBadger_FP_FireADS
+		FP_ADSIn = "",   -- HoneyBadger_FP_ADSIn
+		FP_ADSOut = "",   -- HoneyBadger_FP_ADSOut
+		FP_ReloadTac = "",   -- HoneyBadger_FP_ReloadTac
+		FP_ReloadEmpty = "",   -- HoneyBadger_FP_ReloadEmpty
+		FP_Inspect = "",   -- HoneyBadger_FP_Inspect
+		FP_DryFire = "",   -- HoneyBadger_FP_DryFire
+		TP_Idle = "",   -- HoneyBadger_TP_Idle
+		TP_Walk = "",   -- HoneyBadger_TP_Walk
+		TP_Sprint = "",   -- HoneyBadger_TP_Sprint
+		TP_EquipFirst = "",   -- HoneyBadger_TP_EquipFirst
+		TP_Equip = "",   -- HoneyBadger_TP_Equip
+		TP_Unequip = "",   -- HoneyBadger_TP_Unequip
+		TP_FireHip = "",   -- HoneyBadger_TP_FireHip
+		TP_FireADS = "",   -- HoneyBadger_TP_FireADS
+		TP_ADSIn = "",   -- HoneyBadger_TP_ADSIn
+		TP_ADSOut = "",   -- HoneyBadger_TP_ADSOut
+		TP_ReloadTac = "",   -- HoneyBadger_TP_ReloadTac
+		TP_ReloadEmpty = "",   -- HoneyBadger_TP_ReloadEmpty
+		TP_Inspect = "",   -- HoneyBadger_TP_Inspect
+		TP_DryFire = "",   -- HoneyBadger_TP_DryFire
+		TP_AimIdle = "",   -- HoneyBadger_TP_AimIdle
+	},
+	Barrett = {
+		FP_Idle = "",   -- Barrett_FP_Idle
+		FP_Walk = "",   -- Barrett_FP_Walk
+		FP_Sprint = "",   -- Barrett_FP_Sprint
+		FP_EquipFirst = "",   -- Barrett_FP_EquipFirst
+		FP_Equip = "",   -- Barrett_FP_Equip
+		FP_Unequip = "",   -- Barrett_FP_Unequip
+		FP_FireHip = "",   -- Barrett_FP_FireHip
+		FP_FireADS = "",   -- Barrett_FP_FireADS
+		FP_ADSIn = "",   -- Barrett_FP_ADSIn
+		FP_ADSOut = "",   -- Barrett_FP_ADSOut
+		FP_ReloadTac = "",   -- Barrett_FP_ReloadTac
+		FP_ReloadEmpty = "",   -- Barrett_FP_ReloadEmpty
+		FP_Inspect = "",   -- Barrett_FP_Inspect
+		FP_DryFire = "",   -- Barrett_FP_DryFire
+		FP_Cycle = "",   -- Barrett_FP_Cycle
+		TP_Idle = "",   -- Barrett_TP_Idle
+		TP_Walk = "",   -- Barrett_TP_Walk
+		TP_Sprint = "",   -- Barrett_TP_Sprint
+		TP_EquipFirst = "",   -- Barrett_TP_EquipFirst
+		TP_Equip = "",   -- Barrett_TP_Equip
+		TP_Unequip = "",   -- Barrett_TP_Unequip
+		TP_FireHip = "",   -- Barrett_TP_FireHip
+		TP_FireADS = "",   -- Barrett_TP_FireADS
+		TP_ADSIn = "",   -- Barrett_TP_ADSIn
+		TP_ADSOut = "",   -- Barrett_TP_ADSOut
+		TP_ReloadTac = "",   -- Barrett_TP_ReloadTac
+		TP_ReloadEmpty = "",   -- Barrett_TP_ReloadEmpty
+		TP_Inspect = "",   -- Barrett_TP_Inspect
+		TP_DryFire = "",   -- Barrett_TP_DryFire
+		TP_AimIdle = "",   -- Barrett_TP_AimIdle
+		TP_Cycle = "",   -- Barrett_TP_Cycle
+	},
+	Mk47 = {
+		FP_Idle = "",   -- Mk47_FP_Idle
+		FP_Walk = "",   -- Mk47_FP_Walk
+		FP_Sprint = "",   -- Mk47_FP_Sprint
+		FP_EquipFirst = "",   -- Mk47_FP_EquipFirst
+		FP_Equip = "",   -- Mk47_FP_Equip
+		FP_Unequip = "",   -- Mk47_FP_Unequip
+		FP_FireHip = "",   -- Mk47_FP_FireHip
+		FP_FireADS = "",   -- Mk47_FP_FireADS
+		FP_ADSIn = "",   -- Mk47_FP_ADSIn
+		FP_ADSOut = "",   -- Mk47_FP_ADSOut
+		FP_ReloadTac = "",   -- Mk47_FP_ReloadTac
+		FP_ReloadEmpty = "",   -- Mk47_FP_ReloadEmpty
+		FP_Inspect = "",   -- Mk47_FP_Inspect
+		FP_DryFire = "",   -- Mk47_FP_DryFire
+		TP_Idle = "",   -- Mk47_TP_Idle
+		TP_Walk = "",   -- Mk47_TP_Walk
+		TP_Sprint = "",   -- Mk47_TP_Sprint
+		TP_EquipFirst = "",   -- Mk47_TP_EquipFirst
+		TP_Equip = "",   -- Mk47_TP_Equip
+		TP_Unequip = "",   -- Mk47_TP_Unequip
+		TP_FireHip = "",   -- Mk47_TP_FireHip
+		TP_FireADS = "",   -- Mk47_TP_FireADS
+		TP_ADSIn = "",   -- Mk47_TP_ADSIn
+		TP_ADSOut = "",   -- Mk47_TP_ADSOut
+		TP_ReloadTac = "",   -- Mk47_TP_ReloadTac
+		TP_ReloadEmpty = "",   -- Mk47_TP_ReloadEmpty
+		TP_Inspect = "",   -- Mk47_TP_Inspect
+		TP_DryFire = "",   -- Mk47_TP_DryFire
+		TP_AimIdle = "",   -- Mk47_TP_AimIdle
+	},
+}
+
+-- ═══ 2) SONS PAR REPÈRE (KeyframeMarker) ═══
+-- Path = son de ta banque ReplicatedStorage ▸ WeaponSounds (ou Id = "rbxassetid://…")
+-- Volume, Speed (vitesse/hauteur), Random = variation aléatoire de hauteur (0.04 = ±4 %)
+C.Sounds = {
+	HoneyBadger = {
+		MagOut        = { Path = "Mags/M4A1 Mag Out", Volume = 0.50, Speed = 1.05, Random = 0.04 },
+		MagDrop       = { Path = "Mags/BCM Mag Drop", Volume = 0.45, Speed = 1.00, Random = 0.04 },
+		MagIn         = { Path = "Mags/New M4A1 Mag In", Volume = 0.55, Speed = 1.05, Random = 0.04 },
+		MagTap        = { Path = "Clicks/Gun Grab Hard Grabs 6 (SFX)", Volume = 0.25, Speed = 1.15, Random = 0.04 },
+		MagPouch      = { Path = "Character/Cloth Movement SFX", Volume = 0.30, Speed = 1.10, Random = 0.04 },
+		ChargePull    = { Path = "Bolts/MP5 Bolt Back", Volume = 0.50, Speed = 1.05, Random = 0.04 },
+		ChargeRelease = { Path = "Bolts/MP5 Bolt Release", Volume = 0.55, Speed = 1.05, Random = 0.04 },
+		BoltRelease   = { Path = "Bolts/MP5 Bolt Release", Volume = 0.55, Speed = 1.10, Random = 0.04 },
+		Selector      = { Path = "Clicks/Gun Grab Hard Grabs 6 (SFX)", Volume = 0.18, Speed = 1.60, Random = 0.04 },
+		Equip         = { Path = "Character/Cloth Movement SFX", Volume = 0.35, Speed = 1.10, Random = 0.04 },
+		Inspect       = { Path = "Character/Cloth Movement SFX", Volume = 0.30, Speed = 1.00, Random = 0.04 },
+		AimIn         = { Path = "Character/Cloth Movement SFX", Volume = 0.12, Speed = 1.30, Random = 0.04 },
+		AimOut        = { Path = "Character/Cloth Movement SFX", Volume = 0.10, Speed = 1.30, Random = 0.04 },
+		DryFire       = { Path = "Clicks/revolver hammer", Volume = 0.40, Speed = 1.40, Random = 0.04 },
+		Unequip       = { Path = "Character/Cloth Movement SFX", Volume = 0.25, Speed = 1.20, Random = 0.04 },
+	},
+	Mk47 = {
+		MagOut        = { Path = "Mags/AKM Mag Out", Volume = 0.55, Speed = 1.00, Random = 0.04 },
+		MagDrop       = { Path = "Mags/BCM Mag Drop", Volume = 0.45, Speed = 0.95, Random = 0.04 },
+		MagIn         = { Path = "Mags/AKM Mag In", Volume = 0.60, Speed = 1.00, Random = 0.04 },
+		MagTap        = { Path = "Clicks/Gun Grab Hard Grabs 6 (SFX)", Volume = 0.30, Speed = 1.05, Random = 0.04 },
+		MagPouch      = { Path = "Character/Cloth Movement SFX", Volume = 0.30, Speed = 1.05, Random = 0.04 },
+		ChargePull    = { Path = "Bolts/ak74_bolt_back_new", Volume = 0.55, Speed = 1.00, Random = 0.04 },
+		ChargeRelease = { Path = "Bolts/AKM Bolt Back", Volume = 0.50, Speed = 1.10, Random = 0.04 },
+		Equip         = { Path = "Character/Cloth Movement SFX", Volume = 0.35, Speed = 1.05, Random = 0.04 },
+		Inspect       = { Path = "Character/Cloth Movement SFX", Volume = 0.30, Speed = 1.00, Random = 0.04 },
+		AimIn         = { Path = "Character/Cloth Movement SFX", Volume = 0.12, Speed = 1.25, Random = 0.04 },
+		AimOut        = { Path = "Character/Cloth Movement SFX", Volume = 0.10, Speed = 1.25, Random = 0.04 },
+		DryFire       = { Path = "Clicks/revolver hammer", Volume = 0.40, Speed = 1.30, Random = 0.04 },
+		Unequip       = { Path = "Character/Cloth Movement SFX", Volume = 0.25, Speed = 1.15, Random = 0.04 },
+	},
+	Barrett = {
+		MagRelease    = { Path = "Clicks/Gun Grab Hard Grabs 6 (SFX)", Volume = 0.30, Speed = 0.85, Random = 0.04 },
+		MagOut        = { Path = "Mags/AKM Mag Out", Volume = 0.60, Speed = 0.82, Random = 0.04 },
+		MagDrop       = { Path = "Mags/Ammo Rounds Drop 2 (SFX)", Volume = 0.50, Speed = 0.85, Random = 0.04 },
+		MagIn         = { Path = "Mags/MAG pick up", Volume = 0.65, Speed = 0.90, Random = 0.04 },
+		MagTap        = { Path = "Clicks/Gun Grab Hard Grabs 6 (SFX)", Volume = 0.40, Speed = 0.85, Random = 0.04 },
+		MagPouch      = { Path = "Character/Cloth Movement SFX", Volume = 0.35, Speed = 0.95, Random = 0.04 },
+		ChargePull    = { Path = "Bolts/AKM Bolt Back", Volume = 0.65, Speed = 0.78, Random = 0.04 },
+		ChargeRelease = { Path = "Bolts/Kar98_foley_reload_dry_bolt_close_01", Volume = 0.70, Speed = 0.85, Random = 0.04 },
+		Heavy         = { Path = "Character/Cloth Movement SFX", Volume = 0.40, Speed = 0.85, Random = 0.04 },
+		Equip         = { Path = "Character/Cloth Movement SFX", Volume = 0.40, Speed = 0.90, Random = 0.04 },
+		Inspect       = { Path = "Character/Cloth Movement SFX", Volume = 0.35, Speed = 0.90, Random = 0.04 },
+		AimIn         = { Path = "Character/Cloth Movement SFX", Volume = 0.15, Speed = 1.10, Random = 0.04 },
+		AimOut        = { Path = "Character/Cloth Movement SFX", Volume = 0.12, Speed = 1.10, Random = 0.04 },
+		DryFire       = { Path = "Clicks/revolver hammer", Volume = 0.45, Speed = 1.00, Random = 0.04 },
+		Unequip       = { Path = "Character/Cloth Movement SFX", Volume = 0.30, Speed = 1.00, Random = 0.04 },
+	},
+}
+
+-- ═══ 3) PAR ARME ═══
+-- BoltTravel : culasse ouverte après le dernier coup (studs) · Dot : point rouge (repère du Handle)
+-- Shake : secousse caméra au tir en 1re personne (degrés) · ShakeDecay : vitesse de retour
+C.Guns = {
+	HoneyBadger = { BoltTravel = 0.4526 },
+	Barrett = { Shake = 1.6, ShakeDecay = 9 },
+	Mk47 = { Dot = Vector3.new(-0.0022, 0.9578, -0.9621) },
+}
+-- durées des animations (secondes) : la logique du jeu (rechargement, inspection) les suit
+C.Durations = {
+	HoneyBadger = { EquipFirst = 1.25, Equip = 0.45, ReloadTac = 2, ReloadEmpty = 2.5, Inspect = 3.2 },
+	Barrett = { EquipFirst = 2.7, Equip = 0.8, ReloadTac = 4.4, ReloadEmpty = 5.5, Inspect = 4, Cycle = 1.2 },
+	Mk47 = { EquipFirst = 1.4, Equip = 0.55, ReloadTac = 2.4, ReloadEmpty = 2.9, Inspect = 3.4 },
+}
+
+-- 🎯 RECUL DE LA CAMÉRA à chaque tir (degrés) : CamUp = la vue monte, CamSide = gauche/droite au hasard
+-- (le gros du recul est dans l'animation : l'arme part vers l'ARRIÈRE, chaque arme à sa façon)
+C.Recoil = {
+	HoneyBadger = { CamUp = 0.15, CamSide = 0.12 },
+	Mk47 = { CamUp = 0.22, CamSide = 0.18 },
+	Barrett = { CamUp = 0.9, CamSide = 0.3 },
+}
+-- 🔁 BARRETT : la clanche entre CHAQUE tir (comme un verrou). Pendant le geste on ne peut pas tirer.
+--    Delay = attente après le coup avant que la main parte (s) · Time = durée du geste (s)
+--    ShellAt = moment où la douille sort (0 = début du geste, 1 = fin) · cadence réelle ≈ Delay + Time
+C.Cycle = { Barrett = { Delay = 0.3, Time = 1.2, ShellAt = 0.44 } }
+C.SprintSpeed = 19   -- au-dessus : animation de course
+
+-- ═══ (interne) repères du rig, identiques à ceux des animations ═══
+C.BR = CFrame.new(-1, -0.2, 0.35, 0.965926, 0, -0.258819, 0.258819, 6.12323e-17, 0.965926, 1.58481e-17, -1, 5.91459e-17)
+C.BL = CFrame.new(-0.1, 1.25, 0.6, 6.03021e-17, 0.984808, 0.173648, -0.34202, -0.163176, 0.925417, 0.939693, -0.0593912, 0.336824)
+C.FP_GW = CFrame.new(0, -1.15, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0)
+C.RG_C0 = CFrame.new(0, -1, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0)
+C.AnimNames = { FP = { "Idle", "Walk", "Sprint", "EquipFirst", "Equip", "Unequip", "FireHip", "FireADS", "ADSIn", "ADSOut", "ReloadTac", "ReloadEmpty", "Inspect", "DryFire", "Cycle" }, TP = { "Idle", "Walk", "Sprint", "EquipFirst", "Equip", "Unequip", "FireHip", "FireADS", "ADSIn", "ADSOut", "ReloadTac", "ReloadEmpty", "Inspect", "DryFire", "AimIdle", "Cycle" } }
+C.MarkerNames = { "AimIn", "AimOut", "BoltRelease", "ChargePull", "ChargeRelease", "DryFire", "Equip", "Heavy", "Inspect", "MagDrop", "MagIn", "MagOut", "MagPouch", "MagRelease", "MagShow", "MagTap", "Selector", "ShellEject", "Unequip" }
+local MARKERS = {
+	HoneyBadger = {
+		FP_EquipFirst = { "ChargePull", "ChargeRelease", "Equip" },
+		FP_Equip = { "Equip" },
+		FP_Unequip = { "Unequip" },
+		FP_ADSIn = { "AimIn" },
+		FP_ADSOut = { "AimOut" },
+		FP_ReloadTac = { "MagDrop", "MagIn", "MagOut", "MagPouch", "MagShow", "MagTap" },
+		FP_ReloadEmpty = { "BoltRelease", "MagDrop", "MagIn", "MagOut", "MagPouch", "MagShow", "MagTap" },
+		FP_Inspect = { "ChargePull", "ChargeRelease", "Inspect", "Selector" },
+		FP_DryFire = { "DryFire" },
+		TP_EquipFirst = { "ChargePull", "ChargeRelease", "Equip" },
+		TP_Equip = { "Equip" },
+		TP_Unequip = { "Unequip" },
+		TP_ADSIn = { "AimIn" },
+		TP_ADSOut = { "AimOut" },
+		TP_ReloadTac = { "MagDrop", "MagIn", "MagOut", "MagPouch", "MagShow", "MagTap" },
+		TP_ReloadEmpty = { "BoltRelease", "MagDrop", "MagIn", "MagOut", "MagPouch", "MagShow", "MagTap" },
+		TP_Inspect = { "ChargePull", "ChargeRelease", "Inspect", "Selector" },
+		TP_DryFire = { "DryFire" },
+	},
+	Barrett = {
+		FP_EquipFirst = { "ChargePull", "ChargeRelease", "Equip" },
+		FP_Equip = { "Equip" },
+		FP_Unequip = { "Unequip" },
+		FP_ADSIn = { "AimIn" },
+		FP_ADSOut = { "AimOut" },
+		FP_ReloadTac = { "MagDrop", "MagIn", "MagOut", "MagPouch", "MagRelease", "MagShow", "MagTap" },
+		FP_ReloadEmpty = { "ChargePull", "ChargeRelease", "MagDrop", "MagIn", "MagOut", "MagPouch", "MagRelease", "MagShow", "MagTap" },
+		FP_Inspect = { "Heavy", "Inspect" },
+		FP_DryFire = { "DryFire" },
+		FP_Cycle = { "ChargePull", "ChargeRelease", "ShellEject" },
+		TP_EquipFirst = { "ChargePull", "ChargeRelease", "Equip" },
+		TP_Equip = { "Equip" },
+		TP_Unequip = { "Unequip" },
+		TP_ADSIn = { "AimIn" },
+		TP_ADSOut = { "AimOut" },
+		TP_ReloadTac = { "MagDrop", "MagIn", "MagOut", "MagPouch", "MagRelease", "MagShow", "MagTap" },
+		TP_ReloadEmpty = { "ChargePull", "ChargeRelease", "MagDrop", "MagIn", "MagOut", "MagPouch", "MagRelease", "MagShow", "MagTap" },
+		TP_Inspect = { "Heavy", "Inspect" },
+		TP_DryFire = { "DryFire" },
+		TP_Cycle = { "ChargePull", "ChargeRelease", "ShellEject" },
+	},
+	Mk47 = {
+		FP_EquipFirst = { "ChargePull", "ChargeRelease", "Equip" },
+		FP_Equip = { "Equip" },
+		FP_Unequip = { "Unequip" },
+		FP_ADSIn = { "AimIn" },
+		FP_ADSOut = { "AimOut" },
+		FP_ReloadTac = { "MagDrop", "MagIn", "MagOut", "MagPouch", "MagShow", "MagTap" },
+		FP_ReloadEmpty = { "ChargePull", "ChargeRelease", "MagDrop", "MagIn", "MagOut", "MagPouch", "MagShow" },
+		FP_Inspect = { "Inspect", "MagTap" },
+		FP_DryFire = { "DryFire" },
+		TP_EquipFirst = { "ChargePull", "ChargeRelease", "Equip" },
+		TP_Equip = { "Equip" },
+		TP_Unequip = { "Unequip" },
+		TP_ADSIn = { "AimIn" },
+		TP_ADSOut = { "AimOut" },
+		TP_ReloadTac = { "MagDrop", "MagIn", "MagOut", "MagPouch", "MagShow", "MagTap" },
+		TP_ReloadEmpty = { "ChargePull", "ChargeRelease", "MagDrop", "MagIn", "MagOut", "MagPouch", "MagShow" },
+		TP_Inspect = { "Inspect", "MagTap" },
+		TP_DryFire = { "DryFire" },
+	},
+}
+function C.MarkersOf(set, key) return (MARKERS[set] and MARKERS[set][key]) or {} end
+local function norm(id)
+	if id == nil then return nil end
+	id = tostring(id)
+	if id == "" or id == "0" then return nil end
+	if string.match(id, "^%d+$") then return "rbxassetid://" .. id end
+	return id
+end
+function C.IdOf(set, key) return norm(C.Ids[set] and C.Ids[set][key]) end
+function C.SoundOf(set, marker) return C.Sounds[set] and C.Sounds[set][marker] end
+-- la KeyframeSequence locale (Studio) : WeaponSystem ▸ GunAnims ▸ <arme> ▸ <nom>
+function C.LocalSequence(set, name)
+	local f = RS:FindFirstChild("WeaponSystem") and RS.WeaponSystem:FindFirstChild("GunAnims")
+	local g = f and f:FindFirstChild(set)
+	local ks = g and g:FindFirstChild(name)
+	return (ks and ks:IsA("KeyframeSequence")) and ks or nil
+end
+-- l'arme est-elle animée ? (Ids publiés, ou Studio avec les KeyframeSequences)
+function C.Enabled(set)
+	if not C.Ids[set] then return false end
+	if C.IdOf(set, "FP_Idle") and C.IdOf(set, "TP_Idle") then return true end
+	return game:GetService("RunService"):IsStudio() and C.LocalSequence(set, set .. "_TP_Idle") ~= nil
+end
+-- quelle arme / quelle vue pour un AnimationId (autres joueurs)
+local byId = nil
+function C.SetOfAnimation(id)
+	if not id then return nil end
+	if not byId then
+		byId = {}
+		for set, t in pairs(C.Ids) do
+			for k, v in pairs(t) do
+				local n = norm(v)
+				if n then byId[n] = { set, string.sub(k, 1, 2) } end
+			end
+		end
+	end
+	local r = byId[id]
+	if r then return r[1], r[2] end
+	return nil
+end
+return C]=] },
+		{ parent = { "ReplicatedStorage", "WeaponSystem" }, name = "GunAnimator", class = "ModuleScript",
+			source = [=[
+-- ════════════════════════════════════════════════════════════════════
+-- 🎬 GunAnimator — VRAIES animations des armes animées   [NewGunsAnim v3]
+--   Honey Badger · Barrett M82A1 · Mk47 Mutant
+--
+--   • 1re personne : le viewmodel du WeaponController reçoit des Motor6D
+--     (Root → bras, bras droit → Handle, Handle → pièces) + un Animator.
+--   • 3e personne : les pistes « TP » jouent sur TON personnage (épaules R6
+--     + Motor6D « GunHandle » posé par le serveur) → les autres joueurs les voient.
+--   • Les repères (KeyframeMarker) déclenchent les sons, le chargeur qui
+--     tombe (WeaponFX2.Drop), le chargeur caché / réaffiché, la culasse.
+--   • Le WeaponController garde TOUTE la logique (tir, munitions, dégâts,
+--     rechargement, visée) : ce module ne fait QUE l'image et le son.
+--
+--   Réglages (Ids publiés, sons, secousse…) : WeaponSystem ▸ GunAnimConfig
+-- ════════════════════════════════════════════════════════════════════
+local RS = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
+
+local WS = RS:WaitForChild("WeaponSystem")
+local Config = require(WS:WaitForChild("GunAnimConfig"))
+local FX2 = nil
+pcall(function() FX2 = require(WS:WaitForChild("WeaponFX2")) end)
+
+local GA = {}
+GA.Config = Config
+
+-- ─── Animations : Id publié, sinon (Studio seulement) la KeyframeSequence locale ───
+local animCache = {}
+function GA.Anim(set, rig, name)
+	local key = set .. "_" .. rig .. "_" .. name
+	local c = animCache[key]
+	if c ~= nil then return c or nil end
+	local id = Config.IdOf(set, rig .. "_" .. name)
+	if not id and RunService:IsStudio() then
+		local ks = Config.LocalSequence(set, key)
+		if ks then
+			local ok, res = pcall(function()
+				return game:GetService("KeyframeSequenceProvider"):RegisterKeyframeSequence(ks)
+			end)
+			if ok and res then id = res end
+		end
+	end
+	if not id then animCache[key] = false; return nil end
+	local a = Instance.new("Animation")
+	a.Name = key
+	a.AnimationId = id
+	animCache[key] = a
+	return a
+end
+
+-- ─── petits outils ───
+local function partsOf(root)
+	local out = {}
+	if not root then return out end
+	if root:IsA("BasePart") then table.insert(out, root) end
+	for _, d in ipairs(root:GetDescendants()) do
+		if d:IsA("BasePart") or d:IsA("Decal") or d:IsA("Texture") then table.insert(out, d) end
+	end
+	return out
+end
+-- masque / réaffiche une pièce (chargeur) sans toucher à LocalTransparencyModifier (le contrôleur s'en sert)
+local function setHidden(root, hidden)
+	for _, p in ipairs(partsOf(root)) do
+		if hidden then
+			if p:GetAttribute("GA_T") == nil then p:SetAttribute("GA_T", p.Transparency) end
+			p.Transparency = 1
+		else
+			local t = p:GetAttribute("GA_T")
+			if t ~= nil then p.Transparency = t; p:SetAttribute("GA_T", nil) end
+		end
+	end
+end
+local function bankSound(path)
+	local node = RS:FindFirstChild("WeaponSounds")
+	for part in string.gmatch(path, "[^/]+") do node = node and node:FindFirstChild(part) end
+	return (node and node:IsA("Sound")) and node or nil
+end
+-- son joué localement, attaché à une pièce (suit l'arme)
+function GA.PlaySound(set, marker, host)
+	local S = Config.SoundOf(set, marker)
+	if not S or not host or not host.Parent then return end
+	local s
+	if S.Id then
+		s = Instance.new("Sound"); s.SoundId = S.Id
+	else
+		local src = S.Path and bankSound(S.Path)
+		if not src then return end
+		s = src:Clone()
+	end
+	s.Name = "GA_" .. marker
+	s.Looped = false
+	s.Volume = S.Volume or 0.5
+	local r = S.Random or 0.04
+	s.PlaybackSpeed = (S.Speed or 1) * (1 + (math.random() * 2 - 1) * r)
+	s.RollOffMaxDistance = S.MaxDist or 90
+	s.Parent = host
+	s:Play()
+	task.delay(math.max(1, (s.TimeLength > 0 and s.TimeLength or 2) / math.max(0.2, s.PlaybackSpeed) + 0.3), function()
+		if s then s:Destroy() end
+	end)
+end
+
+-- la pièce mobile « Mag » : la racine tenue par le Motor6D « Mag » du Handle
+-- (jamais une pièce du décor qui porterait le même nom)
+local function magOf(tool)
+	local h = tool and tool:FindFirstChild("Handle")
+	local m = h and h:FindFirstChild("Mag")
+	return (m and m:IsA("Motor6D")) and m.Part1 or nil
+end
+
+-- repères communs aux deux vues : chargeur caché / lâché
+local function onMarker(set, marker, gunModel, magPiece, dropOwner)
+	if marker == "MagDrop" then
+		if magPiece and dropOwner and FX2 and FX2.Drop then
+			-- on lâche la (les) pièce(s) visible(s) du chargeur, pas la racine invisible
+			for _, p in ipairs(partsOf(magPiece)) do
+				if p:IsA("BasePart") and p.Transparency < 1 then
+					pcall(FX2.Drop, p, p.CFrame, Vector3.new(0, -2, 0) + p.CFrame.UpVector * -1.5)
+				end
+			end
+		end
+		if magPiece then setHidden(magPiece, true) end
+	elseif marker == "MagShow" or marker == "MagIn" then
+		if magPiece then setHidden(magPiece, false) end
+	end
+end
+
+-- ════════════════════════════════════════════════════════════════════
+-- OBSERVATEUR (autres joueurs) : sons + chargeur des pistes « TP » qu'on voit
+-- jouer sur LEUR personnage. Lancé une fois par client (GunAnimObserver).
+-- ════════════════════════════════════════════════════════════════════
+local observed = setmetatable({}, { __mode = "k" })
+local function watchAnimator(animator, char)
+	if observed[animator] then return end
+	observed[animator] = true
+	animator.AnimationPlayed:Connect(function(track)
+		local set, rig = Config.SetOfAnimation(track.Animation and track.Animation.AnimationId)
+		if not set or rig ~= "TP" then return end
+		local tool = char:FindFirstChildOfClass("Tool")
+		local handle = tool and tool:FindFirstChild("Handle")
+		local mag = magOf(tool)
+		for _, m in ipairs(Config.MarkerNames) do
+			track:GetMarkerReachedSignal(m):Connect(function()
+				GA.PlaySound(set, m, handle)
+				onMarker(set, m, tool, mag, true)
+			end)
+		end
+		track.Stopped:Connect(function() if mag then setHidden(mag, false) end end)
+	end)
+end
+function GA.StartObserver()
+	if GA._observing then return end
+	GA._observing = true
+	local me = Players.LocalPlayer
+	local function hookChar(plr, char)
+		if plr == me then return end   -- toi : géré par ton propre GunAnimator
+		local hum = char:WaitForChild("Humanoid", 10)
+		local an = hum and hum:WaitForChild("Animator", 10)
+		if an then watchAnimator(an, char) end
+	end
+	local function hookPlr(plr)
+		if plr.Character then task.spawn(hookChar, plr, plr.Character) end
+		plr.CharacterAdded:Connect(function(c) hookChar(plr, c) end)
+	end
+	for _, p in ipairs(Players:GetPlayers()) do hookPlr(p) end
+	Players.PlayerAdded:Connect(hookPlr)
+end
+
+-- ════════════════════════════════════════════════════════════════════
+-- ANIMATEUR D'UNE ARME (créé par le WeaponController à l'équipement)
+--   ctx = { cfg, aiming(), lockAim(), ammo(), reloading(), inspecting(), fp() }
+-- ════════════════════════════════════════════════════════════════════
+function GA.new(tool, ctx)
+	local set = tool:GetAttribute("GunAnimSet")
+	if not set or not Config.Enabled(set) then return nil end
+	if not GA.Anim(set, "FP", "Idle") or not GA.Anim(set, "TP", "Idle") then
+		warn("[GunAnimator] " .. tool.Name .. " : animations introuvables (Ids non publiés et pas dans Studio)")
+		return nil
+	end
+	local G = Config.Guns[set] or {}
+	local self = {
+		set = set, tool = tool, ctx = ctx,
+		tp = {}, fp = {}, vm = nil,
+		action = nil,           -- { name, t0, speed }
+		aim = false, aimAlpha = 0,
+		boltOpen = false,
+		conns = {},
+		shake = 0,
+		stepName = "GunAnim_" .. tool.Name .. "_" .. tostring(math.random(1, 1e9)),
+	}
+	local realMag = function() return magOf(tool) end
+
+	-- charge une piste sur un Animator + branche ses repères
+	local function load(rig, animator, name, view)
+		local a = GA.Anim(set, rig, name)
+		if not a or not animator then return nil end
+		local ok, tr = pcall(animator.LoadAnimation, animator, a)
+		if not ok or not tr then return nil end
+		local markers = Config.MarkersOf(set, rig .. "_" .. name)
+		for _, m in ipairs(markers) do
+			tr:GetMarkerReachedSignal(m):Connect(function()
+				-- le son ne joue qu'UNE fois : sur la vue qu'on voit (1re si viewmodel visible)
+				local fpVisible = self.vm and self.vm.model.Parent ~= nil and ctx.fp()
+				if (view == "FP") == (fpVisible and true or false) then
+					local host = (view == "FP" and self.vm and self.vm.handle) or tool:FindFirstChild("Handle")
+					GA.PlaySound(set, m, host)
+				end
+				local magP = (view == "FP") and (self.vm and self.vm.mag) or realMag()
+				onMarker(set, m, nil, magP, (view == "FP") == (fpVisible and true or false))
+				if m == "BoltRelease" or m == "ChargeRelease" then self.setBolt(false) end
+			end)
+		end
+		return tr
+	end
+	local function loadAll(rig, animator, store, view)
+		for _, n in ipairs(Config.AnimNames[rig]) do store[n] = load(rig, animator, n, view) end
+	end
+
+	-- 🔩 culasse ouverte après le dernier coup (Honey Badger) : décalage du C0 de la pièce
+	function self.setBolt(open)
+		self.boltOpen = open
+		local travel = G.BoltTravel
+		if not travel then return end
+		local function apply(model)
+			if not model then return end
+			for _, d in ipairs(model:GetDescendants()) do
+				if d:IsA("Motor6D") and d.Part1 and d.Part1.Name == "Bolt" then
+					local base = d:GetAttribute("GA_C0") or d.C0
+					d:SetAttribute("GA_C0", base)
+					d.C0 = open and (base * CFrame.new(0, 0, travel)) or base
+				end
+			end
+		end
+		apply(tool)
+		if self.vm then apply(self.vm.model) end
+	end
+
+	-- ── actions (joue la même chose en 1re ET 3e personne) ──
+	local function stopAction(fade)
+		local a = self.action
+		if not a then return end
+		for _, st in ipairs({ self.fp, self.tp }) do
+			local tr = st[a.name]; if tr and tr.IsPlaying then tr:Stop(fade or 0.12) end
+		end
+		self.action = nil
+	end
+	local function play(name, fade, speed, isAction, from)
+		speed = speed or 1
+		if isAction then stopAction(0.1); self.action = { name = name, t0 = os.clock() - (from or 0), speed = speed } end
+		for _, st in ipairs({ self.fp, self.tp }) do
+			local tr = st[name]
+			if tr then
+				tr:Play(fade or 0.08, 1, speed)
+				if from and from > 0 then tr.TimePosition = math.min(from, math.max(0, tr.Length - 0.02)) end
+			end
+		end
+	end
+	self.play = play
+
+	-- ═══ appelé par le WeaponController ═══
+	function self.equipped(char, hum)
+		self.char, self.hum = char, hum
+		local an = hum and hum:FindFirstChildOfClass("Animator")
+		if not an and hum then an = Instance.new("Animator"); an.Parent = hum end
+		for _, tr in pairs(self.tp) do pcall(function() tr:Stop(0) end) end
+		self.tp = {}
+		loadAll("TP", an, self.tp, "TP")
+		if self.tp.Idle then self.tp.Idle:Play(0.1) end
+		if self.tp.Walk then self.tp.Walk:Play(0.1, 0.01) end
+		-- [NewGunsAnim v3] la culasse est armée à CHAQUE sortie de l'arme (plus seulement la 1re fois)
+		play("EquipFirst", 0.05, 1, true)
+		if (ctx.ammo and ctx.ammo() or 1) <= 0 then self.setBolt(true) end
+		RunService:BindToRenderStep(self.stepName, Enum.RenderPriority.Camera.Value + 3, function(dt) self.step(dt) end)
+	end
+	function self.unequipped()
+		pcall(function() RunService:UnbindFromRenderStep(self.stepName) end)
+		stopAction(0)
+		for _, st in ipairs({ self.fp, self.tp }) do
+			for _, tr in pairs(st) do pcall(function() tr:Stop(0.1) end) end
+		end
+		self.tp, self.fp = {}, {}
+		local m = realMag(); if m then setHidden(m, false) end
+		self.vm = nil
+	end
+	function self.fire()
+		local name = (ctx.aiming() or (ctx.lockAim and ctx.lockAim())) and "FireADS" or "FireHip"
+		for _, st in ipairs({ self.fp, self.tp }) do
+			local tr = st[name]; if tr then tr:Play(0.02, 1, 1) end
+		end
+		-- [NewGunsAnim v3] tirer coupe l'inspection ET la clanche de sortie (fondu court = fluide)
+		local an = self.action and self.action.name
+		if an == "Inspect" or an == "EquipFirst" or an == "Equip" then stopAction(0.15) end
+		if (ctx.ammo and ctx.ammo() or 1) <= 0 then self.setBolt(true) end
+		if G.Shake then self.shake = 1 end
+	end
+	function self.dry() play("DryFire", 0.05, 1, false) end
+	function self.reload(empty)
+		if self.boltOpen then self.setBolt(false) end   -- la piste « à vide » ouvre elle-même la culasse
+		play(empty and "ReloadEmpty" or "ReloadTac", 0.1, 1, true)
+	end
+	function self.inspect() play("Inspect", 0.15, 1, true) end
+	-- [NewGunsAnim v3] clanche entre deux tirs (Barrett) : lancée par le contrôleur (Equip.Cock.AfterShot)
+	-- T = durée voulue du geste → l'animation est accélérée / ralentie pour durer exactement T
+	function self.cycle(T)
+		local tr = self.fp.Cycle or self.tp.Cycle
+		if not tr then return end
+		local L = (tr.Length > 0 and tr.Length) or (Config.Durations[set] and Config.Durations[set].Cycle) or 1.2
+		play("Cycle", 0.12, L / math.max(0.1, T or L), true)
+	end
+
+	-- ═══ viewmodel 1re personne construit / reconstruit ═══
+	function self.fpBuilt(model, root, handle, cfg)
+		if not model or not root or not handle then return end
+		local R, L = model:FindFirstChild("Right Arm"), model:FindFirstChild("Left Arm")
+		if not R or not L then return end
+		-- les soudures du contrôleur → Motor6D aux mêmes repères que l'animation
+		for _, d in ipairs(root:GetChildren()) do
+			if d:IsA("Weld") and (d.Part1 == R or d.Part1 == L) then d:Destroy() end
+		end
+		for _, d in ipairs(R:GetChildren()) do
+			if d:IsA("Weld") and d.Part1 == handle then d:Destroy() end
+		end
+		local function motor(name, p0, p1, c0, c1)
+			local m = Instance.new("Motor6D"); m.Name = name; m.Part0 = p0; m.Part1 = p1
+			m.C0 = c0; m.C1 = c1; m.Parent = p0
+			return m
+		end
+		motor("RightArmMotor", root, R, CFrame.new(), Config.BR)
+		motor("LeftArmMotor", root, L, CFrame.new(), Config.BL)
+		motor("HandleMotor", R, handle, Config.FP_GW, CFrame.new())
+		local hum = model:FindFirstChildOfClass("Humanoid") or Instance.new("Humanoid", model)
+		local an = hum:FindFirstChildOfClass("Animator") or Instance.new("Animator", hum)
+		local mag = nil
+		for _, d in ipairs(handle:GetChildren()) do
+			if d:IsA("Motor6D") and d.Part1 and d.Part1.Name == "Mag" then mag = d.Part1 end
+		end
+		-- repère d'œil (posé à la fabrication : SightX/Y/Z + SightBack) → visée alignée au centre
+		local sx, sy, sz = tool:GetAttribute("SightX"), tool:GetAttribute("SightY"), tool:GetAttribute("SightZ")
+		self.vm = { model = model, root = root, handle = handle, mag = mag,
+			hipOff = (cfg and cfg.Viewmodel and cfg.Viewmodel.Offset) or CFrame.new(0, -1.5, 0),
+			sight = (sx and sy and sz) and CFrame.new(sx, sy, sz) or nil,
+			back = tool:GetAttribute("SightBack") or 0.25 }
+		self.fp = {}
+		loadAll("FP", an, self.fp, "FP")
+		if self.fp.Idle then self.fp.Idle:Play(0) end
+		if self.fp.Walk then self.fp.Walk:Play(0, 0.01) end
+		-- reprend l'action en cours au bon moment (viewmodel reconstruit en plein geste)
+		local a = self.action
+		if a then
+			local tr = self.fp[a.name]
+			local t = (os.clock() - a.t0) * a.speed
+			if tr and t < tr.Length then tr:Play(0, 1, a.speed); tr.TimePosition = t end
+		end
+		if self.aim and self.fp.ADSIn then self.fp.ADSIn:Play(0); self.fp.ADSIn.TimePosition = math.max(0, self.fp.ADSIn.Length - 0.02); self.fp.ADSIn:AdjustSpeed(0) end
+		if self.boltOpen then self.setBolt(true) end
+		-- 🔴 point rouge (Mk47) : apparaît en visée
+		if G.Dot then
+			local dot = Instance.new("Part")
+			dot.Name = "GA_RedDot"; dot.Shape = Enum.PartType.Ball
+			-- ~0,8° à l'écran : le point est posé SUR le repère d'œil, à « SightBack » de la caméra
+			local ds = math.max(0.003, (self.vm.back or 0.25) * 0.014)
+			dot.Size = Vector3.new(ds, ds, ds); dot.Material = Enum.Material.Neon
+			dot.Color = Color3.fromRGB(255, 40, 40); dot.CanCollide = false; dot.CanQuery = false
+			dot.CanTouch = false; dot.Massless = true; dot.CastShadow = false; dot.Transparency = 1
+			local w = Instance.new("Weld"); w.Part0 = handle; w.Part1 = dot; w.C0 = CFrame.new(G.Dot)
+			w.Parent = dot; dot.Parent = model
+			self.vm.dot = dot
+		end
+	end
+
+	-- ═══ chaque image (après le contrôleur) ═══
+	function self.step(dt)
+		local hrp = self.char and self.char:FindFirstChild("HumanoidRootPart")
+		local v = hrp and hrp.AssemblyLinearVelocity or Vector3.zero
+		local speed = Vector3.new(v.X, 0, v.Z).Magnitude
+		local aimingFP = ctx.aiming()
+		local aimingAny = aimingFP or (ctx.lockAim and ctx.lockAim()) or false
+		local busy = self.action ~= nil
+		-- fin d'action (la piste s'arrête seule) / action annulée par le contrôleur
+		local a = self.action
+		if a then
+			local tr = self.tp[a.name] or self.fp[a.name]
+			local len = (tr and tr.Length > 0 and tr.Length) or (Config.Durations[set] and Config.Durations[set][a.name]) or 1
+			local done = (os.clock() - a.t0) * a.speed >= len + 0.05
+			if a.name == "Inspect" and not ctx.inspecting() and os.clock() - a.t0 > 0.2 then
+				stopAction(0.15); done = false
+			elseif (a.name == "ReloadTac" or a.name == "ReloadEmpty") and not ctx.reloading() and os.clock() - a.t0 > 0.3 then
+				if (os.clock() - a.t0) * a.speed < len - 0.4 then
+					stopAction(0.15)   -- rechargement interrompu (tir après refill, mort…)
+					local m = realMag(); if m then setHidden(m, false) end
+					if self.vm and self.vm.mag then setHidden(self.vm.mag, false) end
+				end
+			end
+			if done then self.action = nil end
+		end
+		-- 🎯 visée
+		if aimingAny ~= self.aim then
+			self.aim = aimingAny
+			for _, st in ipairs({ self.fp, self.tp }) do
+				if st.ADSIn and st.ADSOut then
+					if aimingAny then st.ADSOut:Stop(0.05); st.ADSIn:Play(0.06, 1, 1)
+					else st.ADSIn:Stop(0.08); st.ADSOut:Play(0.06, 1, 1) end
+				end
+			end
+			if self.tp.AimIdle then
+				if aimingAny then self.tp.AimIdle:Play(0.2) else self.tp.AimIdle:Stop(0.2) end
+			end
+		end
+		-- ADSIn tenu à sa dernière image tant qu'on vise
+		for _, st in ipairs({ self.fp, self.tp }) do
+			local tr = st.ADSIn
+			if tr and self.aim and tr.Length > 0 then
+				if not tr.IsPlaying then   -- image trop lente : la piste a fini avant d'être figée
+					tr:Play(0.05, 1, 0); tr.TimePosition = math.max(0, tr.Length - 0.01)
+				elseif tr.Speed > 0 and tr.TimePosition >= tr.Length * 0.9 then
+					tr:AdjustSpeed(0); tr.TimePosition = math.max(0, tr.Length - 0.01)
+				end
+			end
+		end
+		-- 🚶 marche / sprint
+		local sprint = speed > (Config.SprintSpeed or 19) and not aimingAny and not busy
+		local walkW = math.clamp(speed / 16, 0, 1) * (aimingAny and 0.25 or 1) * (sprint and 0 or 1)
+		for _, st in ipairs({ self.fp, self.tp }) do
+			if st.Walk then st.Walk:AdjustWeight(math.max(0.01, walkW), 0.15); st.Walk:AdjustSpeed(math.clamp(speed / 14, 0.6, 1.4)) end
+			if st.Sprint then
+				if sprint and not st.Sprint.IsPlaying then st.Sprint:Play(0.2)
+				elseif not sprint and st.Sprint.IsPlaying then st.Sprint:Stop(0.2) end
+			end
+		end
+		-- 💥 secousse caméra (Barrett) : oscillation qui retombe vite (moyenne nulle → ne décale pas la visée)
+		local cam = workspace.CurrentCamera
+		if self.shake > 0.001 and cam and ctx.fp() then
+			self.shakeT = (self.shakeT or 0) + dt
+			local s = self.shake * (G.Shake or 0)
+			local t = self.shakeT * 38
+			cam.CFrame = cam.CFrame * CFrame.Angles(math.rad(s * 0.5 * math.sin(t)), math.rad(s * 0.25 * math.sin(t * 1.7)),
+				math.rad(s * 0.6 * math.sin(t * 1.3)))
+			self.shake = self.shake * math.exp(-dt * (G.ShakeDecay or 12))
+		else
+			self.shake, self.shakeT = 0, 0
+		end
+		-- 1re personne : racine du viewmodel = caméra × décalage (l'animation fait le reste)
+		self.aimAlpha = self.aimAlpha + ((aimingFP and 1 or 0) - self.aimAlpha) * math.clamp(dt * 14, 0, 1)
+		local vm = self.vm
+		if vm and vm.root and vm.root.Parent and cam and vm.model.Parent == cam then
+			local off = vm.hipOff
+			if vm.sight and self.aimAlpha > 0.001 and vm.handle.Parent then
+				-- 🎯 visée : le repère d'œil de l'arme vient se poser devant la caméra, orientation
+				-- comprise. On suit la pose animée LISSÉE : les petits coups (tir, respiration)
+				-- restent visibles, mais l'arme reste centrée.
+				local rel = vm.root.CFrame:ToObjectSpace(vm.handle.CFrame) * vm.sight
+				vm.sightRef = vm.sightRef and vm.sightRef:Lerp(rel, math.clamp(dt * 6, 0, 1)) or rel
+				local ads = CFrame.new(0, 0, -vm.back) * vm.sightRef:Inverse()
+				local k = self.aimAlpha * self.aimAlpha * (3 - 2 * self.aimAlpha)
+				off = vm.hipOff:Lerp(ads, k)
+			else
+				vm.sightRef = nil
+			end
+			vm.root.CFrame = cam.CFrame * off
+			if vm.dot then vm.dot.Transparency = 1 - math.clamp((self.aimAlpha - 0.55) / 0.4, 0, 1) end
+		end
+	end
+	return self
+end
+
+return GA]=] },
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "GunAnimObserver", class = "LocalScript",
+			source = [=[
+-- [NewGunsAnim v3] 👀 Armes animées des AUTRES joueurs : sons (chargeur, levier, culasse)
+-- et chargeur lâché, calés sur les repères de LEURS animations 3e personne.
+-- Ne fait rien tant que personne ne tient une des 3 armes animées. Aucun réseau.
+local RS = game:GetService("ReplicatedStorage")
+local ok, GA = pcall(function()
+	return require(RS:WaitForChild("WeaponSystem"):WaitForChild("GunAnimator", 30))
+end)
+if ok and type(GA) == "table" and GA.StartObserver then
+	GA.StartObserver()
+end]=] },
+	},
+	hook = (function()
+-- 🔫 [NewGunsAnim v3] FABRICATION DES 3 ARMES ANIMÉES (Honey Badger, Barrett M82A1, Mk47 Mutant)
+-- Lit les modèles de Workspace ▸ « new guns and regen coil. » ▸ Model (rien n'y est modifié)
+-- et fabrique un vrai Tool par arme dans ServerStorage ▸ NewGuns, sur le modèle de ton AK47
+-- (Handle, Flash, Receiver, WeaponHud, Recoil). La main (Handle) est posée EXACTEMENT là où les
+-- animations l'attendent (mesuré sur tes pièces), le chargeur (et la culasse du Honey Badger)
+-- deviennent des pièces mobiles (Motor6D) animées.
+-- Chaque arme reçoit 4 petits scripts : Stats (ses chiffres), GunClient, GunServer, GunWeld.
+-- Les animations (KeyframeSequences) sont rangées dans ReplicatedStorage ▸ WeaponSystem ▸ GunAnims.
+local SS = game:GetService("ServerStorage")
+local RS = game:GetService("ReplicatedStorage")
+local ID = "NewGunsAnim"
+
+-- 📋 LES 3 ARMES ANIMÉES (Reload = durée du rechargement tactique animé ÷ 0,85)
+local ROWS = {
+	{ N = "Honeybadger", Src = "Honeybadger", Mesh = nil, T = "AR", Sight = "Iron", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 25, FireRate = 1/13, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.35 } },
+	{ N = "Mk47 mutant", Src = "Mk47 mutant", Mesh = nil, T = "AR", Sight = "RedDot", Fire = "WEST", F = {0,0,1}, U = {1,0,0}, Bp = false, S = { Damage = 29, FireRate = 1/10, ClipSize = 30, SpareAmmo = 510, Headshot = 2.0, Pellets = 1, Reload = 2.82 } },
+	{ N = "Barrett M82A1", Src = "Barrett M82A1", Mesh = nil, T = "AMR", Sight = "Sniper", Fire = "SNIPER", F = {1,0,0}, U = {0,0,-1}, Bp = false, S = { Damage = 300, FireRate = 1.5, ClipSize = 3, SpareAmmo = 150, Headshot = 2.0, Pellets = 1, Reload = 5.18, Range = 2000 } },   -- 3 balles, 300 dégâts (tue d'un coup au corps), rechargement long · v3 : clanche entre chaque tir (≈ 1,5 s)
+}
+
+-- 🎬 armes ANIMÉES : où est la main sur le modèle d'origine (mesuré sur tes pièces), pièces mobiles
+local ANIM = {
+	["Honeybadger"] = { Set = "HoneyBadger",
+		Anchor = { Mesh = "rbxassetid://9110294191", Size = Vector3.new(3.1200, 1.5576, 0.3177), CF = CFrame.new(1.09834, -0.24269, -0.00909, 0.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, -1.00000, 0.00000, 0.00000) },
+		Pieces = {
+			Mag = { Pivot = Vector3.new(0.0000, 0.4197, -0.6687), Parts = { { Mesh = "rbxassetid://9110217732", Size = Vector3.new(0.6669, 1.4483, 0.1909) } } },
+			Bolt = { Pivot = Vector3.new(0.0000, 0.4343, -0.5811), Parts = { { Mesh = "rbxassetid://9110311422", Size = Vector3.new(0.7805, 0.1620, 0.1620) } } },
+		},
+		Muzzle = Vector3.new(0.0000, 0.4672, -3.0835), Port = Vector3.new(0.1387, 0.4343, -0.5811), Sight = Vector3.new(-0.0007, 0.8753, -0.0591),
+	},
+	["Barrett M82A1"] = { Set = "Barrett",
+		Anchor = { Mesh = "rbxassetid://9170188033", Size = Vector3.new(7.9784, 1.3844, 0.4701), CF = CFrame.new(2.14341, -0.38967, 0.05010, 0.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, -1.00000, 0.00000, 0.00000) },
+		Pieces = {
+			Mag = { Pivot = Vector3.new(0.0007, 0.4030, -0.6672), Parts = { { Mesh = "rbxassetid://9170188577", Size = Vector3.new(0.8165, 0.8893, 0.1823) } } },
+		},
+		Muzzle = Vector3.new(0.0000, 0.4475, -4.4771), Port = Vector3.new(0.1935, 0.5205, -0.8789), Sight = Vector3.new(0.0037, 0.7395, 0.0920),
+	},
+	["Mk47 mutant"] = { Set = "Mk47",
+		Anchor = { Mesh = "rbxassetid://9127868859", Size = Vector3.new(5.6138, 1.5477, 0.3684), CF = CFrame.new(0.42490, -0.20828, -0.00302, 0.00000, 0.00000, 1.00000, 0.00000, 1.00000, 0.00000, -1.00000, 0.00000, 0.00000) },
+		Pieces = {
+			Mag = { Pivot = Vector3.new(0.0000, 0.4869, -0.9329), Parts = { { Mesh = "rbxassetid://9127871658", Size = Vector3.new(1.3200, 1.7978, 0.2254) } } },
+		},
+		Muzzle = Vector3.new(0.0000, 0.5307, -3.8135), Port = Vector3.new(0.1387, 0.5599, -0.7066), Sight = Vector3.new(-0.0022, 0.9578, -0.9621),
+		Back = 0.8,   -- le repère est à l'avant du viseur (tube de 0,45) : œil 0,8 derrière = 0,35 derrière le tube
+	},
+}
+
+-- ════════════════════════════════════════════════════════════
+-- 📐 ÉCHELLE : les nouveaux modèles sont ~1,37× plus grands que tes armes (mesuré sur ton AK47)
+-- ════════════════════════════════════════════════════════════
+local LONG_SCALE = 0.73
+local LABEL = { PISTOL = "Pistolet", MPISTOL = "Pistolet automatique", REVOLVER = "Revolver", SMG = "SMG",
+	AR = "Fusil d'assaut", BURST = "Fusil d'assaut (rafale)", BATTLE = "Fusil de combat", DMR = "Fusil de précision",
+	SNIPER = "Sniper à verrou", AMR = "Anti-matériel", PUMP = "Fusil à pompe", SEMISG = "Fusil à pompe semi-auto",
+	AUTOSG = "Fusil à pompe automatique", LMG = "Mitrailleuse", LAUNCHER = "Lance-roquette" }
+
+local function srcRoot() return workspace:FindFirstChild("new guns and regen coil.") end
+-- copie des 3 modèles gardée par l'installeur : tu peux supprimer le gros modèle de Workspace ensuite
+local SOURCES = "NewGunsAnim_Sources"
+local function meshIdOf(p)
+	local ok, v = pcall(function() return p.MeshId end)
+	if ok and type(v) == "string" and v ~= "" then return v end
+	local ok2, c = pcall(function() return p.MeshContent end)
+	if ok2 and c then
+		local ok3, u = pcall(function() return c.Uri end)
+		if ok3 and type(u) == "string" then return u end
+	end
+	return ""
+end
+-- le modèle source d'une arme (les 2 armes appelées « Model » sont reconnues par leur mesh)
+local function findSrc(container, row)
+	if row.Mesh then
+		local id = string.match(row.Mesh, "%d+")
+		for _, m in ipairs(container:GetChildren()) do
+			if m.Name == row.Src and m:IsA("Model") then
+				for _, p in ipairs(m:GetDescendants()) do
+					if p:IsA("MeshPart") and string.find(meshIdOf(p), id, 1, true) then return m end
+				end
+			end
+		end
+		return nil
+	end
+	local m = container:FindFirstChild(row.Src)
+	return (m and m:IsA("Model")) and m or nil
+end
+-- cherche le modèle d'une arme : copie gardée (ServerStorage), puis Workspace ▸ « new guns and regen coil. »
+-- (directement dedans, ou dans son sous-dossier « Model » comme avant)
+local function findSrcAny(row)
+	local list = {}
+	local saved = SS:FindFirstChild(SOURCES)
+	if saved then table.insert(list, saved) end
+	local r = srcRoot()
+	if r then
+		local m = r:FindFirstChild("Model")
+		if m then table.insert(list, m) end
+		table.insert(list, r)
+	end
+	for _, c in ipairs(list) do
+		local m = findSrc(c, row)
+		if m then return m end
+	end
+	return nil
+end
+
+local function clearJoints(inst)
+	for _, d in ipairs(inst:GetDescendants()) do
+		if d:IsA("JointInstance") or d:IsA("WeldConstraint") then d:Destroy() end
+	end
+end
+local function fmtNum(x)
+	if type(x) ~= "number" then return tostring(x) end
+	if x > 0 and x < 1 then
+		local inv = 1 / x
+		local r = math.floor(inv + 0.5)
+		if r > 1 and math.abs(inv - r) < 1e-4 then return "1/" .. r end
+	end
+	if x == math.floor(x) then return tostring(math.floor(x)) end
+	return string.format("%.4g", x)
+end
+
+-- ════════════════════════════════════════════════════════════
+-- 📜 PETITS SCRIPTS DE CHAQUE ARME
+-- ════════════════════════════════════════════════════════════
+local CLIENT_SRC = [==[
+-- [NewGunsAnim v3] Client de l'arme : tout vient de ReplicatedStorage ▸ WeaponSystem ▸ GunTypes
+-- (animations, tir, visée par TYPE) + le module « Stats » de cette arme. Ne rien changer ici.
+local RS = game:GetService("ReplicatedStorage")
+local WC = require(RS.WeaponSystem.WeaponController)
+local AnimLive = require(RS:WaitForChild("AnimLive"))
+local GunTypes = require(RS.WeaponSystem:WaitForChild("GunTypes"))
+AnimLive.Setup(WC, script.Parent, GunTypes.Client(script.Parent))
+]==]
+local SERVER_SRC = [==[
+-- [NewGunsAnim v3] Serveur de l'arme : dégâts, cadence et munitions vérifiés par WeaponServer.
+local RS = game:GetService("ReplicatedStorage")
+local GunTypes = require(RS:WaitForChild("WeaponSystem"):WaitForChild("GunTypes"))
+GunTypes.ServerSetup(script.Parent)
+]==]
+local WELD_SRC = [==[
+-- [NewGunsAnim v3] Prise en main (3e personne).
+-- Arme ANIMÉE : les épaules R6 restent des Motor6D (les animations les bougent) et le Handle
+-- est tenu par un Motor6D « GunHandle » (au lieu de RightGrip) → tout le monde voit l'animation.
+-- Sans animation disponible (Ids non publiés, hors Studio) : l'ancienne prise (WeaponWeld).
+local RS = game:GetService("ReplicatedStorage")
+local tool = script.Parent
+local GunTypes = require(RS.WeaponSystem:WaitForChild("GunTypes"))
+local w = GunTypes.Weld(tool)
+local set = tool:GetAttribute("GunAnimSet")
+local okC, Cfg = pcall(function() return require(RS.WeaponSystem:WaitForChild("GunAnimConfig", 10)) end)
+if not (set and okC and Cfg and Cfg.Enabled(set)) then
+	require(RS.WeaponSystem.WeaponWeld).Setup(tool, w)
+	return
+end
+tool:SetAttribute("GunAnimOn", true)
+tool:SetAttribute("WeldRightBaseC1", Cfg.BR)
+tool:SetAttribute("WeldLeftBaseC1", Cfg.BL)
+local motor, grip = nil, nil
+local function equip()
+	local char = tool.Parent
+	local arm = char and char:FindFirstChild("Right Arm")
+	local h = tool:FindFirstChild("Handle")
+	if not (arm and h) then return end
+	grip = arm:WaitForChild("RightGrip", 3)
+	if tool.Parent ~= char then return end
+	if grip then grip.Enabled = false end
+	if motor then motor:Destroy() end
+	motor = Instance.new("Motor6D")
+	motor.Name = "GunHandle"
+	motor.Part0 = arm
+	motor.Part1 = h
+	motor.C0 = Cfg.RG_C0
+	motor.C1 = CFrame.new()
+	motor.Parent = arm
+end
+local function unequip()
+	if motor then motor:Destroy(); motor = nil end
+	grip = nil
+end
+tool.Equipped:Connect(equip)
+tool.Unequipped:Connect(unequip)
+]==]
+
+local function statsSource(row, fire)
+	local s = row.S
+	local o = {}
+	local function add(l) table.insert(o, l) end
+	add(string.format("-- 📋 STATS de « %s » — %s · viseur %s   [NewGunsAnim v3]", row.N, LABEL[row.T] or row.T, row.Sight))
+	add("-- Change les chiffres ICI : le client ET le serveur relisent ce module (rien d'autre à toucher).")
+	add("return {")
+	add(string.format("\tType = %q,        -- PISTOL MPISTOL REVOLVER SMG AR BURST BATTLE DMR SNIPER AMR PUMP SEMISG AUTOSG LMG LAUNCHER", row.T))
+	add(string.format("\tSight = %q,       -- Iron RedDot Holo X2 X3 X4 Sniper Launcher (visée + sensibilité)", row.Sight))
+	add(string.format("\tFire = %q,        -- famille du son de tir (GunTypes.FireSounds)", row.Fire))
+	add(string.format("\tDamage = %s,        -- dégâts par balle%s", fmtNum(s.Damage), (s.Pellets or 1) > 1 and " (par PLOMB)" or ""))
+	add(string.format("\tFireRate = %s,      -- secondes entre deux tirs", fmtNum(s.FireRate)))
+	add(string.format("\tClipSize = %s, SpareAmmo = %s,   -- chargeur / réserve", fmtNum(s.ClipSize), fmtNum(s.SpareAmmo)))
+	add(string.format("\tHeadshot = %s,      -- multiplicateur de dégâts à la tête", fmtNum(s.Headshot)))
+	add(string.format("\tPellets = %s,       -- plombs par tir", fmtNum(s.Pellets or 1)))
+	add(string.format("\tReload = %s,        -- secondes de rechargement%s", fmtNum(s.Reload),
+		(row.T == "PUMP" or row.T == "SEMISG") and " (PAR CARTOUCHE)" or ""))
+	add(string.format("\tRange = %s,", fmtNum(s.Range or 1000)))
+	if s.BurstCount then
+		add(string.format("\tBurstCount = %s, BurstDelay = %s,   -- coups par rafale / pause entre deux rafales", fmtNum(s.BurstCount), fmtNum(s.BurstDelay or 0.3)))
+	end
+	if fire then
+		add("\t-- 🔊 sons : ceux de tes armes (aucun nouveau son). Change l'Id pour changer le son de tir.")
+		add(string.format("\tSounds = { Fire = { Id = %q, Volume = %s } },", fire.Id, fmtNum(fire.Volume or 0.5)))
+	end
+	add("\t-- réglages fins optionnels : ADS = { FOV = 55 }, Client = { Feel = { CamUp = 1 } }")
+	add("}")
+	return table.concat(o, "\n")
+end
+
+local function buildGun(row, T, GT)
+	local AK = T.AK
+	local A = ANIM[row.N]
+	assert(A, "pas de données d'animation pour « " .. row.N .. " »")
+	local src = findSrcAny(row)
+	assert(src, "modèle source « " .. row.Src .. " » introuvable")
+	local parts = {}
+	for _, p in ipairs(src:GetDescendants()) do
+		if p:IsA("BasePart") then table.insert(parts, p) end
+	end
+	assert(#parts > 0, "aucune pièce dans le modèle source")
+	-- retrouve une pièce par son mesh + sa taille (mesurés sur ton modèle)
+	local function find(spec)
+		local id = string.match(spec.Mesh, "%d+")
+		for _, p in ipairs(parts) do
+			if p:IsA("MeshPart") and string.find(meshIdOf(p), id, 1, true) and (p.Size - spec.Size).Magnitude < 0.03 then
+				return p
+			end
+		end
+		return nil
+	end
+	local anchor = find(A.Anchor)
+	assert(anchor, "pièce repère introuvable dans « " .. row.Src .. " » (le modèle a été modifié ?)")
+	local s = LONG_SCALE
+
+	-- 1) la main : repère des animations (X droite, Y haut, Z arrière), sur la pièce repère
+	local H0 = anchor.CFrame * A.Anchor.CF
+
+	-- 2) pièces mobiles : une racine invisible au pivot, ses morceaux soudés dessus
+	local holder = Instance.new("Model")   -- même nom que chez ton AK47 (« Part »)
+	holder.Name = "Part"
+	local roots, pieceOf = {}, {}
+	for pn, P in pairs(A.Pieces) do
+		local root = Instance.new("Part")
+		root.Name = pn
+		root.Size = Vector3.new(0.05, 0.05, 0.05)
+		root.Transparency = 1
+		root.CanCollide = false; root.CanQuery = false; root.CanTouch = false
+		root.Massless = true; root.Anchored = false
+		root.CFrame = CFrame.new(P.Pivot)
+		root.Parent = holder
+		roots[pn] = root
+		for _, spec in ipairs(P.Parts) do
+			local p = find(spec)
+			if p then pieceOf[p] = pn end
+		end
+	end
+
+	-- 3) pièces copiées, à l'échelle, dans le repère de la main
+	local body = Instance.new("Model")
+	body.Name = "Body"
+	for _, p in ipairs(parts) do
+		local rel = H0:ToObjectSpace(p.CFrame)
+		local np = p:Clone()
+		clearJoints(np)
+		for _, ch in ipairs(np:GetChildren()) do
+			if ch:IsA("Script") or ch:IsA("LocalScript") then ch:Destroy() end
+		end
+		np.Size = p.Size * s
+		np.CFrame = CFrame.new(rel.Position * s) * rel.Rotation
+		np.Anchored = false
+		np.CanCollide = false
+		np.CanTouch = false
+		np.Massless = true
+		local pn = pieceOf[p]
+		np.Parent = pn and roots[pn] or body
+	end
+	body.Parent = holder
+
+	-- 4) Handle (main) + Flash au bout du canon
+	local handle = AK.Handle:Clone()
+	clearJoints(handle)
+	handle.Name = "Handle"
+	handle.CFrame = CFrame.new()
+	handle.Anchored = false
+	handle.CanCollide = false
+	handle.Transparency = 1
+	local flash = AK.Flash:Clone()
+	clearJoints(flash)
+	flash.Name = "Flash"
+	flash.CFrame = CFrame.new(A.Muzzle) * AK.Handle.CFrame:ToObjectSpace(AK.Flash.CFrame).Rotation
+	flash.Anchored = false
+	flash.CanCollide = false
+	flash.Massless = true
+
+	local tool = Instance.new("Tool")
+	tool.Name = row.N
+	tool.Grip = CFrame.new()            -- la main EST le Handle (comme dans les animations)
+	tool.CanBeDropped = false
+	tool.RequiresHandle = true
+	tool.ToolTip = (LABEL[row.T] or row.T) .. " · " .. row.N
+	tool:SetAttribute("GunType", row.T)
+	tool:SetAttribute("GunSight", row.Sight)
+	tool:SetAttribute("NewGuns", 1)
+	tool:SetAttribute("GunAnimSet", A.Set)
+	handle.Parent = tool
+	flash.Parent = tool
+	holder.Parent = tool
+
+	-- 5) soudures : tout au Handle ; les pièces mobiles par Motor6D (animées)
+	for pn, root in pairs(roots) do
+		local m = Instance.new("Motor6D")
+		m.Name = pn
+		m.Part0 = handle
+		m.Part1 = root
+		m.C0 = CFrame.new(A.Pieces[pn].Pivot)
+		m.C1 = CFrame.new()
+		m.Parent = handle
+	end
+	for _, d in ipairs(tool:GetDescendants()) do
+		if d:IsA("BasePart") and d ~= handle and roots[d.Name] ~= d then
+			local owner = d.Parent and d.Parent:IsA("BasePart") and roots[d.Parent.Name] == d.Parent and d.Parent or handle
+			local w = Instance.new("Weld")
+			w.Name = "GunWeld"
+			w.Part0 = owner
+			w.Part1 = d
+			w.C0 = owner.CFrame:ToObjectSpace(d.CFrame)
+			w.Parent = d
+		end
+	end
+
+	-- 6) visée (repère d'œil), éjection des douilles
+	local e = A.Sight
+	local back = A.Back or 0.25   -- distance œil ↔ repère de visée
+	local vals = { e.X, e.Y, e.Z, 0, 0, 0, back }
+	local keys = { "SightX", "SightY", "SightZ", "SightRX", "SightRY", "SightRZ", "SightBack" }
+	for i = 1, 7 do tool:SetAttribute(keys[i], vals[i]) end
+	tool:SetAttribute("SightOn", true)
+	tool:SetAttribute("SightDefault", string.format("%.4f,%.4f,%.4f,0,0,0,%.2f", e.X, e.Y, e.Z, back))
+	local ap = Instance.new("Attachment")
+	ap.Name = "AimPoint"
+	ap.Position = e
+	ap.Parent = handle
+	tool:SetAttribute("PortX", A.Port.X)
+	tool:SetAttribute("PortY", A.Port.Y)
+	tool:SetAttribute("PortZ", A.Port.Z)
+	tool:SetAttribute("PortDefault", string.format("%.4f,%.4f,%.4f,0,0,0", A.Port.X, A.Port.Y, A.Port.Z))
+
+	-- 7) objets réseau / HUD de ton AK47
+	local rcv = Instance.new("RemoteEvent")
+	rcv.Name = "Receiver"
+	rcv.Parent = tool
+	local hud = AK:FindFirstChild("WeaponHud")
+	if hud then hud:Clone().Parent = tool end
+	local rec = AK:FindFirstChild("Recoil")
+	if rec and rec:IsA("Animation") then rec:Clone().Parent = tool end
+	-- contour noir comme tes autres armes (si ton AK47 en a un)
+	local hl = AK:FindFirstChildWhichIsA("Highlight", true)
+	if hl then
+		local c = hl:Clone()
+		c.Adornee = nil        -- nil = le modèle parent (toute l'arme, chargeur compris)
+		c.Parent = holder
+	end
+
+	-- 8) Stats + scripts
+	local fire = GT and GT.FireSounds and GT.FireSounds[row.Fire] or nil
+	local st = Instance.new("ModuleScript")
+	st.Name = "Stats"
+	st.Source = statsSource(row, fire)
+	st.Parent = tool
+	local cl = Instance.new("LocalScript")
+	cl.Name = "GunClient"
+	cl.Source = CLIENT_SRC
+	cl.Parent = tool
+	local sv = Instance.new("Script")
+	sv.Name = "GunServer"
+	sv.Source = SERVER_SRC
+	sv.Parent = tool
+	local wd = Instance.new("Script")
+	wd.Name = "GunWeld"
+	wd.Source = WELD_SRC
+	wd.Parent = tool
+
+	-- 9) sons posés tout de suite dans le Handle (le serveur les revérifie au jeu)
+	if GT and GT.EnsureSounds then
+		local S = {}
+		for k, v in pairs(row.S) do S[k] = v end
+		S.Type, S.Sight, S.Fire = row.T, row.Sight, row.Fire
+		if fire then S.Sounds = { Fire = { Id = fire.Id, Volume = fire.Volume } } end
+		pcall(GT.EnsureSounds, tool, S)
+	end
+	return tool, s
+end
+
+-- ════════════════════════════════════════════════════════════
+-- 💚 REGEN COIL : fabriqué à partir de la pièce « Handle » de Workspace ▸ « new guns and regen coil. »
+-- ════════════════════════════════════════════════════════════
+local COIL_NAME = "RegenCoil"
+local COIL_SRC = "RegenCoil_Handle"     -- nom de la copie gardée dans ServerStorage ▸ NewGunsAnim_Sources
+local REGEN_SRC = [==[
+-- 💚 REGEN COIL — soin côté SERVEUR (anti-cumul, anti-triche)   [NewGunsAnim v3]
+-- Tant que le coil est TENU en main : +30 PV par seconde (par pas de 0,2 s), jamais au-dessus
+-- du maximum. Tout est décidé ICI, côté serveur : le client ne peut rien changer.
+-- Un attribut sur le Humanoid empêche deux coils de soigner en même temps ; tout s'arrête
+-- au rangement, à la mort ou si l'outil disparaît.
+local HEAL_PER_SEC = 30    -- PV rendus par seconde (v3 : 10× plus rapide → 100 PV en ~3 s)
+local STEP = 0.2           -- un soin toutes les 0,2 s (6 PV à chaque fois)
+
+local tool = script.Parent
+local handle = tool:WaitForChild("Handle")
+local sound = handle:FindFirstChild("CoilSound")
+local fx = handle:FindFirstChild("RegenFX")
+local ACTIVE = "RegenCoil_Active"                       -- attribut du Humanoid : quel coil soigne
+local myId = game:GetService("HttpService"):GenerateGUID(false)
+local gen = 0
+local current = nil
+
+local function setFx(on) if fx then fx.Enabled = on end end
+
+local function stop()
+	gen += 1
+	setFx(false)
+	local hum = current
+	current = nil
+	if hum and hum:GetAttribute(ACTIVE) == myId then hum:SetAttribute(ACTIVE, nil) end
+end
+
+tool.Equipped:Connect(function()
+	local char = tool.Parent
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return end
+	stop()
+	gen += 1
+	local my = gen
+	current = hum
+	hum:SetAttribute(ACTIVE, myId)   -- le dernier coil sorti est le seul qui soigne
+	if sound then sound:Play() end
+	hum.Died:Once(function() if my == gen then stop() end end)
+	task.spawn(function()
+		while true do
+			task.wait(STEP)   -- on attend AVANT de soigner : sortir/ranger vite ne rend rien
+			if my ~= gen or tool.Parent ~= char or hum.Parent ~= char or hum.Health <= 0 then break end
+			if hum:GetAttribute(ACTIVE) ~= myId then break end
+			local healing = hum.Health < hum.MaxHealth
+			setFx(healing)   -- ✨ particules vertes seulement quand on soigne vraiment
+			if healing then
+				hum.Health = math.min(hum.MaxHealth, hum.Health + HEAL_PER_SEC * STEP)
+			end
+		end
+		if my == gen then stop() end
+	end)
+end)
+tool.Unequipped:Connect(stop)
+tool.AncestryChanged:Connect(function(_, parent)
+	if parent == nil then stop() end
+end)
+]==]
+
+local function makeRegenFX(handle)
+	local e = Instance.new("ParticleEmitter")
+	e.Name = "RegenFX"
+	e.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	e.Color = ColorSequence.new(Color3.fromRGB(120, 255, 140), Color3.fromRGB(40, 200, 90))
+	e.LightEmission = 0.7
+	e.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 0) })
+	e.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1) })
+	e.Lifetime = NumberRange.new(0.7, 1.1)
+	e.Rate = 14
+	e.Speed = NumberRange.new(1.5, 2.5)
+	e.SpreadAngle = Vector2.new(35, 35)
+	e.Acceleration = Vector3.new(0, 2, 0)
+	e.EmissionDirection = Enum.NormalId.Top
+	e.Enabled = false
+	e.Parent = handle
+	return e
+end
+
+-- la pièce du coil : copie gardée (ServerStorage), sinon Workspace ▸ « new guns and regen coil. » ▸ Handle
+local function findCoilPart()
+	local saved = SS:FindFirstChild(SOURCES)
+	local p = saved and saved:FindFirstChild(COIL_SRC)
+	if p and p:IsA("BasePart") then return p end
+	local r = srcRoot()
+	if r then
+		for _, c in ipairs(r:GetChildren()) do
+			if c:IsA("BasePart") and c.Name == "Handle" then return c end
+		end
+		for _, c in ipairs(r:GetChildren()) do   -- au cas où : la pièce qui porte le son du coil
+			if c:IsA("BasePart") and c:FindFirstChild("CoilSound") then return c end
+		end
+	end
+	return nil
+end
+
+local function buildCoil()
+	local part = findCoilPart()
+	assert(part, "pièce du Regen Coil introuvable (Workspace ▸ « new guns and regen coil. » ▸ Handle)")
+	local tool = Instance.new("Tool")
+	tool.Name = COIL_NAME
+	tool.CanBeDropped = false
+	tool.RequiresHandle = true
+	tool.ToolTip = "Regen Coil · +3 PV/s tant que tu le tiens"
+	-- même prise et même icône que ton Gravity Coil (s'il existe), sinon une prise standard
+	local ref = SS:FindFirstChild("Gravity Coil")
+	if ref and ref:IsA("Tool") then
+		tool.Grip = ref.Grip
+		pcall(function() tool.TextureId = ref.TextureId end)
+	end
+	local h = part:Clone()
+	clearJoints(h)
+	for _, ch in ipairs(h:GetChildren()) do
+		if ch:IsA("Script") or ch:IsA("LocalScript") then ch:Destroy() end
+	end
+	h.Name = "Handle"
+	h.Anchored = false
+	h.CanCollide = false
+	h.Massless = true
+	h.CFrame = CFrame.new()
+	h.Parent = tool
+	makeRegenFX(h)
+	local sc = Instance.new("Script")
+	sc.Name = "RegenServer"
+	sc.Source = REGEN_SRC
+	sc.Parent = tool
+	tool:SetAttribute("InstalledBy", ID)
+	return tool
+end
+
+
+local function templates()
+	local AK = SS:FindFirstChild("AK47")
+	if not (AK and AK:IsA("Tool") and AK:FindFirstChild("Handle") and AK:FindFirstChild("Flash")) then
+		return nil, "ServerStorage ▸ AK47 (avec Handle et Flash) introuvable : il sert de modèle."
+	end
+	return { AK = AK }
+end
+
+-- les animations livrées à part (fichier GUNANIMS_v116.rbxm, inséré dans Studio)
+local ANIMS_NAME = "GUNANIMS_v116"
+local function animsSource()
+	for _, where in ipairs({ SS, workspace, RS }) do
+		local f = where:FindFirstChild(ANIMS_NAME)
+		if f and f:IsA("Folder") then return f end
+	end
+	return nil
+end
+local function animsDest()
+	local ws = RS:FindFirstChild("WeaponSystem")
+	return ws and ws:FindFirstChild("GunAnims")
+end
+
+local H = {}
+-- v113 (128 armes) et v114 (3 armes animées) fabriquent le même dossier ServerStorage ▸ NewGuns
+-- et modifient les mêmes scripts : v113 doit être retiré d'abord.
+-- v114 (repère [NewGunsAnim v1]) et v115 (repère [NewGunsAnim v2]) modifient les mêmes scripts :
+-- l'ancienne version doit être retirée avec SON installeur avant d'installer celle-ci.
+local OLD = {
+	{ mark = "[NewGunsAnim v1]", ver = "v114", desc = "3 armes animées" },
+	{ mark = "[NewGunsAnim v2]", ver = "v115", desc = "3 armes animées v2" },
+}
+local function oldInstalled()
+	local ws = RS:FindFirstChild("WeaponSystem")
+	local wc = ws and ws:FindFirstChild("WeaponController")
+	if not (wc and wc:IsA("ModuleScript")) then return nil end
+	local ok, src = pcall(function() return wc.Source end)
+	if not (ok and type(src) == "string") then return nil end
+	for _, o in ipairs(OLD) do
+		if string.find(src, o.mark, 1, true) then return o end
+	end
+	return nil
+end
+function H.precheck(reverse)
+	local o = oldInstalled()
+	if o then
+		return "la " .. o.ver .. " (" .. o.desc .. ", repère " .. o.mark .. ") est installée.\n"
+			.. "   Retire-la d'abord avec SON installeur :\n"
+			.. "   require(game.ServerStorage.INSTALLERS_" .. o.ver .. ".NewGunsAnim)(\"uninstall\")\n"
+			.. "   puis relance cette commande. Rien n'a été modifié."
+	end
+	if reverse then return nil end
+	local v113 = false
+	local f = SS:FindFirstChild("NewGuns")
+	if f and f:GetAttribute("InstalledBy") == "NewGuns" then v113 = true end
+	local ws = RS:FindFirstChild("WeaponSystem")
+	local wc = ws and ws:FindFirstChild("WeaponController")
+	if wc and wc:IsA("ModuleScript") then
+		local ok, src = pcall(function() return wc.Source end)
+		if ok and type(src) == "string" and string.find(src, "[NewGuns v1]", 1, true) then v113 = true end
+	end
+	if v113 then
+		return "la v113 (« 129 nouvelles armes », repère [NewGuns v1]) est encore installée.\n"
+			.. "   Elle remplace les mêmes scripts : désinstalle-la d'abord avec\n"
+			.. "   require(game.ServerStorage.INSTALLERS_v113.NewGuns)(\"uninstall\")\n"
+			.. "   puis relance cette commande. Rien n'a été modifié."
+	end
+	return nil
+end
+
+function H.prepare(reverse)
+	local folder = SS:FindFirstChild("NewGuns")
+	local dest = animsDest()
+	local mineF = folder ~= nil and folder:GetAttribute("InstalledBy") == ID
+	local mineA = dest ~= nil and dest:GetAttribute("InstalledBy") == ID
+	local coil = SS:FindFirstChild(COIL_NAME)
+	local mineC = coil ~= nil and coil:GetAttribute("InstalledBy") == ID
+	if reverse then
+		return { installed = mineF or mineA or mineC, lines = {} }
+	end
+	if folder and not mineF then
+		return { err = "ServerStorage ▸ NewGuns existe déjà et n'a pas été créé par cet installeur. Renomme-le, puis relance." }
+	end
+	if dest and not mineA then
+		return { err = "ReplicatedStorage ▸ WeaponSystem ▸ GunAnims existe déjà et n'a pas été créé par cet installeur. Renomme-le, puis relance." }
+	end
+	if mineF or mineA or mineC then
+		return { installed = true, lines = { "🔫 armes déjà fabriquées (ServerStorage ▸ NewGuns)" } }
+	end
+	local T, terr = templates()
+	if not T then return { err = terr } end
+	local found, missing = 0, {}
+	for _, row in ipairs(ROWS) do
+		if findSrcAny(row) then found += 1 else table.insert(missing, row.N) end
+	end
+	local lines = { string.format("🔫 fabriquera %d arme(s) animée(s) dans ServerStorage ▸ NewGuns (%d modèle(s) trouvé(s) sur %d)",
+		found, found, #ROWS) }
+	if found == 0 then
+		return { err = "modèles Honeybadger / Mk47 mutant / Barrett M82A1 introuvables : ni dans Workspace ▸ « new guns and regen coil. », "
+			.. "ni dans ServerStorage ▸ " .. SOURCES .. "." }
+	end
+	if #missing > 0 then table.insert(lines, "[ERREUR] modèle(s) introuvable(s) (sautés) : " .. table.concat(missing, ", ")) end
+	if not SS:FindFirstChild(SOURCES) then
+		table.insert(lines, "📦 gardera une copie des 3 modèles dans ServerStorage ▸ " .. SOURCES
+			.. " (tu pourras supprimer « new guns and regen coil. » de Workspace)")
+	end
+	if coil then
+		table.insert(lines, "[ERREUR] ServerStorage ▸ " .. COIL_NAME .. " existe déjà (pas créé par cet installeur) : le Regen Coil ne sera pas fabriqué. "
+			.. "Renomme-le si tu veux le nouveau, puis (\"uninstall\") et réinstalle.")
+	elseif findCoilPart() then
+		table.insert(lines, "💚 fabriquera le Regen Coil → ServerStorage ▸ " .. COIL_NAME .. " (soin côté serveur, +30 PV/s)")
+	else
+		table.insert(lines, "[ERREUR] pièce du Regen Coil introuvable (Workspace ▸ « new guns and regen coil. » ▸ Handle) : coil sauté")
+	end
+	table.insert(lines, "🏆 streak : récompenses permanentes À VIE = Regen Coil (40) · Honey Badger (65) · Barrett M82A1 (100) — Mk47 Mutant = top 100 du classement des kills (en 1v1)")
+	if not RS:FindFirstChild("WeaponSounds") then
+		table.insert(lines, "⚠️ ReplicatedStorage ▸ WeaponSounds introuvable : les sons des animations seront muets")
+	end
+	if animsSource() then
+		table.insert(lines, "🎬 rangera " .. ANIMS_NAME .. " → ReplicatedStorage ▸ WeaponSystem ▸ GunAnims (animations pour Studio + publication)")
+	else
+		table.insert(lines, "⚠️ dossier " .. ANIMS_NAME .. " introuvable (insère d'abord GUNANIMS_v116.rbxm) : "
+			.. "sans lui ni Ids publiés, les 3 armes gardent l'ancienne tenue (pas d'animation). "
+			.. "Si tu l'insères après coup : (\"uninstall\"), insère-le, puis réinstalle.")
+	end
+	return { installed = false, lines = lines }
+end
+
+function H.apply()
+	local out = {}
+	local function log(l) table.insert(out, l) end
+	local T = assert(templates())
+	local GT = nil
+	local okG, resG = pcall(function()
+		return require(RS:WaitForChild("WeaponSystem"):WaitForChild("GunTypes", 5))
+	end)
+	if okG and type(resG) == "table" then GT = resG
+	else log("[ERREUR] GunTypes illisible (" .. tostring(resG) .. ") : les sons seront posés au lancement du jeu") end
+
+	-- 🎬 animations d'abord (les scripts des armes les cherchent au lancement)
+	local okA, errA = pcall(function()
+		local src = animsSource()
+		if not src then error("dossier " .. ANIMS_NAME .. " introuvable (insère GUNANIMS_v116.rbxm puis relance)") end
+		src:SetAttribute("InstalledBy", ID)
+		src:SetAttribute("CameFrom", src.Parent:GetFullName())
+		src.Name = "GunAnims"
+		src.Parent = RS:WaitForChild("WeaponSystem")
+	end)
+	if okA then log("[OK] animations → ReplicatedStorage ▸ WeaponSystem ▸ GunAnims")
+	else log("[ERREUR] animations : " .. tostring(errA)) end
+
+	local folder = Instance.new("Folder")
+	folder.Name = "NewGuns"
+	folder:SetAttribute("InstalledBy", ID)
+	folder:SetAttribute("InstalledAt", os.date("%Y-%m-%d %H:%M"))
+	local okN, bad = 0, 0
+	for _, row in ipairs(ROWS) do
+		local ok, tool, sc = pcall(buildGun, row, T, GT)
+		if ok and tool then
+			tool.Parent = folder
+			okN += 1
+			log(string.format("[OK] %-16s %-5s viseur %-7s jeu d'animations %s (échelle %.2f)",
+				row.N, row.T, row.Sight, ANIM[row.N].Set, sc))
+		else
+			bad += 1
+			log("[ERREUR] " .. row.N .. " : " .. tostring(tool))
+		end
+	end
+	folder.Parent = SS
+
+	-- 💚 Regen Coil
+	local okC, errC = true, nil
+	if SS:FindFirstChild(COIL_NAME) then
+		okC, errC = false, "ServerStorage ▸ " .. COIL_NAME .. " existe déjà : laissé tel quel"
+	else
+		okC, errC = pcall(function()
+			local c = buildCoil()
+			c.Parent = SS
+		end)
+	end
+	if okC then log("[OK] Regen Coil → ServerStorage ▸ " .. COIL_NAME .. " (script « RegenServer », +3 PV/s)")
+	else log("[ERREUR] Regen Coil : " .. tostring(errC)) end
+
+	-- 📦 copie des 3 modèles d'origine (une seule fois ; jamais retirée, pour pouvoir réinstaller
+	-- même après avoir supprimé le gros modèle de Workspace)
+	if not SS:FindFirstChild(SOURCES) then
+		local okS, errS = pcall(function()
+			local keep = Instance.new("Folder")
+			keep.Name = SOURCES
+			keep:SetAttribute("Info", "Modèles d'origine des 3 armes animées + pièce du Regen Coil. Garde ce dossier pour pouvoir réinstaller.")
+			for _, row in ipairs(ROWS) do
+				local m = findSrcAny(row)
+				if m then
+					local c = m:Clone()
+					if c then c.Name = row.Src; c.Parent = keep end
+				end
+			end
+			keep.Parent = SS
+		end)
+		if okS then log("[OK] copie des 3 modèles → ServerStorage ▸ " .. SOURCES)
+		else log("[ERREUR] copie des modèles : " .. tostring(errS)) end
+	end
+	-- 📦 + la pièce du Regen Coil (ajoutée une seule fois)
+	local keep = SS:FindFirstChild(SOURCES)
+	if keep and not keep:FindFirstChild(COIL_SRC) then
+		local p = findCoilPart()
+		if p and p.Parent ~= keep then
+			local okK = pcall(function() local c = p:Clone(); c.Name = COIL_SRC; c.Parent = keep end)
+			log(okK and ("[OK] copie de la pièce du Regen Coil → ServerStorage ▸ " .. SOURCES) or "[ERREUR] copie de la pièce du Regen Coil")
+		end
+	end
+	table.insert(out, 1, string.format("🔫 RÉSUMÉ : %d arme(s) animée(s) fabriquée(s), %d erreur(s) · animations %s · Regen Coil %s",
+		okN, bad, okA and "OK" or "ABSENTES", okC and "OK" or "ERREUR"))
+	return out
+end
+
+function H.revert()
+	local out = {}
+	local folder = SS:FindFirstChild("NewGuns")
+	if folder and folder:GetAttribute("InstalledBy") == ID then
+		folder.Parent = nil
+		table.insert(out, "🗑️ retiré : ServerStorage ▸ NewGuns (Ctrl+Z pour annuler)")
+	end
+	local coil = SS:FindFirstChild(COIL_NAME)
+	if coil and coil:GetAttribute("InstalledBy") == ID then
+		coil.Parent = nil
+		table.insert(out, "🗑️ retiré : ServerStorage ▸ " .. COIL_NAME .. " (Ctrl+Z pour annuler)")
+	end
+	local dest = animsDest()
+	if dest and dest:GetAttribute("InstalledBy") == ID then
+		-- rien n'est détruit : le dossier d'animations retourne dans ServerStorage
+		dest.Name = ANIMS_NAME
+		dest:SetAttribute("InstalledBy", nil)
+		dest.Parent = SS
+		table.insert(out, "↩️ animations remises dans ServerStorage ▸ " .. ANIMS_NAME)
+	end
+	return out
+end
+
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>
