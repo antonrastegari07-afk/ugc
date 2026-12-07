@@ -1,0 +1,12 @@
+{
+  "id": "Fixes131",
+  "title": "🎯 v131 : cercle d'aide à la visée (tir qui touche à coup sûr) un peu plus petit, sur tous les appareils",
+  "version": 1,
+  "marker": "[Fixes131]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted22",
+  "bundle": "v131",
+  "targets": [
+    { "path": ["ReplicatedStorage", "WeaponSystem", "WeaponFeelConfig"], "class": "ModuleScript", "edits": ["G1"] }
+  ],
+  "creates": []
+}
