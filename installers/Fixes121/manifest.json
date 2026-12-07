@@ -1,0 +1,20 @@
+{
+  "id": "Fixes121",
+  "title": "🛠️ v121 : sprint 3e personne (nouvelles armes) · points qui clignotent en visée lock · curseur libre quand une fenêtre s'ouvre en mode lock · « boule » du tracer Rivals · tip Premium +10 %",
+  "version": 1,
+  "marker": "[Fixes121]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/ww6/x",
+  "bundle": "v121",
+  "targets": [
+    { "path": ["ReplicatedStorage", "WeaponSystem", "WeaponSharedState"], "class": "ModuleScript", "edits": ["Q1"] },
+    { "path": ["ReplicatedStorage", "WeaponSystem", "WeaponController"], "class": "ModuleScript", "edits": ["Q2", "B1", "B2", "Q3"] },
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "ArenaViewKeeper"], "class": "LocalScript", "edits": ["Q4", "Q5"] },
+    { "path": ["ReplicatedStorage", "WeaponSystem", "GunAnimator"], "class": "ModuleScript", "edits": ["S1", "S2"] },
+    { "path": ["ReplicatedStorage", "WeaponSystem", "GunAnimConfig"], "class": "ModuleScript", "edits": ["G2"] },
+    { "path": ["ReplicatedStorage", "WeaponSystem", "WeaponVFX"], "class": "ModuleScript", "edits": ["R1", "R2", "R3"] },
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "ChatTips"], "class": "LocalScript", "edits": ["C3"] }
+  ],
+  "creates": [
+    { "parent": ["StarterPlayer", "StarterPlayerScripts"], "name": "CursorFreeUI", "class": "LocalScript", "file": "CursorFreeUI.client.lua" }
+  ]
+}
