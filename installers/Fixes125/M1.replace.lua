@@ -1,0 +1,1 @@
+		and player:GetAttribute(SPRINT_LOCK_ATTR) ~= false) or false   -- maintien PC OU lock mobile · [Fixes125] mobile : sprint ACTIVÉ par défaut (le bouton le coupe)
