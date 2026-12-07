@@ -1,0 +1,1 @@
+				sprintHeld = player:GetAttribute(SPRINT_LOCK_ATTR) ~= false   -- 🆕 relu après la mort · [Fixes126] activé par défaut

@@ -1,0 +1,2 @@
+		SettingFollowFXAmount  = { kind = "range", min = 10, max = 200, default = 60 }, -- [SettingsPlus v2] quantité d'effets (%) · [SettingsPlus v4] 60 % par défaut
+		SettingPvPButtons      = { kind = "text", max = 300, default = "default" },   -- [Fixes126] place + taille des boutons PvP du mobile

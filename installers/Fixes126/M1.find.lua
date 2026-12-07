@@ -1,0 +1,1 @@
+		and player:GetAttribute(SPRINT_LOCK_ATTR) == true) or false   -- maintien PC OU lock mobile

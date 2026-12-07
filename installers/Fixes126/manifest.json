@@ -1,0 +1,17 @@
+{
+  "id": "Fixes126",
+  "title": "📱 v126 : boutons PvP mobile (style trou, nouvelle disposition, saut PvP, munitions, popup d'offres cachée en PvP) · sprint activé par défaut · éditeur « Edit PvP Buttons » dans les Settings",
+  "version": 1,
+  "marker": "[Fixes126]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/ww7/x",
+  "bundle": "v126",
+  "targets": [
+    { "path": ["ReplicatedStorage", "WeaponSystem", "WeaponMechanics"], "class": "ModuleScript", "edits": ["M1", "M2"] },
+    { "path": ["ReplicatedStorage", "SettingsConfig"], "class": "ModuleScript", "edits": ["C1"] },
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "SettingsUI"], "class": "LocalScript", "edits": ["S1", "S2", "S3", "S4"] },
+    { "path": ["ServerScriptService", "time"], "class": "Script", "edits": ["T1"] }
+  ],
+  "creates": [
+    { "parent": ["StarterPlayer", "StarterPlayerScripts"], "name": "MobilePvPButtons", "class": "LocalScript", "file": "MobilePvPButtons.client.lua" }
+  ]
+}
