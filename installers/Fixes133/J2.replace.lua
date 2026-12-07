@@ -1,0 +1,1 @@
+local AMMO_W, AMMO_H = 98, 27            -- taille du cadre des munitions (pixels de référence) · [Fixes133] un peu plus petit (avant 116 × 32)

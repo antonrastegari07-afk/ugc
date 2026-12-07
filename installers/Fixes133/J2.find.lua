@@ -1,0 +1,1 @@
+local AMMO_W, AMMO_H = 116, 32           -- taille de la pilule de munitions (pixels de référence)

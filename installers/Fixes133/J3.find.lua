@@ -1,0 +1,1 @@
+		if animate and last and cur ~= last then dir = (cur < last) and 1 or -1 end

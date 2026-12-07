@@ -1,0 +1,17 @@
+{
+  "id": "Fixes133",
+  "title": "📱 v133 (à installer APRÈS la v130) : cadre des munitions un peu plus petit, plus de défilement vertical des chiffres",
+  "version": 1,
+  "marker": "[Fixes133]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted22",
+  "bundle": "v133",
+  "baseline": [
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "MobilePvPButtons"], "folder": "Fixes128", "edits": ["B1", "B2", "B7", "B8", "B5", "B3", "B4", "B9", "B6", "BA"] },
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "MobilePvPButtons"], "folder": "Fixes129", "edits": ["C1", "C2", "C4", "C5", "C6", "C7", "C8"] },
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "MobilePvPButtons"], "folder": "Fixes130", "edits": ["F1", "F2", "F3", "F4", "F5", "F6", "F7"] }
+  ],
+  "targets": [
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "MobilePvPButtons"], "class": "LocalScript", "edits": ["J1", "J2", "J3"] }
+  ],
+  "creates": []
+}

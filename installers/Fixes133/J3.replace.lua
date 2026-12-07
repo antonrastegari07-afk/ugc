@@ -1,0 +1,1 @@
+		-- [Fixes133] plus de défilement vertical des chiffres : le nombre change directement
