@@ -1,0 +1,1 @@
+		Text  = true,    -- le mot « Reloading » à droite

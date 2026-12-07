@@ -1,0 +1,1 @@
+	panel.Position                 = centerPos(0.58)  -- [Fixes135] centré sous la barre du haut

@@ -1,0 +1,1 @@
+				local px, py = inside(p.X, p.Y, w, h)   -- [Fixes135] même limite que dans le jeu

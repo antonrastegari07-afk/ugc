@@ -1,0 +1,1 @@
+	if not same then measure(btn, x, y, d, px, py, sd, function() placeButton(btn, id) end) end   -- [Fixes135]

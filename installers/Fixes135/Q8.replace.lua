@@ -1,0 +1,1 @@
+		Text  = false,   -- le mot « Reloading » à droite · [Fixes135] enlevé : la jauge suffit
