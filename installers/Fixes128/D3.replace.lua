@@ -1,0 +1,1 @@
+			local bp = WNB.plain(d.body):gsub("\n", " ")  -- [Fixes128]

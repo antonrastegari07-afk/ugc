@@ -1,0 +1,1 @@
+pcall(function() viewGui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets end)   -- [Fixes128]

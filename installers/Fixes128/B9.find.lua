@@ -1,0 +1,1 @@
+	if g.Name == "Offers" then hookOffers(g) end

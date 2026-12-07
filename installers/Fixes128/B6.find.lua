@@ -1,0 +1,1 @@
+pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)

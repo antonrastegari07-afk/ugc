@@ -1,0 +1,1 @@
+	card.BackgroundColor3       = Color3.fromRGB(31, 32, 41)

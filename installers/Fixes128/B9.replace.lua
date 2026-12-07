@@ -1,0 +1,1 @@
+	if g.Name == "Offers" or g.Name == "Reward_ads" then hookOffers(g) end   -- [Fixes128] + la pub « FREE +1000 »

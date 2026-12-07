@@ -1,0 +1,1 @@
+pcall(function() jumpGui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets end)   -- [Fixes128]

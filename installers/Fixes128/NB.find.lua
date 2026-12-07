@@ -1,0 +1,9 @@
+	if post.body and post.body ~= "" then
+		local b = Instance.new("TextLabel")
+		b.Size                   = UDim2.new(1, 0, 0, 0)
+		b.AutomaticSize          = Enum.AutomaticSize.Y
+		b.BackgroundTransparency = 1
+		b.Font                   = FONT
+		b.Text                   = post.body
+		b.TextColor3             = COL.TEXT
+		b.TextSize               = hasImage and f(14, 18) or f(15, 20)

@@ -1,0 +1,1 @@
+pcall(function() refGui.ScreenInsets = Enum.ScreenInsets.None end)

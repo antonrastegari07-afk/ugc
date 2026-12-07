@@ -1,0 +1,1 @@
+local LIMITS    = { title = 60, body = 1500, image = 200, eventId = 40, btnText = 24 }

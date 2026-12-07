@@ -1,0 +1,1 @@
+			return d.title:gsub("%s", "") == "" and d.body:gsub("%s", "") == ""

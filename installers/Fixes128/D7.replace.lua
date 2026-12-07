@@ -1,0 +1,1 @@
+			return d.title:gsub("%s", "") == "" and WNB.plain(d.body):gsub("%s", "") == ""  -- [Fixes128]

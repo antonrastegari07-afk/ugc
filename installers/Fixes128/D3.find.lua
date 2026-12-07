@@ -1,0 +1,1 @@
+			local bp = tostring(d.body or ""):gsub("\n", " ")

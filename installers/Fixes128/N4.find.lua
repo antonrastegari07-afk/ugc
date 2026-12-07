@@ -1,0 +1,1 @@
+panel.BackgroundTransparency = 0.15

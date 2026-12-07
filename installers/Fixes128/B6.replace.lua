@@ -1,0 +1,1 @@
+pcall(function() gui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets end)   -- [Fixes128] même repère que les boutons

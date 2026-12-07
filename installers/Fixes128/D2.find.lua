@@ -1,0 +1,1 @@
+		local bodyPreview = tostring(p.body or ""):gsub("\n", " ")

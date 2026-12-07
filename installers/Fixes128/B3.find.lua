@@ -1,0 +1,1 @@
+pcall(function() jumpGui.ScreenInsets = Enum.ScreenInsets.None end)

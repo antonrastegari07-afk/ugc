@@ -1,0 +1,20 @@
+{
+  "id": "Fixes128",
+  "title": "🛠️ v128 : boutons PvP plus coupés (zone sûre) + sprint remis en place · munitions animées sans barre · tri « My likes » · vote de map · viseur ADS · tips · round winner · What's New refait (opaque, police lisible, texte en blocs)",
+  "version": 1,
+  "marker": "[Fixes128]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted22",
+  "bundle": "v128",
+  "targets": [
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "MobilePvPButtons"], "class": "LocalScript", "edits": ["B1", "B2", "B7", "B8", "B5", "B3", "B4", "B9", "B6", "BA"] },
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "PVPmapvoting"], "class": "LocalScript", "edits": ["P5", "P6", "P3", "P4", "P1", "P2"] },
+    { "path": ["ServerScriptService", "CombatSystem", "CombatServer"], "class": "Script", "edits": ["S1"] },
+    { "path": ["StarterGui", "UGCshop", "ShopFrame", " UGC SHOP GENERATOR"], "class": "LocalScript", "edits": ["U2", "U1"] },
+    { "path": ["ReplicatedStorage", "WeaponSystem", "WeaponController"], "class": "ModuleScript", "edits": ["A1"] },
+    { "path": ["ReplicatedFirst", "Loading screen"], "class": "LocalScript", "edits": ["L1", "L4", "L2", "L5", "L3"] },
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "EVENT INFO"], "class": "LocalScript", "edits": ["N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "NA", "NB"] },
+    { "path": ["ServerScriptService", "EVENT INFO"], "class": "Script", "edits": ["V1"] },
+    { "path": ["ServerStorage", "AdminClientScripts.", "Admin client"], "class": "LocalScript", "edits": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"] }
+  ],
+  "creates": []
+}

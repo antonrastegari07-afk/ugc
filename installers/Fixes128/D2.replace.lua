@@ -1,0 +1,1 @@
+		local bodyPreview = WNB.plain(p.body):gsub("\n", " ")  -- [Fixes128]
