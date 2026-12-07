@@ -1,0 +1,720 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v124</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">Fixes124</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ v124 : vote de map vide bloqué · tri « My likes » (shop UGC) · viseur caché en visée ADS (mobile / console) · tips du chargement · round winner (perso complet, idle + rotation)  —  installeur v124
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v124.Fixes124)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v124.Fixes124)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v124.Fixes124)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Fixes124", title = "🛠️ v124 : vote de map vide bloqué · tri « My likes » (shop UGC) · viseur caché en visée ADS (mobile / console) · tips du chargement · round winner (perso complet, idle + rotation)",
+	version = 1, marker = "[Fixes124]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "PVPmapvoting" }, class = "LocalScript", edits = {
+			{ -- P5
+				find = [=[
+local SHOTS = {
+	{ t = 5, from = { a = -0.45, h = 0.5,  d = 16,  y = 0.4, fov = 31 },   -- plan large : perso entier
+		to   = { a = -0.36, h = 0.5,  d = 14.5, y = 0.6, fov = 30 } },
+	{ t = 5, from = { a = 0.50,  h = -2.2, d = 11,  y = 1.0, fov = 34 },   -- contre-plongée héroïque
+		to   = { a = 0.38,  h = -2.0, d = 10,  y = 1.2, fov = 33 } },
+	{ t = 4, from = { a = -0.90, h = 0.4,  d = 7,   y = 1.8, fov = 28 },   -- gros plan visage + arme
+		to   = { a = -0.72, h = 0.5,  d = 6.3, y = 1.9, fov = 27 } },
+	{ t = 6, from = { a = 0.90,  h = 1.0,  d = 15,  y = 0.6, fov = 30 },   -- travelling tournant
+		to   = { a = -0.20, h = 1.0,  d = 15,  y = 0.6, fov = 30 } },
+}]=],
+				replace = [=[
+-- [Fixes124] 🏆 caméra FIXE, perso entier de face : c'est le perso qui tourne lentement sur lui-même
+--   (voir startIdle). Avant : 4 plans de caméra qui bougeaient + bras levés tordus.
+local SHOTS = {
+	{ t = 10, from = { a = 0, h = 0.6, d = 14, y = 0.2, fov = 30 },
+		to   = { a = 0, h = 0.6, d = 14, y = 0.2, fov = 30 } },
+}]=],
+			},
+			{ -- P6
+				find = [=[
+local function mountModel(src, token)
+	if token ~= win.token or win.model then return end
+	local ok, m = pcall(function() return src:Clone() end)
+	if not ok or not m then return end
+	local root = m:FindFirstChild("HumanoidRootPart")
+	if root then m.PrimaryPart = root; root.Anchored = true end
+	m:PivotTo(CFrame.new())   -- regarde vers la caméra (côté -Z)
+	m.Parent = winWorld
+	applyPose(m)
+	startVictory(m)
+	win.model = m
+	win.t0 = os.clock()
+	TweenService:Create(winPhoto, TweenInfo.new(0.25), { ImageTransparency = 1 }):Play()
+	TweenService:Create(winVP, TweenInfo.new(0.3), { ImageTransparency = 0 }):Play()
+	if win.conn then win.conn:Disconnect(); win.conn = nil end
+	sceneLoop()
+end
+
+local function waitModel(info, token)
+	local folder = ReplicatedStorage:FindFirstChild("CombatRoundWinner")
+	local function check(m)
+		if token ~= win.token then return true end
+		if m and m.Name == "Winner" and m:GetAttribute("Round") == info.round then
+			mountModel(m, token)
+			return true
+		end
+		return false
+	end
+	if folder and check(folder:FindFirstChild("Winner")) then return end
+	if folder then
+		win.waitConn = folder.ChildAdded:Connect(function(m)
+			if check(m) and win.waitConn then win.waitConn:Disconnect(); win.waitConn = nil end
+		end)
+	end
+end
+]=],
+				replace = [=[
+-- [Fixes124] 🏆 ROUND WINNER réparé :
+--   • perso COMPLET : on attend que le modèle soit entièrement arrivé du serveur (plus aucun
+--     morceau qui arrive pendant 0,3 s), puis que ses textures / meshes soient chargées, AVANT de
+--     l'afficher (la photo de l'avatar reste affichée pendant ce temps) ;
+--   • bras NATURELS : plus la pose « arme de jeu » (bras soudés → tordus) ; l'arme est tenue
+--     comme un outil Roblox normal (bras droit devant), bras gauche le long du corps ;
+--   • IDLE : il respire doucement et tourne lentement sur lui-même (réglages IDLE ci-dessous).
+local IDLE = { SpinDegPerSec = 22, BreathSpeed = 1.6, BreathHeight = 0.05, ArmSway = 2.5 }
+local ContentProvider = game:GetService("ContentProvider")
+
+local function naturalArms(m)
+	local torso = m:FindFirstChild("Torso")
+	if not torso then return end
+	for _, n in ipairs({ "LeftArmWeld", "RightArmWeld" }) do
+		local w = torso:FindFirstChild(n)
+		if w then w:Destroy() end
+	end
+	local base = {}
+	for side, armName in pairs({ ["Left Shoulder"] = "Left Arm", ["Right Shoulder"] = "Right Arm" }) do
+		local j = torso:FindFirstChild(side)
+		local arm = m:FindFirstChild(armName)
+		if j and j:IsA("Motor6D") and arm then
+			j.Part1 = arm
+			j.Transform = CFrame.identity
+			local c0 = j.C0
+			if side == "Right Shoulder" and m:FindFirstChild("WinnerWeapon") then
+				c0 = c0 * CFrame.Angles(0, 0, math.rad(90))   -- prise d'outil R6 : bras droit devant
+			end
+			j.C0 = c0
+			base[j] = c0
+		end
+	end
+	return base
+end
+
+local function startIdle(m, base)
+	if win.anim then win.anim:Disconnect(); win.anim = nil end
+	local t0 = os.clock()
+	win.anim = RunService.RenderStepped:Connect(function()
+		if not m.Parent then if win.anim then win.anim:Disconnect(); win.anim = nil end return end
+		if not voteGui.Enabled or not winCol.Visible then return end   -- écran caché : rien à calculer
+		local t = os.clock() - t0
+		local b = math.sin(t * IDLE.BreathSpeed * math.pi)
+		m:PivotTo(CFrame.new(0, b * IDLE.BreathHeight, 0) * CFrame.Angles(0, math.rad(IDLE.SpinDegPerSec) * t, 0))
+		if base then
+			local sway = math.rad(IDLE.ArmSway) * b
+			for j, c0 in pairs(base) do
+				if j.Parent then
+					local s = (j.Name == "Left Shoulder") and -1 or 1
+					j.C0 = c0 * CFrame.Angles(0, 0, sway * s * 0.5)
+				end
+			end
+		end
+	end)
+end
+
+local function mountModel(src, token)
+	if token ~= win.token or win.model then return end
+	local ok, m = pcall(function() return src:Clone() end)
+	if not ok or not m then return end
+	local root = m:FindFirstChild("HumanoidRootPart")
+	if root then m.PrimaryPart = root; root.Anchored = true end
+	m:PivotTo(CFrame.new())   -- regarde vers la caméra (côté -Z)
+	local base = naturalArms(m)
+	win.model = m
+	-- textures / meshes chargés AVANT d'afficher (max 5 s)
+	task.spawn(function()
+		local done = false
+		task.delay(5, function() done = true end)
+		task.spawn(function()
+			pcall(function() ContentProvider:PreloadAsync({ m }) end)
+			done = true
+		end)
+		while not done do task.wait(0.05) end
+		if token ~= win.token or win.model ~= m then m:Destroy() return end
+		m.Parent = winWorld
+		startIdle(m, base)
+		win.t0 = os.clock()
+		TweenService:Create(winPhoto, TweenInfo.new(0.25), { ImageTransparency = 1 }):Play()
+		TweenService:Create(winVP, TweenInfo.new(0.3), { ImageTransparency = 0 }):Play()
+		if win.conn then win.conn:Disconnect(); win.conn = nil end
+		sceneLoop()
+	end)
+end
+
+-- modèle arrivé du serveur : on attend qu'il soit COMPLET (plus rien n'arrive pendant 0,3 s, max 3 s)
+local function settleThenMount(src, token)
+	task.spawn(function()
+		local last, stable, t0 = -1, 0, os.clock()
+		while token == win.token and src.Parent and os.clock() - t0 < 3 do
+			local n = #src:GetDescendants()
+			if n == last then stable += 0.1 else stable = 0; last = n end
+			if stable >= 0.3 then break end
+			task.wait(0.1)
+		end
+		if token == win.token and src.Parent then mountModel(src, token) end
+	end)
+end
+
+local function waitModel(info, token)
+	local folder = ReplicatedStorage:FindFirstChild("CombatRoundWinner")
+	local function check(m)
+		if token ~= win.token then return true end
+		if m and m.Name == "Winner" and m:GetAttribute("Round") == info.round then
+			settleThenMount(m, token)
+			return true
+		end
+		return false
+	end
+	if folder and check(folder:FindFirstChild("Winner")) then return end
+	if folder then
+		win.waitConn = folder.ChildAdded:Connect(function(m)
+			if check(m) and win.waitConn then win.waitConn:Disconnect(); win.waitConn = nil end
+		end)
+	end
+end
+]=],
+			},
+			{ -- P3
+				find = [=[
+RunService.Heartbeat:Connect(function()
+	local now = workspace:GetServerTimeNow()
+	if phase == "countdown" then
+		local remain = endsAt - now]=],
+				replace = [=[
+local stuckSince = nil   -- [Fixes124] filet de sécurité du panneau de vote
+RunService.Heartbeat:Connect(function()
+	local now = workspace:GetServerTimeNow()
+	if phase == "countdown" then
+		local remain = endsAt - now
+		-- [Fixes124] 🗳️ FILET : panneau de vote encore ouvert plus d'1 s pendant le compte à rebours
+		--   (quelle que soit la raison) → il est fermé. Plus jamais d'écran figé.
+		if voteGui.Enabled then
+			stuckSince = stuckSince or os.clock()
+			if os.clock() - stuckSince > 1 then voteGui.Enabled = false; stuckSince = nil end
+		else
+			stuckSince = nil
+		end]=],
+			},
+			{ -- P4
+				find = [=[
+	elseif phase == "vote" and lastVote and not voteGui.Enabled then
+		openVote(lastVote.options or {}, lastVote.voters, lastVote.roundWinner)]=],
+				replace = [=[
+	elseif phase == "vote" and lastVote and not voteGui.Enabled
+		and type(lastVote.options) == "table" and #lastVote.options > 0 then   -- [Fixes124] jamais vide
+		openVote(lastVote.options, lastVote.voters, lastVote.roundWinner)]=],
+			},
+			{ -- P1
+				find = [=[
+		if voteGui.Enabled then
+			TweenService:Create(menuScale, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Scale = computeFactor() * 0.9}):Play()
+			task.delay(0.18, function() if phase == "countdown" then voteGui.Enabled = false end end)
+		end
+		if inArena then openVote(data.options or {}, data.voters, "keep") end   -- (se ferme : pas de saut de largeur)]=],
+				replace = [=[
+		-- [Fixes124] 🗳️ BUG DU VOTE VIDE BLOQUÉ : en arrivant en arène PENDANT le compte à rebours (join,
+		--   changement de serveur), le panneau de vote était OUVERT (vide) au lieu d'être fermé, et rien
+		--   ne le refermait. Maintenant on ne le rouvre QUE s'il était déjà ouvert (animation de fermeture).
+		local wasOpen = voteGui.Enabled
+		if wasOpen then
+			TweenService:Create(menuScale, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Scale = computeFactor() * 0.9}):Play()
+			task.delay(0.18, function() if phase == "countdown" then voteGui.Enabled = false end end)
+		end
+		if inArena and wasOpen then openVote(data.options or {}, data.voters, "keep") end   -- (se ferme : pas de saut de largeur)]=],
+			},
+			{ -- P2
+				find = [=[
+		if inArena then openVote(data.options or {}, data.voters, data.roundWinner) end]=],
+				replace = [=[
+		-- [Fixes124] jamais de panneau de vote SANS map à voter
+		if inArena and type(data.options) == "table" and #data.options > 0 then
+			openVote(data.options, data.voters, data.roundWinner)
+		end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "CombatSystem", "CombatServer" }, class = "Script", edits = {
+			{ -- S1
+				find = [=[
+			or d:IsA("ProximityPrompt") or d:IsA("Constraint") then]=],
+				replace = [=[
+			or d:IsA("ProximityPrompt")
+			-- [Fixes124] on GARDE les attaches du corps / des accessoires (avatars récents) : les enlever
+			--   détachait des morceaux → perso « chargé à moitié » dans l'écran de vote
+			or (d:IsA("Constraint") and not d:IsA("AnimationConstraint") and not d:IsA("RigidConstraint")) then]=],
+			},
+		} },
+		{ path = { "StarterGui", "UGCshop", "ShopFrame", " UGC SHOP GENERATOR" }, class = "LocalScript", edits = {
+			{ -- U2
+				find = [=[
+		table.sort(out, function(a, b)
+			local ka, kb
+			if s == "price_desc" or s == "price_asc" then ka, kb = a.Price or 0, b.Price or 0]=],
+				replace = [=[
+		table.sort(out, function(a, b)
+			-- [Fixes124] ❤️ « My likes » : mes UGC likés d'abord, puis l'ordre normal du shop
+			if s == "my_likes" then
+				local la, lb = likedByPlayer[a.AssetId] == true, likedByPlayer[b.AssetId] == true
+				if la ~= lb then return la end
+				return rank[a] < rank[b]
+			end
+			local ka, kb
+			if s == "price_desc" or s == "price_asc" then ka, kb = a.Price or 0, b.Price or 0]=],
+			},
+			{ -- U1
+				find = [=[
+	local SORTS = {
+		{ id = "left_asc",   label = "Low stock" },  -- le moins de stock RESTANT (épuisés à la fin)]=],
+				replace = [=[
+	local SORTS = {
+		{ id = "my_likes",   label = "My likes" },   -- [Fixes124] ❤️ les UGC que J'AI likés en premier
+		{ id = "left_asc",   label = "Low stock" },  -- le moins de stock RESTANT (épuisés à la fin)]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- A1
+				find = [=[
+				if not editing and not IsMobile then
+					local wantSys = sysCur and not hide]=],
+				replace = [=[
+				-- [Fixes124] 🎯 mobile / console / manette : le viseur disparaît aussi pendant la visée ADS
+				--   (1re personne, on regarde dans le viseur de l'arme). Visée épaule (mode lock) : il reste.
+				if (IsMobile or IS_CONSOLE or CI.IsGamepad()) and Aiming
+					and tool:GetAttribute("KeepCursorWhileAiming") ~= true then
+					hide = true
+				end
+				if not editing and not IsMobile then
+					local wantSys = sysCur and not hide]=],
+			},
+		} },
+		{ path = { "ReplicatedFirst", "Loading screen" }, class = "LocalScript", edits = {
+			{ -- L1
+				find = [=[
+local LOADING_TIPS = {
+	"💡 Tip: Complete daily quests for bonus rewards!",
+	"🎮 Tip: Each friend in game gets you a +10% point boost, invite them!",
+	"⭐ Pro tip: Check the leaderboard to compete!",
+	"🚀 New UGCs are added weekly!",
+	"💎 Tip: Claim your daily reward every day!",
+	"🎯 Hint: Every checkpoint gets you points!",
+	"🌟 Tip: Join the group for a 10% Point Boost!",
+	"🔥 Tip: Claim the +10000 pts rebirth reward at the end every time you rebirth!"
+}]=],
+				replace = [=[
+-- [Fixes124] 💡 tips à jour, utiles et vérifiés dans le code (les anciens étaient faux :
+--   le boost amis n'existe plus). Affichés au hasard, sans répétition.
+local LOADING_TIPS = {
+	"👥 Join our group to get +10% points forever, and unlock the Deagle in your PvP fights!",
+	"🤝 Invite your friends! When a new friend joins from your invite, you BOTH get 3,000 points (up to 10 friends).",
+	"📅 Come back every day! Your Daily Streak, Daily Rewards and Playtime Rewards give you more and more points.",
+	"⭐ Roblox Premium members earn +10% points on everything they collect.",
+	"🎡 Spin the wheel for FREE once every 24 hours for a chance to win big rewards!",
+	"🏆 Reach the TOP 100 of the kills leaderboard to unlock the Mk47 Mutant!",
+	"💬 Send us your feedback in Settings and get 1,000 points the first time!",
+}
+local tipBag = {}
+local function nextTip()   -- [Fixes124] chaque tip une fois avant de recommencer (mélangé)
+	if #tipBag == 0 then
+		for i = 1, #LOADING_TIPS do tipBag[i] = i end
+		for i = #tipBag, 2, -1 do local j = math.random(1, i); tipBag[i], tipBag[j] = tipBag[j], tipBag[i] end
+	end
+	return LOADING_TIPS[table.remove(tipBag)]
+end]=],
+			},
+			{ -- L4
+				find = [=[
+tipsLabel.TextScaled = true]=],
+				replace = [=[
+tipsLabel.TextScaled = true
+tipsLabel.TextWrapped = true   -- [Fixes124] tips plus longs : sur 2 lignes si besoin]=],
+			},
+			{ -- L2
+				find = [=[
+tipsLabel.Text = LOADING_TIPS[math.random(1, #LOADING_TIPS)]
+tipsLabel.TextColor3]=],
+				replace = [=[
+tipsLabel.Text = nextTip()   -- [Fixes124]
+tipsLabel.TextColor3]=],
+			},
+			{ -- L5
+				find = [=[
+		task.wait(4)
+		if not tipsLabel.Parent then break end]=],
+				replace = [=[
+		task.wait(5.5)   -- [Fixes124] un peu plus de temps pour lire
+		if not tipsLabel.Parent then break end]=],
+			},
+			{ -- L3
+				find = [==[
+		tipsLabel.Text = LOADING_TIPS[math.random(1, #LOADING_TIPS)]]==],
+				replace = [==[
+		tipsLabel.Text = nextTip()   -- [Fixes124]]==],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

@@ -1,0 +1,15 @@
+{
+  "id": "Fixes124",
+  "title": "🛠️ v124 : vote de map vide bloqué · tri « My likes » (shop UGC) · viseur caché en visée ADS (mobile / console) · tips du chargement · round winner (perso complet, idle + rotation)",
+  "version": 1,
+  "marker": "[Fixes124]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/ww7/x",
+  "bundle": "v124",
+  "targets": [
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "PVPmapvoting"], "class": "LocalScript", "edits": ["P5", "P6", "P3", "P4", "P1", "P2"] },
+    { "path": ["ServerScriptService", "CombatSystem", "CombatServer"], "class": "Script", "edits": ["S1"] },
+    { "path": ["StarterGui", "UGCshop", "ShopFrame", " UGC SHOP GENERATOR"], "class": "LocalScript", "edits": ["U2", "U1"] },
+    { "path": ["ReplicatedStorage", "WeaponSystem", "WeaponController"], "class": "ModuleScript", "edits": ["A1"] },
+    { "path": ["ReplicatedFirst", "Loading screen"], "class": "LocalScript", "edits": ["L1", "L4", "L2", "L5", "L3"] }
+  ]
+}
