@@ -1,0 +1,14 @@
+{
+  "id": "Fixes132",
+  "title": "⚙️ v132 : Settings — onglets Audio et Display avant Combat · plus d'inventaire ni de FPS / ping pendant l'écran de chargement",
+  "version": 1,
+  "marker": "[Fixes132]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted22",
+  "bundle": "v132",
+  "targets": [
+    { "path": ["ReplicatedStorage", "SettingsConfig"], "class": "ModuleScript", "edits": ["H1"] },
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "SettingsUI"], "class": "LocalScript", "edits": ["H2"] },
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "CustomBackpack"], "class": "LocalScript", "edits": ["H3"] }
+  ],
+  "creates": []
+}
