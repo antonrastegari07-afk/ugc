@@ -1,0 +1,311 @@
+{
+ "id": "Fixes137",
+ "title": "📱 v137 (à installer APRÈS la v136) : Exit Arena visible à la mort, arme en main instantanée au respawn (sans animation), bouton slide → saut pendant le slide, Settings tout en haut sur mobile",
+ "version": 1,
+ "marker": "[Fixes137]",
+ "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted22",
+ "bundle": "v137",
+ "baseline": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "MobilePvPButtons"
+   ],
+   "folder": "Fixes128",
+   "edits": [
+    "B1",
+    "B2",
+    "B7",
+    "B8",
+    "B5",
+    "B3",
+    "B4",
+    "B9",
+    "B6",
+    "BA"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "MobilePvPButtons"
+   ],
+   "folder": "Fixes129",
+   "edits": [
+    "C1",
+    "C2",
+    "C4",
+    "C5",
+    "C6",
+    "C7",
+    "C8"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "MobilePvPButtons"
+   ],
+   "folder": "Fixes130",
+   "edits": [
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "F6",
+    "F7"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "MobilePvPButtons"
+   ],
+   "folder": "Fixes133",
+   "edits": [
+    "J1",
+    "J2",
+    "J3"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "MobilePvPButtons"
+   ],
+   "folder": "Fixes134",
+   "edits": [
+    "L1",
+    "L2",
+    "L3",
+    "L4"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "MobilePvPButtons"
+   ],
+   "folder": "Fixes135",
+   "edits": [
+    "W1",
+    "W2",
+    "W3",
+    "W4",
+    "W5",
+    "W6",
+    "W7",
+    "W8",
+    "W9",
+    "WA",
+    "WB"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "SettingsUI"
+   ],
+   "folder": "Fixes132",
+   "edits": [
+    "H2"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "MobilePvPButtons"
+   ],
+   "folder": "Fixes136",
+   "edits": [
+    "X1",
+    "X2",
+    "X3",
+    "X4",
+    "X5",
+    "X6",
+    "X7",
+    "X8",
+    "X9",
+    "XA",
+    "XB",
+    "XC",
+    "XD",
+    "XE",
+    "XF",
+    "XG",
+    "XH",
+    "XI",
+    "XJ",
+    "XK"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "SettingsUI"
+   ],
+   "folder": "Fixes136",
+   "edits": [
+    "YE"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponMechanics"
+   ],
+   "folder": "Fixes136",
+   "edits": [
+    "Y8",
+    "Y9"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponSharedState"
+   ],
+   "folder": "Fixes136",
+   "edits": [
+    "Y7"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes128",
+   "edits": [
+    "A1"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes129",
+   "edits": [
+    "R1"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes135",
+   "edits": [
+    "Q8"
+   ]
+  }
+ ],
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "MobilePvPButtons"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "Z1",
+    "Z2",
+    "Z3",
+    "Z4",
+    "Z5"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponSharedState"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "Z6"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponMechanics"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "Z7",
+    "Z8",
+    "Z9",
+    "ZA",
+    "ZB"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "ZC"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "GunAnimator"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "ZD"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "PvPRespawnHelper"
+   ],
+   "class": "LocalScript",
+   "testsource": "Fixes136/PvPRespawnHelper.client.lua",
+   "edits": [
+    "ZE",
+    "ZH"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "SettingsUI"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "ZF",
+    "ZG"
+   ]
+  }
+ ],
+ "creates": []
+}

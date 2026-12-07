@@ -1,0 +1,679 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v137</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">Fixes137</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	📱 v137 (à installer APRÈS la v136) : Exit Arena visible à la mort, arme en main instantanée au respawn (sans animation), bouton slide → saut pendant le slide, Settings tout en haut sur mobile  —  installeur v137
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v137.Fixes137)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v137.Fixes137)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v137.Fixes137)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Fixes137", title = "📱 v137 (à installer APRÈS la v136) : Exit Arena visible à la mort, arme en main instantanée au respawn (sans animation), bouton slide → saut pendant le slide, Settings tout en haut sur mobile",
+	version = 1, marker = "[Fixes137]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "MobilePvPButtons" }, class = "LocalScript", edits = {
+			{ -- Z1
+				find = [==[
+[Fixes135] [Fixes136]]==],
+				replace = [==[
+[Fixes135] [Fixes136] [Fixes137]]==],
+			},
+			{ -- Z2
+				find = [=[
+	MobileInspectGui = true, MobileCursorGui = true, MechanicsGui = true, ExitArenaGui = true,]=],
+				replace = [=[
+	MobileInspectGui = true, MobileCursorGui = true, MechanicsGui = true,   -- [Fixes137] Exit Arena reste affiché]=],
+			},
+			{ -- Z3
+				find = [==[
+	discLook(jumpImg, "press")   -- [Fixes136]]==],
+				replace = [=[
+	discLook(jumpImg, "press")   -- [Fixes136]
+	if Shared.NotifyJump then Shared.NotifyJump() end   -- [Fixes137] un saut annule le slide (comme le saut Roblox)]=],
+			},
+			{ -- Z4
+				find = [=[
+local function adopt(btn, id)]=],
+				replace = [=[
+-- [Fixes137] 🛝→⬆️ le bouton SLIDE montre l'icône SAUT pendant un slide (il sert alors à sauter),
+--   et tant qu'on tient ce saut. Après : icône slide. 0 boucle (attributs).
+local slideIconBtns = setmetatable({}, { __mode = "k" })
+local function refreshSlideIcon(btn)
+	local img = btn:FindFirstChild("PvPHole"); if not img then return end
+	local char = LP.Character
+	local jumpMode = (char ~= nil and char:GetAttribute("WeaponSliding") == true) or btn:GetAttribute("SlideJump") == true
+	img.Image = (jumpMode and ICONS.jump ~= "") and ICONS.jump or ICONS.slide
+end
+local charSlideConn
+local function hookCharSlide(char)
+	if charSlideConn then charSlideConn:Disconnect(); charSlideConn = nil end
+	if char then
+		charSlideConn = char:GetAttributeChangedSignal("WeaponSliding"):Connect(function()
+			for b in pairs(slideIconBtns) do if b.Parent then refreshSlideIcon(b) end end
+		end)
+	end
+	for b in pairs(slideIconBtns) do if b.Parent then refreshSlideIcon(b) end end
+end
+LP.CharacterAdded:Connect(hookCharSlide)
+hookCharSlide(LP.Character)
+local function watchSlideIcon(btn)
+	if slideIconBtns[btn] then return end
+	slideIconBtns[btn] = true
+	btn:GetAttributeChangedSignal("SlideJump"):Connect(function() refreshSlideIcon(btn) end)
+	refreshSlideIcon(btn)
+end
+
+local function adopt(btn, id)]=],
+			},
+			{ -- Z5
+				find = [=[
+		-- [Fixes136] doigt posé = look « appuyé » (seulement un VRAI appui, pas un doigt qui glisse dessus)]=],
+				replace = [=[
+		if id == "slide" then watchSlideIcon(btn) end   -- [Fixes137]
+		-- [Fixes136] doigt posé = look « appuyé » (seulement un VRAI appui, pas un doigt qui glisse dessus)]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponSharedState" }, class = "ModuleScript", edits = {
+			{ -- Z6
+				find = [=[
+function M.RequestCancelSprint() cancelSprintBindable:Fire() end]=],
+				replace = [=[
+function M.RequestCancelSprint() cancelSprintBindable:Fire() end
+
+-- [Fixes137] le bouton SAUT PvP (mobile) prévient la mécanique : un saut annule le slide
+local jumpPressedBindable = Instance.new("BindableEvent")
+M.JumpPressed = jumpPressedBindable.Event
+function M.NotifyJump() jumpPressedBindable:Fire() end]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponMechanics" }, class = "ModuleScript", edits = {
+			{ -- Z7
+				find = [=[
+	local slideKeyHeld, slideTouch = false, nil -- 🆕 touche / bouton slide MAINTENU]=],
+				replace = [=[
+	local slideKeyHeld, slideTouch = false, nil -- 🆕 touche / bouton slide MAINTENU
+	-- [Fixes137] pendant un slide, le bouton SLIDE devient un bouton SAUT
+	local slideJumpInput = nil
+	local slideJumpUsed = setmetatable({}, { __mode = "k" })]=],
+			},
+			{ -- Z8
+				find = [=[
+				if typeof(io) == "Instance" then okSlide[io] = nil end
+				WeaponMechanics._tryStartSlide()]=],
+				replace = [=[
+				if typeof(io) == "Instance" then okSlide[io] = nil end
+				if typeof(io) == "Instance" and slideJumpUsed[io] then return end   -- [Fixes137] c'était un saut
+				WeaponMechanics._tryStartSlide()]=],
+			},
+			{ -- Z9
+				find = [=[
+					okSlide[input] = true
+					slideTouch = input; slideKeyHeld = true]=],
+				replace = [=[
+					-- [Fixes137] pendant un slide : ce bouton = SAUT (annule le slide + saute ; maintenir =
+					--   saute en continu, exactement comme le bouton saut). Pas de nouveau slide au relâché.
+					if sliding and not slideJumpInput then
+						slideJumpInput = input
+						slideJumpUsed[input] = true
+						if slideBtn then slideBtn:SetAttribute("SlideJump", true) end
+						if WeaponMechanics._jumpCancelSlide then WeaponMechanics._jumpCancelSlide() end
+						RunService:BindToRenderStep("WeaponMechSlideBtnJump", Enum.RenderPriority.Input.Value + 1, function()
+							if humanoid and humanoid.Health > 0 then humanoid.Jump = true end
+						end)
+						return
+					end
+					slideJumpUsed[input] = nil
+					okSlide[input] = true
+					slideTouch = input; slideKeyHeld = true]=],
+			},
+			{ -- ZA
+				find = [=[
+			or (slideTouch and input == slideTouch) then
+			slideKeyHeld = false; slideTouch = nil
+		end]=],
+				replace = [=[
+			or (slideTouch and input == slideTouch) then
+			slideKeyHeld = false; slideTouch = nil
+		end
+		if slideJumpInput and input == slideJumpInput then   -- [Fixes137] fin du saut par le bouton slide
+			slideJumpInput = nil
+			RunService:UnbindFromRenderStep("WeaponMechSlideBtnJump")
+			if slideBtn then slideBtn:SetAttribute("SlideJump", nil) end
+		end]=],
+			},
+			{ -- ZB
+				find = [=[
+	UserInputService.JumpRequest:Connect(function()
+		if sliding and cfg.Slide.CancelOnJump then endSlide("jump") end
+	end)]=],
+				replace = [=[
+	UserInputService.JumpRequest:Connect(function()
+		if sliding and cfg.Slide.CancelOnJump then endSlide("jump") end
+	end)
+	-- [Fixes137] même annulation pour le bouton SAUT PvP et le bouton slide-saut (ils ne passent pas par JumpRequest)
+	WeaponMechanics._jumpCancelSlide = function()
+		if sliding and cfg.Slide.CancelOnJump then endSlide("jump") end
+	end
+	if WeaponSharedState.JumpPressed then
+		WeaponSharedState.JumpPressed:Connect(WeaponMechanics._jumpCancelSlide)
+	end]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- ZC
+				find = [=[
+	tool.Unequipped:Connect(OnUnequipped)]=],
+				replace = [=[
+	tool.Unequipped:Connect(OnUnequipped)
+	-- [Fixes137] l'arme est prête (ses scripts écoutent « Equipped ») : PvPRespawnHelper peut la mettre
+	--   en main tout de suite au respawn. Attribut LOCAL (jamais envoyé au serveur).
+	tool:SetAttribute("WCReady", true)]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "GunAnimator" }, class = "ModuleScript", edits = {
+			{ -- ZD
+				find = [=[
+		play("EquipFirst", 0.05, 1, true)]=],
+				replace = [=[
+		-- [Fixes137] arme mise en main par le serveur au respawn : elle est DÉJÀ sortie (pas d'animation)
+		local spawnAt = tool:GetAttribute("SpawnEquipAt")
+		if not (type(spawnAt) == "number" and math.abs(workspace:GetServerTimeNow() - spawnAt) < 3) then
+			play("EquipFirst", 0.05, 1, true)
+		end]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "PvPRespawnHelper" }, class = "LocalScript", edits = {
+			{ -- ZE
+				find = [=[
+local AUTO_EQUIP    = true   -- false = garde seulement l'écran de mort (pas d'arme en main au respawn)
+local EQUIP_TIMEOUT = 5      -- s : attente max des armes après la réapparition
+local SETTLE        = 0.3    -- s : laisse arriver toutes les armes avant de choisir]=],
+				replace = [=[
+local AUTO_EQUIP    = true   -- false = garde seulement l'écran de mort (pas d'arme en main au respawn)
+local EQUIP_TIMEOUT = 5      -- s : attente max des armes après la réapparition
+local MISSING_WAIT  = 0.5    -- s : [Fixes137] l'arme de ta mort n'arrive pas → on prend la 1re arme
+local READY_WAIT    = 0.6    -- s : [Fixes137] attente max que l'arme soit prête (ses scripts lancés)]=],
+			},
+			{ -- ZH
+				find = [=[
+local function autoEquip(char, hum)
+	local bp = player:FindFirstChildOfClass("Backpack") or player:WaitForChild("Backpack", 5)
+	if not bp then return end
+	local done, queued = false, false
+	local conn
+	local function finish()
+		done = true
+		if conn then conn:Disconnect(); conn = nil end
+	end
+	local function try()
+		if done then return end
+		if player.Character ~= char or not char.Parent or hum.Health <= 0
+			or player:GetAttribute("InArena") ~= true then finish() return end
+		if char:FindFirstChildOfClass("Tool") then finish() return end   -- tu as déjà choisi une arme
+		local t = pickTool(bp)
+		if not t then return end                                        -- les armes ne sont pas encore là
+		finish()
+		pcall(function() hum:EquipTool(t) end)
+	end
+	local function soon()
+		if queued or done then return end
+		queued = true
+		task.delay(SETTLE, function() queued = false; try() end)
+	end
+	conn = bp.ChildAdded:Connect(soon)
+	soon()
+	task.delay(EQUIP_TIMEOUT, finish)
+end
+]=],
+				replace = [=[
+-- [Fixes137] mise en main IMMÉDIATE (avant : 0,3 s après + animation de sortie → bizarre) :
+--   dès que l'arme choisie est dans le sac ET prête (attribut LOCAL « WCReady » posé par le
+--   WeaponController quand ses scripts écoutent « Equipped »), donc en 1 à 2 images.
+--   « SpawnEquipAt » (local) dit à l'animateur que l'arme est déjà sortie : pas d'animation de sortie.
+local function autoEquip(char, hum)
+	local bp = player:FindFirstChildOfClass("Backpack") or player:WaitForChild("Backpack", 5)
+	if not bp then return end
+	local t0 = os.clock()
+	local done = false
+	local conns = {}
+	local target = nil
+	local function finish()
+		done = true
+		for _, c in ipairs(conns) do c:Disconnect() end
+		table.clear(conns)
+	end
+	local function valid()
+		return player.Character == char and char.Parent ~= nil and hum.Health > 0
+			and player:GetAttribute("InArena") == true
+	end
+	local function equip(t)
+		if done then return end
+		finish()
+		if not valid() or char:FindFirstChildOfClass("Tool") or t.Parent ~= bp then return end
+		pcall(function()
+			t:SetAttribute("SpawnEquipAt", workspace:GetServerTimeNow())
+			hum:EquipTool(t)
+		end)
+		task.delay(3, function() pcall(function() t:SetAttribute("SpawnEquipAt", nil) end) end)
+	end
+	local function whenReady(t)
+		if t:GetAttribute("WCReady") == true then equip(t) return end
+		table.insert(conns, t:GetAttributeChangedSignal("WCReady"):Connect(function()
+			if t:GetAttribute("WCReady") == true then equip(t) end
+		end))
+		task.delay(READY_WAIT, function() if target == t then equip(t) end end)
+	end
+	local function try()
+		if done or target then return end
+		if not valid() or char:FindFirstChildOfClass("Tool") then finish() return end
+		local t = deathTool and bp:FindFirstChild(deathTool)
+		if t and not t:IsA("Tool") then t = nil end
+		if not t then
+			-- l'arme de ta mort n'est pas (encore) dans le sac : on lui laisse MISSING_WAIT, puis 1re arme
+			if deathTool and os.clock() - t0 < MISSING_WAIT then return end
+			t = pickTool(bp)
+		end
+		if not t then return end
+		target = t
+		whenReady(t)
+	end
+	table.insert(conns, bp.ChildAdded:Connect(function() task.defer(try) end))
+	try()
+	if deathTool then task.delay(MISSING_WAIT + 0.05, try) end
+	task.delay(EQUIP_TIMEOUT, finish)
+end
+]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SettingsUI" }, class = "LocalScript", edits = {
+			{ -- ZF
+				find = [=[
+	if not IS_TOUCH then
+		TOP = nil]=],
+				replace = [=[
+	if not (IS_TOUCH or vp.Y < 560) then   -- [Fixes137] + petit écran (téléphone simulé dans Studio)
+		TOP = nil]=],
+			},
+			{ -- ZG
+				find = [=[
+			return math.clamp(math.min((vp.Y - top - 16) / D.H, vp.X * C.MaxScreenWidth / D.W, C.MaxScale or 1.1), 0.35, 1.3)
+		end
+		local top = insetY()
+		local ok, bar = pcall(function() return GuiService.TopbarInset end)
+		if ok and typeof(bar) == "Rect" and bar.Width > 0 and bar.Height > 0 then
+			local half = D.W * scaleFor(8) / 2
+			if vp.X / 2 - half >= bar.Min.X + 6 and vp.X / 2 + half <= bar.Max.X - 6 then top = 8 end
+		end
+		TOP = top
+		local s = scaleFor(top)
+		uiScale.Scale = s
+		local h = math.clamp((vp.Y - top - 16) / s, D.H, D.H * 1.6)]=],
+				replace = [=[
+			return math.clamp(math.min((vp.Y - top - 12) / D.H, vp.X * C.MaxScreenWidth / D.W, C.MaxScale or 1.1), 0.35, 1.3)
+		end
+		-- [Fixes137] TOUT EN HAUT (6 px du bord). On reste sous la barre Roblox SEULEMENT si le panneau
+		--   toucherait ses boutons (coin haut-gauche). Avant, la vérification refusait presque toujours.
+		local top = 6
+		local leftUsed = insetY() * 2.6 + 12   -- menu + chat Roblox (estimation si Roblox ne dit rien)
+		local ok, bar = pcall(function() return GuiService.TopbarInset end)
+		if ok and typeof(bar) == "Rect" and bar.Min.X > 0 then leftUsed = bar.Min.X end
+		if vp.X / 2 - D.W * scaleFor(top) / 2 < leftUsed + 6 then top = insetY() end
+		TOP = top
+		local s = scaleFor(top)
+		uiScale.Scale = s
+		local h = math.clamp((vp.Y - top - 12) / s, D.H, D.H * 1.6)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

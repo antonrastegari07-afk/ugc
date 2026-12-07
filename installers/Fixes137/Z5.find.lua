@@ -1,0 +1,1 @@
+		-- [Fixes136] doigt posé = look « appuyé » (seulement un VRAI appui, pas un doigt qui glisse dessus)
