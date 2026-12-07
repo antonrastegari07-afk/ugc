@@ -1,0 +1,3 @@
+-- Retrait (le premier des quatre) :
+--   1. le joueur équipe une arme      2. 1.5 s après le début du mouvement
+--   3. 3 s après l'apparition         4. il quitte l'arène

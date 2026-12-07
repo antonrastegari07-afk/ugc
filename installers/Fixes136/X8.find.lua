@@ -1,0 +1,1 @@
+	jumpImg.ImageTransparency = DISC.Transparency

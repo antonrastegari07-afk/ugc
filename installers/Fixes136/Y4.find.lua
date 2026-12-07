@@ -1,0 +1,1 @@
+		KeepScreenGuis = { "RookieGuideHUD", "UGCshop", "TouchGui" } },

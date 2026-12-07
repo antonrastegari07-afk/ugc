@@ -1,0 +1,4 @@
+-- Retrait (le premier des quatre) :   [Fixes136] nouvelles règles
+--   1. le joueur TIRE (la balle compte)   2. 1 s après le début du mouvement
+--   3. 5 s après l'apparition              4. il quitte l'arène
+--   (équiper une arme ne casse plus la bulle : on réapparaît arme en main)

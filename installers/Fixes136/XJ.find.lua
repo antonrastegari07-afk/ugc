@@ -1,0 +1,3 @@
+			relayoutAll()
+		end
+		gui:Destroy()

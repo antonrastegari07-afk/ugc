@@ -1,0 +1,1293 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v136</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">Fixes136</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	📱 v136 (à installer APRÈS la v135) : écran de mort sans inventaire ni boutons, plus de tir en glissant, boutons bleu ciel + réglages du look, Settings plus grand sur mobile, inventaire caché par les fenêtres, respawn arme en main + nouvelle bulle  —  installeur v136
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v136.Fixes136)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v136.Fixes136)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v136.Fixes136)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Fixes136", title = "📱 v136 (à installer APRÈS la v135) : écran de mort sans inventaire ni boutons, plus de tir en glissant, boutons bleu ciel + réglages du look, Settings plus grand sur mobile, inventaire caché par les fenêtres, respawn arme en main + nouvelle bulle",
+	version = 1, marker = "[Fixes136]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "MobilePvPButtons" }, class = "LocalScript", edits = {
+			{ -- X1
+				find = [==[
+[Fixes134] [Fixes135]]==],
+				replace = [==[
+[Fixes134] [Fixes135] [Fixes136]]==],
+			},
+			{ -- X2
+				find = [=[
+	OnStroke     = Color3.fromRGB(70, 150, 245),  -- anneau BLEU quand c'est ACTIVÉ (sprint, ADS)
+}]=],
+				replace = [=[
+	OnStroke     = Color3.fromRGB(70, 150, 245),  -- anneau BLEU quand c'est ACTIVÉ (sprint, ADS)
+}
+-- [Fixes136] 🎨 LOOK réglable dans l'éditeur (Settings ▸ PVP BUTTONS ▸ EDIT ▸ Look)
+--   appuyé / activé (ADS, sprint) = disque de couleur PLEIN + icône BLANCHE opaque (comme la référence)
+local SWATCH = {   -- couleur du disque quand on appuie / quand c'est activé
+	Color3.fromRGB(80, 200, 255),   -- 1 bleu ciel (défaut)
+	Color3.fromRGB(60, 130, 245),   -- 2 bleu
+	Color3.fromRGB(70, 215, 120),   -- 3 vert
+	Color3.fromRGB(255, 205, 60),   -- 4 jaune
+	Color3.fromRGB(255, 140, 50),   -- 5 orange
+	Color3.fromRGB(245, 75, 80),    -- 6 rouge
+	Color3.fromRGB(240, 110, 200),  -- 7 rose
+	Color3.fromRGB(150, 100, 245),  -- 8 violet
+	Color3.fromRGB(240, 242, 247),  -- 9 blanc
+}
+local ICONCOL = {  -- couleur de l'icône (le trou) quand on appuie
+	Color3.fromRGB(255, 255, 255),  -- 1 blanc (défaut)
+	Color3.fromRGB(20, 22, 28),     -- 2 noir
+	Color3.fromRGB(255, 205, 60),   -- 3 jaune
+	Color3.fromRGB(80, 200, 255),   -- 4 bleu ciel
+}
+local OUTLINE_COL = Color3.fromRGB(245, 247, 252)   -- contour (option « Outline »)
+local LOOK_DEF = { alpha = 30, outline = 0, press = 1, active = 1, icon = 1 }   -- alpha = transparence au repos (%)
+local skin = {}
+for k, v in pairs(LOOK_DEF) do skin[k] = v end]=],
+			},
+			{ -- X3
+				find = [=[
+	for id, d in pairs(DEFAULT) do out[id] = copy(d) end]=],
+				replace = [=[
+	for id, d in pairs(DEFAULT) do out[id] = copy(d) end
+	for k, v in pairs(LOOK_DEF) do skin[k] = v end   -- [Fixes136] look par défaut, puis celui sauvegardé]=],
+			},
+			{ -- X4
+				find = [=[
+		local e = out[id]
+		a, b, sz = tonumber(a), tonumber(b), tonumber(sz)]=],
+				replace = [=[
+		local e = out[id]
+		a, b, sz = tonumber(a), tonumber(b), tonumber(sz)
+		if id == "look" and a and b and sz then   -- [Fixes136] look=transparence,contour,couleurs
+			skin.alpha = math.clamp(math.floor(a + 0.5), 0, 85)
+			skin.outline = (b >= 0.5) and 1 or 0
+			local c = math.floor(sz + 0.5)
+			local p, ac, ic = math.floor(c / 100) % 10, math.floor(c / 10) % 10, c % 10
+			skin.press = SWATCH[p] and p or LOOK_DEF.press
+			skin.active = SWATCH[ac] and ac or LOOK_DEF.active
+			skin.icon = ICONCOL[ic] and ic or LOOK_DEF.icon
+		end]=],
+			},
+			{ -- X5
+				find = [=[
+	if #parts == 1 then return "default" end
+	return table.concat(parts, ";")]=],
+				replace = [=[
+	-- [Fixes136] le look, seulement s'il a changé (court : le réglage est limité à 300 caractères)
+	local L = skin
+	if L.alpha ~= LOOK_DEF.alpha or L.outline ~= LOOK_DEF.outline or L.press ~= LOOK_DEF.press
+		or L.active ~= LOOK_DEF.active or L.icon ~= LOOK_DEF.icon then
+		table.insert(parts, string.format("look=%d,%d,%d", L.alpha, L.outline, L.press * 100 + L.active * 10 + L.icon))
+	end
+	if #parts == 1 then return "default" end
+	return table.concat(parts, ";")]=],
+			},
+			{ -- X6
+				find = [=[
+local function hole(btn, id)
+	local img = btn:FindFirstChild("PvPHole")
+	if not img then
+		img = Instance.new("ImageLabel")
+		img.Name = "PvPHole"; img.BackgroundTransparency = 1; img.Active = false
+		img.Size = UDim2.fromScale(1, 1); img.ScaleType = Enum.ScaleType.Fit
+		img.ZIndex = btn.ZIndex + 1
+		local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = img
+		local s = Instance.new("UIStroke"); s.Name = "OnRing"; s.Thickness = 3; s.Color = DISC.OnStroke
+		s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; s.Transparency = 1; s.Parent = img
+		img.Parent = btn
+	end
+	img.Image = ICONS[id]
+	img.ImageColor3 = DISC.Color
+	img.ImageTransparency = DISC.Transparency
+	return img
+end
+-- état visuel lu sur la transparence que les scripts d'origine donnent au fond du bouton
+local function paintState(btn, v)
+	local img = btn:FindFirstChild("PvPHole"); if not img then return end
+	local ring = img:FindFirstChild("OnRing")
+	local id = managed[btn]
+	local pressed = v < 0.3
+	local toggle = (id == "sprint" or id == "ads")
+	if toggle then
+		img.ImageTransparency = pressed and DISC.Pressed + 0.08 or DISC.Transparency
+		if ring then ring.Transparency = (v < 0.45) and 0.05 or 1 end
+	else
+		img.ImageTransparency = pressed and DISC.Pressed or DISC.Transparency
+	end
+end
+]=],
+				replace = [=[
+-- [Fixes136] 🎨 un seul endroit pour le look : "idle" (repos) · "press" (doigt posé) · "on" (activé : ADS, sprint)
+--   appuyé / activé = disque de couleur PLEIN + un rond blanc DERRIÈRE le trou → l'icône devient blanche opaque
+local function discLook(img, mode, L)
+	L = L or skin
+	local fill = img.Parent and img.Parent:FindFirstChild("PvPFill")
+	if mode == "idle" then
+		img.ImageColor3 = DISC.Color
+		img.ImageTransparency = math.clamp(L.alpha / 100, 0, 0.85)
+		if fill then fill.BackgroundTransparency = 1 end
+	else
+		img.ImageColor3 = SWATCH[(mode == "on") and L.active or L.press] or SWATCH[1]
+		img.ImageTransparency = 0
+		if fill then fill.BackgroundColor3 = ICONCOL[L.icon] or ICONCOL[1]; fill.BackgroundTransparency = 0 end
+	end
+	local ring = img:FindFirstChild("OnRing")
+	if ring then ring.Transparency = (L.outline == 1) and 0.1 or 1 end
+end
+local function hole(btn, id)
+	local img = btn:FindFirstChild("PvPHole")
+	if not img then
+		-- [Fixes136] rond derrière le trou : invisible au repos, plein (blanc) quand on appuie
+		local fill = Instance.new("Frame")
+		fill.Name = "PvPFill"; fill.Active = false; fill.BorderSizePixel = 0
+		fill.AnchorPoint = Vector2.new(0.5, 0.5); fill.Position = UDim2.fromScale(0.5, 0.5)
+		fill.Size = UDim2.fromScale(0.9, 0.9); fill.BackgroundTransparency = 1
+		fill.BackgroundColor3 = ICONCOL[1]; fill.ZIndex = btn.ZIndex
+		local fc = Instance.new("UICorner"); fc.CornerRadius = UDim.new(1, 0); fc.Parent = fill
+		fill.Parent = btn
+		img = Instance.new("ImageLabel")
+		img.Name = "PvPHole"; img.BackgroundTransparency = 1; img.Active = false
+		img.Size = UDim2.fromScale(1, 1); img.ScaleType = Enum.ScaleType.Fit
+		img.ZIndex = btn.ZIndex + 1
+		local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = img
+		-- [Fixes136] contour blanc (option « Outline » de l'éditeur) ; l'état « activé » est le disque bleu ciel
+		local s = Instance.new("UIStroke"); s.Name = "OnRing"; s.Thickness = 2; s.Color = OUTLINE_COL
+		s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; s.Transparency = 1; s.Parent = img
+		img.Parent = btn
+	end
+	img.Image = ICONS[id]
+	discLook(img, "idle")
+	return img
+end
+-- état visuel : la transparence que les scripts d'origine donnent au fond du bouton (ADS / sprint activés,
+-- tir maintenu) + [Fixes136] un doigt posé dessus (pour TOUS les boutons)
+local bgV  = setmetatable({}, { __mode = "k" })   -- [bouton] = dernière transparence voulue par son script
+local held = setmetatable({}, { __mode = "k" })   -- [bouton] = doigt posé dessus
+local function paintState(btn, v)
+	if v then bgV[btn] = v end
+	local img = btn:FindFirstChild("PvPHole"); if not img then return end
+	local id = managed[btn]
+	local w = bgV[btn] or 1
+	local toggle = (id == "sprint" or id == "ads")
+	local mode = "idle"
+	if toggle and w < 0.45 then mode = "on"
+	elseif held[btn] or (not toggle and w < 0.3) then mode = "press" end
+	discLook(img, mode)
+end
+UserInputService.InputEnded:Connect(function(input)
+	for btn, inp in pairs(held) do
+		if inp == input then held[btn] = nil; paintState(btn) end
+	end
+end)
+]=],
+			},
+			{ -- X7
+				find = [=[
+		local start = btn.BackgroundTransparency
+		applying[btn] = true; btn.BackgroundTransparency = 1; applying[btn] = nil
+		paintState(btn, start)]=],
+				replace = [=[
+		local start = btn.BackgroundTransparency
+		applying[btn] = true; btn.BackgroundTransparency = 1; applying[btn] = nil
+		paintState(btn, start)
+		-- [Fixes136] doigt posé = look « appuyé » (seulement un VRAI appui, pas un doigt qui glisse dessus)
+		btn.InputBegan:Connect(function(input)
+			if input.UserInputType ~= Enum.UserInputType.Touch or held[btn] then return end
+			if Shared.IsFreshTouch and not Shared.IsFreshTouch(input) then return end
+			held[btn] = input; paintState(btn)
+		end)]=],
+			},
+			{ -- X8
+				find = [=[
+	jumpImg.ImageTransparency = DISC.Transparency]=],
+				replace = [==[
+	discLook(jumpImg, "idle")    -- [Fixes136]]==],
+			},
+			{ -- X9
+				find = [=[
+	jumpImg.ImageTransparency = DISC.Pressed]=],
+				replace = [==[
+	discLook(jumpImg, "press")   -- [Fixes136]]==],
+			},
+			{ -- XA
+				find = [=[
+	viewImg.ImageTransparency = DISC.Pressed]=],
+				replace = [==[
+	discLook(viewImg, "press")   -- [Fixes136]]==],
+			},
+			{ -- XB
+				find = [=[
+	viewImg.ImageTransparency = DISC.Transparency]=],
+				replace = [==[
+	discLook(viewImg, "idle")    -- [Fixes136]]==],
+			},
+			{ -- XC
+				find = [=[
+local CONTROL_ORDER = 10]=],
+				replace = [=[
+local CONTROL_ORDER = 10
+-- [Fixes136] 💀 ÉCRAN DE MORT : les boutons PvP disparaissent (attribut « DeathScreen » posé par
+--   PvPRespawnHelper, de la mort jusqu'à la réapparition), puis reviennent EXACTEMENT comme avant.
+local DEATH_GUIS = { MobileFireGui = true, MobileReloadGui = true, MobileAimGui = true, MobileViewGui = true,
+	MobileInspectGui = true, MobileCursorGui = true, MechanicsGui = true, ExitArenaGui = true,
+	PvPJumpGui = true, PvPViewGui = true }
+local deathF = {}   -- [ScreenGui] = forcer
+local function deathOn() return LP:GetAttribute("DeathScreen") == true end
+local function hookDeath(g)
+	if deathF[g] or not DEATH_GUIS[g.Name] or not g:IsA("ScreenGui") then return end
+	deathF[g] = forcer(g, "Enabled", false)
+	if deathOn() then deathF[g](true) end
+	g.AncestryChanged:Connect(function() if not g.Parent then deathF[g] = nil end end)
+end
+LP:GetAttributeChangedSignal("DeathScreen"):Connect(function()
+	local on = deathOn()
+	for _, f in pairs(deathF) do f(on) end
+end)]=],
+			},
+			{ -- XD
+				find = [=[
+	if FOREIGN[g.Name] then watchForeignGui(g) end]=],
+				replace = [=[
+	hookDeath(g)   -- [Fixes136]
+	if FOREIGN[g.Name] then watchForeignGui(g) end]=],
+			},
+			{ -- XE
+				find = [=[
+LP:GetAttributeChangedSignal(SETTING):Connect(function()
+	layout = decode(LP:GetAttribute(SETTING)); relayoutAll()
+end)]=],
+				replace = [=[
+-- [Fixes136] repeint tous les boutons avec le look choisi
+local function repaintAll()
+	for btn in pairs(managed) do
+		if btn == jumpBtn then discLook(jumpImg, jumpInput and "press" or "idle")
+		elseif btn == viewBtn then discLook(viewImg, viewInput and "press" or "idle")
+		elseif btn.Parent then paintState(btn) end
+	end
+end
+LP:GetAttributeChangedSignal(SETTING):Connect(function()
+	layout = decode(LP:GetAttribute(SETTING)); relayoutAll(); repaintAll()   -- [Fixes136]
+end)]=],
+			},
+			{ -- XF
+				find = [=[
+	-- 🧰 panneau (à gauche, là où il n'y a pas de bouton PvP) — style Settings
+	local PW, PH = 300, 266
+	local panel = new("Frame", { Name = "Panel", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0.04, 0, 0.5, 0),
+		Size = UDim2.fromOffset(PW, PH), BackgroundColor3 = T.Dark, BackgroundTransparency = 0.04, Active = true, ZIndex = 20 }, bg)
+	corner(panel, UDim.new(0, 12))
+	local _, VH = viewport()
+	new("UIScale", { Scale = math.clamp(VH * 0.66 / PH, 0.6, 1.3) }, panel)
+	new("TextLabel", { BackgroundTransparency = 1, Text = "PvP BUTTONS", Font = Enum.Font.FredokaOne, TextSize = 26,
+		TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left,
+		Position = UDim2.fromOffset(18, 8), Size = UDim2.new(1, -36, 0, 40), ZIndex = 21 }, panel)
+	new("TextLabel", { BackgroundTransparency = 1, Text = "Tap a button, then drag it where you want it.",
+		FontFace = F.Medium, TextSize = 15, TextColor3 = T.Sub, TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+		Position = UDim2.fromOffset(18, 48), Size = UDim2.new(1, -36, 0, 38), ZIndex = 21 }, panel)
+	-- carte : bouton choisi + taille
+	local cardF = new("Frame", { Position = UDim2.fromOffset(14, 92), Size = UDim2.new(1, -28, 0, 94),
+		BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.94, ZIndex = 21 }, panel)
+	corner(cardF, UDim.new(0, 10))
+	local selText = new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Bold, TextSize = 18, TextColor3 = T.White,
+		TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 10), Size = UDim2.new(1, -24, 0, 24),
+		ZIndex = 22 }, cardF)
+	local noneText = new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Medium, TextSize = 15, TextColor3 = T.Sub,
+		Text = "Then use the slider here to change its size.", TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+		Position = UDim2.fromOffset(12, 40), Size = UDim2.new(1, -24, 0, 44), ZIndex = 22 }, cardF)
+	local sizeRow = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 46),
+		Size = UDim2.new(1, -24, 0, 34), ZIndex = 22 }, cardF)
+	new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Bold, TextSize = 15, TextColor3 = T.Sub, Text = "Size",
+		TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(0, 44, 1, 0), ZIndex = 22 }, sizeRow)
+	local track = new("TextButton", { Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 48, 0.5, 0), Size = UDim2.new(1, -110, 0, 10), BackgroundColor3 = T.Off, ZIndex = 22 }, sizeRow)
+	corner(track, UDim.new(1, 0))
+	local sizeFill = new("Frame", { BackgroundColor3 = T.Accent, BorderSizePixel = 0, ZIndex = 23 }, track)
+	corner(sizeFill, UDim.new(1, 0))
+	local sizeKnob = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(24, 24),
+		BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 24 }, track)
+	corner(sizeKnob, UDim.new(1, 0))
+	local sizeText = new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Bold, TextSize = 16, TextColor3 = T.White,
+		TextXAlignment = Enum.TextXAlignment.Right, AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0),
+		Size = UDim2.new(0, 54, 1, 0), ZIndex = 22 }, sizeRow)
+	-- boutons 3D (mêmes que dans Settings)
+	local row = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 200),
+		Size = UDim2.new(1, -28, 0, 52), ZIndex = 21 }, panel)]=],
+				replace = [=[
+	-- 🧰 panneau (à gauche, là où il n'y a pas de bouton PvP) — style Settings
+	-- [Fixes136] plus haut et défilant : 1) le bouton choisi (taille)  2) LOOK de tous les boutons
+	--   (transparence, contour)  3) « Advanced colors », fermé par défaut, tout en bas
+	local PW, PH = 300, 360
+	local panel = new("Frame", { Name = "Panel", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0.04, 0, 0.5, 0),
+		Size = UDim2.fromOffset(PW, PH), BackgroundColor3 = T.Dark, BackgroundTransparency = 0.04, Active = true, ZIndex = 20 }, bg)
+	corner(panel, UDim.new(0, 12))
+	local _, VH = viewport()
+	new("UIScale", { Scale = math.clamp(VH * 0.9 / PH, 0.6, 1.25) }, panel)
+	new("TextLabel", { BackgroundTransparency = 1, Text = "PvP BUTTONS", Font = Enum.Font.FredokaOne, TextSize = 26,
+		TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left,
+		Position = UDim2.fromOffset(18, 6), Size = UDim2.new(1, -36, 0, 38), ZIndex = 21 }, panel)
+	local body = new("ScrollingFrame", { Name = "Body", BackgroundTransparency = 1, BorderSizePixel = 0,
+		Position = UDim2.fromOffset(14, 46), Size = UDim2.new(1, -20, 1, -(46 + 72)),
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y,
+		ScrollBarThickness = 4, ScrollBarImageColor3 = Color3.new(1, 1, 1), ScrollBarImageTransparency = 0.6,
+		Selectable = false, ZIndex = 21 }, panel)
+	new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, body)
+	new("UIPadding", { PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 6) }, body)
+	new("TextLabel", { BackgroundTransparency = 1, Text = "Tap a button, then drag it where you want it.",
+		FontFace = F.Medium, TextSize = 15, TextColor3 = T.Sub, TextWrapped = true, LayoutOrder = 1,
+		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+		Size = UDim2.new(1, 0, 0, 38), ZIndex = 21 }, body)
+	-- carte : bouton choisi + taille
+	local cardF = new("Frame", { Size = UDim2.new(1, 0, 0, 94), LayoutOrder = 2,
+		BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.94, ZIndex = 21 }, body)
+	corner(cardF, UDim.new(0, 10))
+	local selText = new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Bold, TextSize = 18, TextColor3 = T.White,
+		TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 10), Size = UDim2.new(1, -24, 0, 24),
+		ZIndex = 22 }, cardF)
+	local noneText = new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Medium, TextSize = 15, TextColor3 = T.Sub,
+		Text = "Then use the slider here to change its size.", TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+		Position = UDim2.fromOffset(12, 40), Size = UDim2.new(1, -24, 0, 44), ZIndex = 22 }, cardF)
+	local sizeRow = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 46),
+		Size = UDim2.new(1, -24, 0, 34), ZIndex = 22 }, cardF)
+	new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Bold, TextSize = 15, TextColor3 = T.Sub, Text = "Size",
+		TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(0, 44, 1, 0), ZIndex = 22 }, sizeRow)
+	local track = new("TextButton", { Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 48, 0.5, 0), Size = UDim2.new(1, -110, 0, 10), BackgroundColor3 = T.Off, ZIndex = 22 }, sizeRow)
+	corner(track, UDim.new(1, 0))
+	local sizeFill = new("Frame", { BackgroundColor3 = T.Accent, BorderSizePixel = 0, ZIndex = 23 }, track)
+	corner(sizeFill, UDim.new(1, 0))
+	local sizeKnob = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(24, 24),
+		BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 24 }, track)
+	corner(sizeKnob, UDim.new(1, 0))
+	local sizeText = new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Bold, TextSize = 16, TextColor3 = T.White,
+		TextXAlignment = Enum.TextXAlignment.Right, AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0),
+		Size = UDim2.new(0, 54, 1, 0), ZIndex = 22 }, sizeRow)
+
+	-- [Fixes136] 🎨 LOOK : réglé pour TOUS les boutons, aperçu en direct, sauvegardé avec SAVE
+	local wl = {}   -- look en cours d'édition (CANCEL = rien ne change)
+	for k, v in pairs(skin) do wl[k] = v end
+	local refreshLook
+	local function card(order)
+		local f = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = order,
+			BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.94, ZIndex = 21 }, body)
+		corner(f, UDim.new(0, 10))
+		new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, f)
+		new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12),
+			PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 12) }, f)
+		return f
+	end
+	local function label(parent, text, order, size, color)
+		return new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Bold, TextSize = size or 15,
+			TextColor3 = color or T.Sub, Text = text, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true,
+			Size = UDim2.new(1, 0, 0, (size or 15) + 6), LayoutOrder = order, ZIndex = 22 }, parent)
+	end
+	local lookF = card(3)
+	label(lookF, "Look (all buttons)", 1, 18, T.White)
+	-- curseur « Transparency » (au repos)
+	local tRow = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 34), LayoutOrder = 2, ZIndex = 22 }, lookF)
+	new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Bold, TextSize = 15, TextColor3 = T.Sub, Text = "Transparency",
+		TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(0, 96, 1, 0), ZIndex = 22 }, tRow)
+	local tTrack = new("TextButton", { Text = "", AutoButtonColor = false, AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 100, 0.5, 0), Size = UDim2.new(1, -150, 0, 10), BackgroundColor3 = T.Off, ZIndex = 22 }, tRow)
+	corner(tTrack, UDim.new(1, 0))
+	local tFill = new("Frame", { BackgroundColor3 = T.Accent, BorderSizePixel = 0, ZIndex = 23 }, tTrack)
+	corner(tFill, UDim.new(1, 0))
+	local tKnob = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(24, 24),
+		BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 24 }, tTrack)
+	corner(tKnob, UDim.new(1, 0))
+	local tText = new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Bold, TextSize = 16, TextColor3 = T.White,
+		TextXAlignment = Enum.TextXAlignment.Right, AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0),
+		Size = UDim2.new(0, 46, 1, 0), ZIndex = 22 }, tRow)
+	local function alphaFromX(x)
+		local f = math.clamp((x - tTrack.AbsolutePosition.X) / math.max(1, tTrack.AbsoluteSize.X), 0, 1)
+		wl.alpha = math.floor(f * 85 / 5 + 0.5) * 5
+		refreshLook()
+	end
+	tTrack.InputBegan:Connect(function(input)
+		if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+		body.ScrollingEnabled = false
+		alphaFromX(input.Position.X)
+		local mc, ec
+		mc = UserInputService.InputChanged:Connect(function(m)
+			if m == input or m.UserInputType == Enum.UserInputType.MouseMovement then alphaFromX(m.Position.X) end
+		end)
+		ec = UserInputService.InputEnded:Connect(function(m)
+			if m == input or m.UserInputType == Enum.UserInputType.MouseButton1 then
+				mc:Disconnect(); ec:Disconnect(); body.ScrollingEnabled = true
+			end
+		end)
+	end)
+	-- case à cocher « Outline »
+	local olRow = new("TextButton", { Text = "", AutoButtonColor = false, BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 30), LayoutOrder = 3, ZIndex = 22 }, lookF)
+	local box = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.fromOffset(26, 26), BackgroundColor3 = T.Off, Active = false, ZIndex = 22 }, olRow)
+	corner(box, UDim.new(0, 7))
+	local tickF = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = Color3.new(1, 1, 1), Active = false, ZIndex = 23 }, box)
+	corner(tickF, UDim.new(0, 3))
+	new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Bold, TextSize = 15, TextColor3 = T.White,
+		Text = "Outline (see your buttons better)", TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true,
+		Position = UDim2.fromOffset(36, 0), Size = UDim2.new(1, -36, 1, 0), Active = false, ZIndex = 22 }, olRow)
+	olRow.Activated:Connect(function() wl.outline = 1 - wl.outline; refreshLook() end)
+	-- aperçu : repos / appuyé / activé, sur un fond « jeu »
+	local prev = new("Frame", { Size = UDim2.new(1, 0, 0, 80), LayoutOrder = 4, BackgroundColor3 = Color3.new(1, 1, 1),
+		ZIndex = 22 }, lookF)
+	corner(prev, UDim.new(0, 8))
+	new("UIGradient", { Rotation = 90,
+		Color = ColorSequence.new(Color3.fromRGB(125, 175, 225), Color3.fromRGB(95, 135, 85)) }, prev)
+	local pDiscs = {}
+	for i, m in ipairs({ { "idle", "Normal", "fire" }, { "press", "Pressed", "fire" }, { "on", "Active", "sprint" } }) do
+		local holder = new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new((i - 0.5) / 3, 0, 0, 6), Size = UDim2.fromOffset(46, 46), ZIndex = 23 }, prev)
+		pDiscs[i] = { hole(holder, m[3]), m[1] }
+		new("TextLabel", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new((i - 0.5) / 3, 0, 0, 55),
+			Size = UDim2.fromOffset(84, 18), Text = m[2], FontFace = F.Bold, TextSize = 13, TextColor3 = Color3.new(1, 1, 1),
+			TextStrokeTransparency = 0.35, ZIndex = 23 }, prev)
+	end
+	-- « Advanced colors » : moins important → fermé, tout en bas
+	local advB = new("TextButton", { Text = "", AutoButtonColor = false, Size = UDim2.new(1, 0, 0, 38), LayoutOrder = 4,
+		BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.94, ZIndex = 21 }, body)
+	corner(advB, UDim.new(0, 10))
+	new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Bold, TextSize = 16, TextColor3 = T.Sub, Text = "Advanced colors",
+		TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -84, 1, 0),
+		Active = false, ZIndex = 22 }, advB)
+	local advTxt = new("TextLabel", { BackgroundTransparency = 1, FontFace = F.Bold, TextSize = 15, TextColor3 = T.Accent,
+		Text = "Show", TextXAlignment = Enum.TextXAlignment.Right, AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -12, 0, 0), Size = UDim2.new(0, 60, 1, 0), Active = false, ZIndex = 22 }, advB)
+	local advF = card(5)
+	advF.Visible = false
+	local swatchSets = {}
+	local function swatchRow(text, order, colors, key)
+		label(advF, text, order * 2 - 1)
+		local grid = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = order * 2, ZIndex = 22 }, advF)
+		new("UIGridLayout", { CellSize = UDim2.fromOffset(26, 26), CellPadding = UDim2.fromOffset(7, 7),
+			SortOrder = Enum.SortOrder.LayoutOrder }, grid)
+		local set = { key = key, rings = {} }
+		for i, c in ipairs(colors) do
+			local b = new("TextButton", { Text = "", AutoButtonColor = false, BackgroundColor3 = c, LayoutOrder = i, ZIndex = 23 }, grid)
+			corner(b, UDim.new(1, 0))
+			set.rings[i] = new("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 3, Transparency = 1,
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
+			b.Activated:Connect(function() wl[key] = i; refreshLook() end)
+		end
+		table.insert(swatchSets, set)
+	end
+	swatchRow("Pressed color", 1, SWATCH, "press")
+	swatchRow("Active color (Aim, Sprint)", 2, SWATCH, "active")
+	swatchRow("Icon when pressed", 3, ICONCOL, "icon")
+	advB.Activated:Connect(function()
+		advF.Visible = not advF.Visible
+		advTxt.Text = advF.Visible and "Hide" or "Show"
+	end)
+	refreshLook = function()
+		local f = math.clamp(wl.alpha / 85, 0, 1)
+		tFill.Size = UDim2.fromScale(f, 1); tKnob.Position = UDim2.fromScale(f, 0.5); tText.Text = wl.alpha .. "%"
+		tickF.Visible = wl.outline == 1
+		box.BackgroundColor3 = (wl.outline == 1) and T.Accent or T.Off
+		for _, d in ipairs(pDiscs) do discLook(d[1], d[2], wl) end
+		for _, set in ipairs(swatchSets) do
+			for i, r in pairs(set.rings) do r.Transparency = (wl[set.key] == i) and 0 or 1 end
+		end
+	end
+	refreshLook()
+
+	-- boutons 3D (mêmes que dans Settings) — [Fixes136] collés en bas du panneau
+	local row = new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 14, 1, -12),
+		Size = UDim2.new(1, -28, 0, 52), ZIndex = 21 }, panel)]=],
+			},
+			{ -- XG
+				find = [=[
+		setFromX(input.Position.X)
+		local moveConn, endConn]=],
+				replace = [=[
+		body.ScrollingEnabled = false   -- [Fixes136] le panneau ne défile pas pendant qu'on glisse le curseur
+		setFromX(input.Position.X)
+		local moveConn, endConn]=],
+			},
+			{ -- XH
+				find = [=[
+			if m == input or m.UserInputType == Enum.UserInputType.MouseButton1 then moveConn:Disconnect(); endConn:Disconnect() end]=],
+				replace = [=[
+			if m == input or m.UserInputType == Enum.UserInputType.MouseButton1 then
+				moveConn:Disconnect(); endConn:Disconnect(); body.ScrollingEnabled = true   -- [Fixes136]
+			end]=],
+			},
+			{ -- XI
+				find = [=[
+			layout = work
+			local s = encode(layout)]=],
+				replace = [=[
+			layout = work
+			for k, v in pairs(wl) do skin[k] = v end   -- [Fixes136] le look choisi
+			local s = encode(layout)]=],
+			},
+			{ -- XJ
+				find = [=[
+			relayoutAll()
+		end
+		gui:Destroy()]=],
+				replace = [=[
+			relayoutAll()
+			repaintAll()   -- [Fixes136]
+		end
+		gui:Destroy()]=],
+			},
+			{ -- XK
+				find = [=[
+		for id in pairs(ghosts) do placeGhost(id) end
+		paintSelection()
+	end)]=],
+				replace = [=[
+		for id in pairs(ghosts) do placeGhost(id) end
+		for k, v in pairs(LOOK_DEF) do wl[k] = v end   -- [Fixes136] look par défaut aussi
+		refreshLook()
+		paintSelection()
+	end)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "CustomBackpack" }, class = "LocalScript", edits = {
+			{ -- Y1
+				find = [==[
+	root.Visible = coreWanted and not loading   -- [Fixes132]]==],
+				replace = [==[
+	-- [Fixes136] cachée aussi pendant l'écran de mort et pendant une fenêtre (Settings, boutiques…)
+	local hideNow = player:GetAttribute("DeathScreen") == true
+		or (pgL ~= nil and pgL:GetAttribute("UIFocusHideBackpack") == true)
+	root.Visible = coreWanted and not loading and not hideNow   -- [Fixes132]]==],
+			},
+			{ -- Y2
+				find = [=[
+	pg:GetAttributeChangedSignal("LoaderRevealed"):Connect(upd)
+end)]=],
+				replace = [=[
+	pg:GetAttributeChangedSignal("LoaderRevealed"):Connect(upd)
+	pg:GetAttributeChangedSignal("UIFocusHideBackpack"):Connect(upd)   -- [Fixes136] fenêtre ouverte
+	player:GetAttributeChangedSignal("DeathScreen"):Connect(upd)        -- [Fixes136] écran de mort
+end)]=],
+			},
+			{ -- Y3
+				find = [=[
+	IsEnabled  = function() return coreWanted end,]=],
+				replace = [=[
+	IsEnabled  = function() return coreWanted end,
+	SlotTool   = function(i) return slotTools[i] end,   -- [Fixes136] le Tool de la case i (PvPRespawnHelper)]=],
+			},
+		} },
+		{ path = { "StarterGui", "UIFocusSystem", "UI_FOCUS_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- Y4
+				find = [=[
+		KeepScreenGuis = { "RookieGuideHUD", "UGCshop", "TouchGui" } },]=],
+				replace = [=[
+		KeepScreenGuis = { "RookieGuideHUD", "UGCshop", "TouchGui" },
+		-- [Fixes136] les autres fenêtres cachent aussi l'inventaire ; le guide le GARDE (il peut
+		--   demander d'équiper une arme). KeepBackpack = true marche pour n'importe quelle fenêtre.
+		KeepBackpack = true },]=],
+			},
+		} },
+		{ path = { "StarterGui", "UIFocusSystem", "UIFocusClient" }, class = "LocalScript", edits = {
+			{ -- Y5
+				find = [=[
+	effects:Set(effectMenu or menu)]=],
+				replace = [=[
+	effects:Set(effectMenu or menu)
+	-- [Fixes136] 🎒 l'inventaire (CustomBackpack) se cache pendant une fenêtre, sauf KeepBackpack = true
+	playerGui:SetAttribute("UIFocusHideBackpack", (menu ~= nil and menu.KeepBackpack ~= true) or nil)]=],
+			},
+			{ -- Y6
+				find = [=[
+	container:SetAttribute("RookieGuideSupport", nil)]=],
+				replace = [==[
+	container:SetAttribute("RookieGuideSupport", nil)
+	playerGui:SetAttribute("UIFocusHideBackpack", nil)   -- [Fixes136]]==],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponSharedState" }, class = "ModuleScript", edits = {
+			{ -- Y7
+				find = [=[
+local _claimedTouches = setmetatable({}, { __mode = "k" })
+
+function M.ClaimTouch(input)
+	if not input then return false end
+	if _claimedTouches[input] then return false end]=],
+				replace = [=[
+local _claimedTouches = setmetatable({}, { __mode = "k" })
+
+-- [Fixes136] 👆 DOIGT « FRAIS » : un bouton ne réagit qu'à un doigt POSÉ dessus.
+--   Avant : on tournait la caméra en glissant le doigt, on passait sur le bouton de tir → ça tirait.
+--   On note où et quand chaque doigt se pose ; un doigt qui arrive en glissant (posé il y a plus
+--   de 0,25 s, ou déjà bougé de plus de 28 px) est refusé par TOUS les boutons. 0 boucle.
+local _touchBorn = setmetatable({}, { __mode = "k" })   -- [doigt] = { heure, position de départ }
+pcall(function()
+	UserInputService.TouchStarted:Connect(function(t)
+		_touchBorn[t] = { os.clock(), Vector2.new(t.Position.X, t.Position.Y) }
+	end)
+	UserInputService.TouchEnded:Connect(function(t) _touchBorn[t] = nil end)
+end)
+function M.IsFreshTouch(input)
+	if not input or input.UserInputType ~= Enum.UserInputType.Touch then return true end
+	local b = _touchBorn[input]
+	if not b then return true end   -- pas encore noté (même image) : c'est un vrai appui
+	if os.clock() - b[1] > 0.25 then return false end
+	return (Vector2.new(input.Position.X, input.Position.Y) - b[2]).Magnitude <= 28
+end
+
+function M.ClaimTouch(input)
+	if not input then return false end
+	if _claimedTouches[input] then return false end
+	if not M.IsFreshTouch(input) then return false end   -- [Fixes136] doigt qui glisse dessus : ignoré]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponMechanics" }, class = "ModuleScript", edits = {
+			{ -- Y8
+				find = [=[
+			sprintBtn = makeBtn(cfg.Mobile.SprintButton, "SprintButton")
+			sprintBtn.Activated:Connect(toggleSprintLock)]=],
+				replace = [=[
+			sprintBtn = makeBtn(cfg.Mobile.SprintButton, "SprintButton")
+			-- [Fixes136] seulement un doigt POSÉ sur le bouton (pas un doigt qui glisse dessus en tournant la caméra)
+			local okSprint = setmetatable({}, { __mode = "k" })
+			sprintBtn.InputBegan:Connect(function(input)
+				if input.UserInputType == Enum.UserInputType.Touch and WeaponSharedState.IsFreshTouch
+					and WeaponSharedState.IsFreshTouch(input) then okSprint[input] = true end
+			end)
+			sprintBtn.Activated:Connect(function(io)
+				if typeof(io) == "Instance" and io.UserInputType == Enum.UserInputType.Touch
+					and WeaponSharedState.IsFreshTouch and not okSprint[io] then return end
+				if typeof(io) == "Instance" then okSprint[io] = nil end
+				toggleSprintLock()
+			end)]=],
+			},
+			{ -- Y9
+				find = [=[
+			slideBtn.Activated:Connect(function() WeaponMechanics._tryStartSlide() end)
+			-- 🆕 bouton maintenu : slide automatique à l'atterrissage
+			slideBtn.InputBegan:Connect(function(input)
+				if input.UserInputType == Enum.UserInputType.Touch
+					or input.UserInputType == Enum.UserInputType.MouseButton1 then
+					slideTouch = input; slideKeyHeld = true]=],
+				replace = [=[
+			-- [Fixes136] seulement un doigt POSÉ sur le bouton (pas un doigt qui glisse dessus)
+			local okSlide = setmetatable({}, { __mode = "k" })
+			slideBtn.Activated:Connect(function(io)
+				if typeof(io) == "Instance" and io.UserInputType == Enum.UserInputType.Touch
+					and WeaponSharedState.IsFreshTouch and not okSlide[io] then return end
+				if typeof(io) == "Instance" then okSlide[io] = nil end
+				WeaponMechanics._tryStartSlide()
+			end)
+			-- 🆕 bouton maintenu : slide automatique à l'atterrissage
+			slideBtn.InputBegan:Connect(function(input)
+				if input.UserInputType == Enum.UserInputType.Touch
+					or input.UserInputType == Enum.UserInputType.MouseButton1 then
+					if input.UserInputType == Enum.UserInputType.Touch and WeaponSharedState.IsFreshTouch
+						and not WeaponSharedState.IsFreshTouch(input) then return end   -- [Fixes136]
+					okSlide[input] = true
+					slideTouch = input; slideKeyHeld = true]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponServer" }, class = "ModuleScript", edits = {
+			{ -- YA
+				find = [=[
+		if tool.Parent ~= char and tool.Parent ~= bp then return end
+
+		local data = {...}]=],
+				replace = [=[
+		if tool.Parent ~= char and tool.Parent ~= bp then return end
+
+		local data = {...}
+		-- [Fixes136] 🫧 BULLE DE SPAWN : elle casse dès que SON porteur tire. La balle fait ses dégâts
+		--   normalement (on ne touche pas au calcul des dégâts). « sheild respawn » enlève le ForceField.
+		if char and tool.Parent == char and (action == "Rocket" or action == "Damage" or (action == "Flash" and data[1]))
+			and char:GetAttribute("SpawnShielded") == true then
+			char:SetAttribute("SpawnShielded", false)
+		end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "sheild respawn" }, class = "Script", edits = {
+			{ -- YB
+				find = [=[
+-- Retrait (le premier des quatre) :
+--   1. le joueur équipe une arme      2. 1.5 s après le début du mouvement
+--   3. 3 s après l'apparition         4. il quitte l'arène]=],
+				replace = [=[
+-- Retrait (le premier des quatre) :   [Fixes136] nouvelles règles
+--   1. le joueur TIRE (la balle compte)   2. 1 s après le début du mouvement
+--   3. 5 s après l'apparition              4. il quitte l'arène
+--   (équiper une arme ne casse plus la bulle : on réapparaît arme en main)]=],
+			},
+			{ -- YC
+				find = [=[
+	MoveGrace    = 2.5,   -- s : délai après le début du mouvement
+	RemoveOnTool = true,  -- équiper une arme retire le bouclier]=],
+				replace = [=[
+	MoveGrace    = 1.0,   -- s : délai après le début du mouvement   · [Fixes136] avant 2.5
+	RemoveOnTool = false, -- équiper une arme retire le bouclier      · [Fixes136] non : on réapparaît arme en main]=],
+			},
+			{ -- YD
+				find = [=[
+	-- 2) commence à bouger → retrait après MoveGrace
+	task.spawn(function()
+		while not removed and char.Parent and hum.Health > 0 do
+			if hum.MoveDirection.Magnitude > 0.05 then
+				task.wait(CONFIG.MoveGrace)
+				remove()
+				return
+			end
+			task.wait(0.05)
+		end
+	end)]=],
+				replace = [=[
+	-- 2) commence à bouger → retrait après MoveGrace
+	-- [Fixes136] plus de boucle : on écoute le premier mouvement (MoveDirection + Running), une fois
+	local moving = false
+	local function startedMoving()
+		if moving or removed then return end
+		moving = true
+		task.delay(CONFIG.MoveGrace, remove)
+	end
+	table.insert(conns, hum:GetPropertyChangedSignal("MoveDirection"):Connect(function()
+		if hum.MoveDirection.Magnitude > 0.05 then startedMoving() end
+	end))
+	table.insert(conns, hum.Running:Connect(function(speed)
+		if speed > 1 then startedMoving() end
+	end))
+	if hum.MoveDirection.Magnitude > 0.05 then startedMoving() end
+
+	-- [Fixes136] 5) il TIRE → WeaponServer met SpawnShielded à false → on enlève aussi le ForceField
+	table.insert(conns, char:GetAttributeChangedSignal("SpawnShielded"):Connect(function()
+		if char:GetAttribute("SpawnShielded") ~= true then remove() end
+	end))]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SettingsUI" }, class = "LocalScript", edits = {
+			{ -- YE
+				find = [=[
+local function topY()
+	return math.max(GuiService:GetGuiInset().Y, 36)
+end
+-- Centré dans la zone sous la barre Roblox
+local function openPos(opened)
+	return UDim2.new(0.5, 0, opened and 0.5 or 0.56, topY() / 2)
+end
+local function fit()
+	local vp = gui.AbsoluteSize
+	if vp.X < 2 or vp.Y < 2 then return end
+	uiScale.Scale = math.clamp(math.min((vp.Y - topY() - 20) / D.H, vp.X * C.MaxScreenWidth / D.W,
+		C.MaxScale or 1.1), 0.35, 1.3)
+	if panelOpen then root.Position = openPos(true) end
+end]=],
+				replace = [=[
+-- [Fixes136] 📱 MOBILE : le panneau monte dans la barre du haut quand les boutons Roblox (à gauche)
+--   ne sont pas dessous (GuiService.TopbarInset = partie LIBRE de la barre), et il devient PLUS HAUT au
+--   lieu de rapetisser : l'échelle suit la hauteur, la place en trop agrandit le panneau. PC : inchangé.
+local TOP = nil
+local function insetY() return math.max(GuiService:GetGuiInset().Y, 36) end
+local function topY() return TOP or insetY() end
+-- Centré dans la zone sous la barre Roblox
+local function openPos(opened)
+	return UDim2.new(0.5, 0, opened and 0.5 or 0.56, topY() / 2)
+end
+local function fit()
+	local vp = gui.AbsoluteSize
+	if vp.X < 2 or vp.Y < 2 then return end
+	if not IS_TOUCH then
+		TOP = nil
+		uiScale.Scale = math.clamp(math.min((vp.Y - topY() - 20) / D.H, vp.X * C.MaxScreenWidth / D.W,
+			C.MaxScale or 1.1), 0.35, 1.3)
+	else
+		local function scaleFor(top)
+			return math.clamp(math.min((vp.Y - top - 16) / D.H, vp.X * C.MaxScreenWidth / D.W, C.MaxScale or 1.1), 0.35, 1.3)
+		end
+		local top = insetY()
+		local ok, bar = pcall(function() return GuiService.TopbarInset end)
+		if ok and typeof(bar) == "Rect" and bar.Width > 0 and bar.Height > 0 then
+			local half = D.W * scaleFor(8) / 2
+			if vp.X / 2 - half >= bar.Min.X + 6 and vp.X / 2 + half <= bar.Max.X - 6 then top = 8 end
+		end
+		TOP = top
+		local s = scaleFor(top)
+		uiScale.Scale = s
+		local h = math.clamp((vp.Y - top - 16) / s, D.H, D.H * 1.6)
+		root.Size = UDim2.fromOffset(D.W, math.floor(h))
+	end
+	if panelOpen then root.Position = openPos(true) end
+end
+pcall(function() GuiService:GetPropertyChangedSignal("TopbarInset"):Connect(fit) end)]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "PvPRespawnHelper", class = "LocalScript",
+			source = [=[
+-- 🔁 PvPRespawnHelper   [Fixes136]
+-- LocalScript (StarterPlayer ▸ StarterPlayerScripts). 100 % LOCAL, 0 boucle (que des événements).
+--
+--  • ÉCRAN DE MORT : pose l'attribut « DeathScreen » sur TON joueur, de la mort jusqu'à la réapparition.
+--    → l'inventaire (CustomBackpack) et les boutons PvP du mobile (MobilePvPButtons) se cachent
+--      pendant ce temps, puis reviennent exactement comme avant.
+--  • RÉAPPARITION EN PvP : tu réapparais avec EN MAIN l'arme que tu tenais en mourant.
+--    Si tu ne l'as plus : la 1re arme de ton inventaire (ordre de la hotbar).
+--    Ne fait rien si tu as déjà pris une arme toi-même, ni hors de l'arène.
+--    (La bulle anti spawn-kill ne casse plus en équipant : elle casse quand tu TIRES ou 1 s après
+--     avoir commencé à bouger — voir ServerScriptService ▸ « sheild respawn ».)
+-- Aucun point, aucun achat, aucun envoi au serveur : on équipe juste une arme que tu possèdes déjà.
+
+local ENABLED = true
+if not ENABLED then return end
+
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+
+local AUTO_EQUIP    = true   -- false = garde seulement l'écran de mort (pas d'arme en main au respawn)
+local EQUIP_TIMEOUT = 5      -- s : attente max des armes après la réapparition
+local SETTLE        = 0.3    -- s : laisse arriver toutes les armes avant de choisir
+
+local held = nil             -- nom de l'arme en main
+local deathTool = nil        -- nom de l'arme tenue au moment de la mort
+local diedInArena = false    -- la prochaine apparition suit une mort en arène
+
+-- une arme = un Tool du système d'armes (il a un « Receiver »)
+local function isWeapon(t)
+	return t ~= nil and t:IsA("Tool") and t:FindFirstChild("Receiver") ~= nil
+end
+
+local function setDeath(on)
+	if (player:GetAttribute("DeathScreen") == true) ~= on then
+		player:SetAttribute("DeathScreen", on or nil)
+	end
+end
+
+local function pickTool(bp)
+	if deathTool then
+		local t = bp:FindFirstChild(deathTool)
+		if t and t:IsA("Tool") then return t end
+	end
+	-- 1re arme dans l'ordre de la hotbar (case 1, 2, 3…)
+	local cb = rawget(_G, "CustomBackpack")
+	if type(cb) == "table" and type(cb.SlotTool) == "function" then
+		for i = 1, 10 do
+			local ok, t = pcall(cb.SlotTool, i)
+			if ok and typeof(t) == "Instance" and isWeapon(t) and t.Parent == bp then return t end
+		end
+	end
+	for _, t in ipairs(bp:GetChildren()) do
+		if isWeapon(t) then return t end
+	end
+	return nil
+end
+
+local function autoEquip(char, hum)
+	local bp = player:FindFirstChildOfClass("Backpack") or player:WaitForChild("Backpack", 5)
+	if not bp then return end
+	local done, queued = false, false
+	local conn
+	local function finish()
+		done = true
+		if conn then conn:Disconnect(); conn = nil end
+	end
+	local function try()
+		if done then return end
+		if player.Character ~= char or not char.Parent or hum.Health <= 0
+			or player:GetAttribute("InArena") ~= true then finish() return end
+		if char:FindFirstChildOfClass("Tool") then finish() return end   -- tu as déjà choisi une arme
+		local t = pickTool(bp)
+		if not t then return end                                        -- les armes ne sont pas encore là
+		finish()
+		pcall(function() hum:EquipTool(t) end)
+	end
+	local function soon()
+		if queued or done then return end
+		queued = true
+		task.delay(SETTLE, function() queued = false; try() end)
+	end
+	conn = bp.ChildAdded:Connect(soon)
+	soon()
+	task.delay(EQUIP_TIMEOUT, finish)
+end
+
+local function onCharacter(char)
+	setDeath(false)
+	held = nil
+	local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 10)
+	if not hum or player.Character ~= char then return end
+	local t0 = char:FindFirstChildOfClass("Tool")
+	if t0 then held = t0.Name end
+	char.ChildAdded:Connect(function(c)
+		if c:IsA("Tool") then held = c.Name end
+	end)
+	char.ChildRemoved:Connect(function(c)
+		-- rangée de son vivant → plus rien en main (à la mort, on garde le nom)
+		if c:IsA("Tool") and c.Name == held and hum.Health > 0 and char.Parent then held = nil end
+	end)
+	hum.Died:Connect(function()
+		deathTool = held
+		diedInArena = player:GetAttribute("InArena") == true
+		setDeath(true)
+	end)
+	if AUTO_EQUIP and diedInArena and player:GetAttribute("InArena") == true then
+		autoEquip(char, hum)
+	end
+	diedInArena = false
+end
+
+player.CharacterAdded:Connect(onCharacter)
+if player.Character then task.spawn(onCharacter, player.Character) end]=] },
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

@@ -1,0 +1,1 @@
+	container:SetAttribute("RookieGuideSupport", nil)
