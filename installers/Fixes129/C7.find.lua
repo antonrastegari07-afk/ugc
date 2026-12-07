@@ -1,0 +1,1 @@
+	if clip then clip:GetPropertyChangedSignal("Text"):Connect(function() refresh(true) end) end

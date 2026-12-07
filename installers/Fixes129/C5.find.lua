@@ -1,0 +1,2 @@
+local placeAmmo
+function placeAmmo()

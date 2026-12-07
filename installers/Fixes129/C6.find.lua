@@ -1,0 +1,1 @@
+		if ch.Name == "PvPAmmoCount" or ch.Name == "EmptyMagLabel" then return end

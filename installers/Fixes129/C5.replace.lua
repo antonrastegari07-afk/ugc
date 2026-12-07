@@ -1,0 +1,1 @@
+function placeAmmo()   -- [Fixes129] (local déclaré plus haut)

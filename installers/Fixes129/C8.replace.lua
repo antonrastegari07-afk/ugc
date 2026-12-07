@@ -1,0 +1,1 @@
+	table.clear(tries); table.clear(corr); table.clear(tf)   -- écran tourné / redimensionné : on remesure [Fixes129]
