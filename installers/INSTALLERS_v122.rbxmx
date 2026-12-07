@@ -1,0 +1,678 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v122</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">Fixes122</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ v122 : lock view réparé — curseur libre SEULEMENT pour le vote de map, le server hop, le Mk47 top 100 et la proposition de serveur  —  installeur v122
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v122.Fixes122)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v122.Fixes122)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v122.Fixes122)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Fixes122", title = "🛠️ v122 : lock view réparé — curseur libre SEULEMENT pour le vote de map, le server hop, le Mk47 top 100 et la proposition de serveur",
+	version = 1, marker = "[Fixes122]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "CursorFreeUI" }, class = "LocalScript", edits = {
+			{ -- C1
+				find = [=[
+-- 🖱️ CursorFreeUI — fenêtre ouverte en mode LOCK → curseur libre ; fermée → lock comme avant   [Fixes121]
+-- LocalScript (StarterPlayer ▸ StarterPlayerScripts). 100 % LOCAL.
+--
+-- Quand tu es en mode lock (arène / arme en main, PC) et qu'une FENÊTRE s'ouvre (Settings, shop,
+-- streak, « How to unlock », quêtes…), le curseur réapparaît et n'est plus bloqué au centre. Pendant ce
+-- temps la souris ne tourne plus la caméra et un clic ne tire pas. Fenêtre fermée → tout reprend.
+--
+-- « Fenêtre » = un cadre qui DEVIENT visible (jamais ceux déjà affichés au départ, donc jamais le HUD),
+-- assez grand (MIN_W × MIN_H de l'écran), avec un fond visible et au moins un bouton / champ texte.
+-- 👉 Forcer : attribut  CursorFree = true  sur un cadre (toujours une fenêtre)
+--    Exclure : attribut CursorFree = false sur un cadre ou sa ScreenGui, ou son nom dans IGNORE_GUIS.
+-- ⚡ Optimisé : 0 boucle quand rien n'est ouvert (que des événements « Visible » sur 3 niveaux max) ;
+--    la petite boucle qui garde le curseur libre n'existe QUE pendant qu'une fenêtre est ouverte.
+
+local ENABLED     = true
+local MIN_W, MIN_H = 0.22, 0.22     -- taille mini d'une fenêtre (fraction de l'écran)
+local DEPTH       = 3               -- niveaux surveillés sous chaque ScreenGui
+local IGNORE_GUIS = { TouchGui = true, Chat = true, BubbleChat = true, Freecam = true }
+if not ENABLED then return end
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local LP = Players.LocalPlayer
+local PG = LP:WaitForChild("PlayerGui")
+
+local Shared
+task.spawn(function()
+	local ok, r = pcall(function()
+		return require(ReplicatedStorage:WaitForChild("WeaponSystem"):WaitForChild("WeaponSharedState"))
+	end)
+	if ok then Shared = r end
+end)
+
+local function pcMouse()
+	return UserInputService.MouseEnabled and not (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled)
+end
+local function lockActive()
+	if not (Shared and pcMouse()) then return false end
+	if not Shared.IsThirdPersonLock() then return false end
+	return LP:GetAttribute("InArena") == true or Shared.AnyEquipped()
+end
+
+local open = {}        -- [cadre] = true (fenêtres ouvertes)
+local watched = setmetatable({}, { __mode = "k" })
+local freeOn = false
+
+local function screenOf(g)
+	local x = g
+	while x and not x:IsA("LayerCollector") do x = x.Parent end
+	return x
+end
+local function effVisible(g)
+	local x = g
+	while x and not x:IsA("LayerCollector") do
+		if x:IsA("GuiObject") and not x.Visible then return false end
+		x = x.Parent
+	end
+	return x ~= nil and x:IsA("ScreenGui") and x.Enabled and x.Parent == PG
+end
+local function hasBg(g)
+	if g:IsA("GuiObject") and g.BackgroundTransparency < 0.95 then return true end
+	if (g:IsA("ImageLabel") or g:IsA("ImageButton")) and g.Image ~= "" and g.ImageTransparency < 0.95 then return true end
+	return g:IsA("CanvasGroup") and g.GroupTransparency < 0.95
+end
+local function isWindow(g)
+	if not (g.Parent and effVisible(g)) then return false end
+	local force = g:GetAttribute("CursorFree")
+	if force == false then return false end
+	local sg = screenOf(g)
+	if sg and (sg:GetAttribute("CursorFree") == false or sg:GetAttribute("WeaponHud")) then return false end
+	if force == true then return true end
+	local vs = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
+	local s = g.AbsoluteSize
+	if s.X < vs.X * MIN_W or s.Y < vs.Y * MIN_H then return false end
+	if not hasBg(g) then return false end
+	return g:FindFirstChildWhichIsA("GuiButton", true) ~= nil or g:FindFirstChildWhichIsA("TextBox", true) ~= nil
+end
+
+-- boucle SEULEMENT pendant qu'une fenêtre est ouverte (un autre script pourrait re-locker la souris)
+local BIND = "CursorFreeUI"
+local function keepFree()
+	if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	end
+	if not UserInputService.MouseIconEnabled then UserInputService.MouseIconEnabled = true end
+end
+local function apply()
+	for g in pairs(open) do
+		if not (g.Parent and effVisible(g)) then open[g] = nil end
+	end
+	local want = next(open) ~= nil and lockActive()
+	if want == freeOn then return end
+	freeOn = want
+	LP:SetAttribute("UICursorFree", want or nil)
+	if want then
+		keepFree()
+		RunService:BindToRenderStep(BIND, Enum.RenderPriority.Last.Value, keepFree)
+	else
+		RunService:UnbindFromRenderStep(BIND)
+		-- les caméras (arme / arène) re-lockent la souris et recachent le curseur d'elles-mêmes
+	end
+end
+
+local function check(g)
+	if isWindow(g) then open[g] = true else open[g] = nil end
+	apply()
+end
+local function onShown(g)
+	check(g)
+	-- fenêtre qui s'ouvre avec une animation de taille : on revérifie une fois
+	if not open[g] then task.delay(0.25, function() if g.Parent then check(g) end end) end
+end
+
+local function watch(g, depth)
+	if watched[g] or depth > DEPTH then return end
+	if g:IsA("GuiObject") then
+		watched[g] = true
+		g:GetPropertyChangedSignal("Visible"):Connect(function()
+			if g.Visible then onShown(g) elseif open[g] then open[g] = nil; apply() end
+		end)
+	end
+	for _, c in ipairs(g:GetChildren()) do
+		if c:IsA("GuiObject") then watch(c, depth + 1) end
+	end
+	g.ChildAdded:Connect(function(c)
+		if c:IsA("GuiObject") then
+			watch(c, depth + 1)
+			if c.Visible and c:GetAttribute("CursorFree") == true then onShown(c) end
+		end
+	end)
+end
+
+local function watchScreen(sg)
+	if not sg:IsA("ScreenGui") or IGNORE_GUIS[sg.Name] or watched[sg] then return end
+	watched[sg] = true
+	for _, c in ipairs(sg:GetChildren()) do
+		if c:IsA("GuiObject") then watch(c, 1) end
+	end
+	sg.ChildAdded:Connect(function(c) if c:IsA("GuiObject") then watch(c, 1) end end)
+	sg:GetPropertyChangedSignal("Enabled"):Connect(function()
+		if sg.Enabled then
+			for _, c in ipairs(sg:GetChildren()) do
+				if c:IsA("GuiObject") and c.Visible then onShown(c) end
+			end
+		else
+			apply()
+		end
+	end)
+end
+local spawnAt = os.clock()
+for _, sg in ipairs(PG:GetChildren()) do watchScreen(sg) end
+PG.ChildAdded:Connect(function(sg)
+	watchScreen(sg)
+	-- fenêtre créée à la demande (ScreenGui ajoutée déjà active) — pas celles du respawn (HUD)
+	if sg:IsA("ScreenGui") and not IGNORE_GUIS[sg.Name] and os.clock() - spawnAt > 2 then
+		task.defer(function()
+			if sg.Parent and sg.Enabled then
+				for _, c in ipairs(sg:GetChildren()) do
+					if c:IsA("GuiObject") and c.Visible then onShown(c) end
+				end
+			end
+		end)
+	end
+end)
+PG.ChildRemoved:Connect(function() if next(open) then apply() end end)
+
+-- le mode change pendant qu'une fenêtre est ouverte (B, entrée / sortie d'arène, arme rangée…)
+LP:GetAttributeChangedSignal("InArena"):Connect(apply)
+task.spawn(function()
+	while not Shared do task.wait(0.5) end
+	LP.AttributeChanged:Connect(function(a)
+		if next(open) and a ~= "UICursorFree" then apply() end
+	end)
+	local function hookChar(char)
+		char.ChildAdded:Connect(function(c) if next(open) and c:IsA("Tool") then apply() end end)
+		char.ChildRemoved:Connect(function(c) if next(open) and c:IsA("Tool") then apply() end end)
+	end
+	if LP.Character then hookChar(LP.Character) end
+	LP.CharacterAdded:Connect(function(char)
+		spawnAt = os.clock()
+		table.clear(open); apply()
+		hookChar(char)
+	end)
+end)]=],
+				replace = [=[
+-- 🖱️ CursorFreeUI — fenêtre ouverte en mode LOCK → curseur libre ; fermée → lock comme avant   [Fixes122]
+-- LocalScript (StarterPlayer ▸ StarterPlayerScripts). 100 % LOCAL.
+--
+-- [Fixes122] v2 FIABLE : plus aucune détection « automatique » (la v121 prenait parfois un élément du HUD
+--   pour une fenêtre → la souris ne se lockait plus). Seules les fenêtres de la liste WINDOWS comptent.
+--
+-- Quand tu es en mode lock (PC, en arène ou arme en main) et qu'une de ces fenêtres est ouverte :
+-- le curseur réapparaît et se débloque, la souris ne tourne plus la caméra, un clic ne tire pas.
+-- Fenêtre fermée → le lock reprend tout seul, sans saut de caméra.
+-- 👉 Ajouter une fenêtre : { gui = "NomDeLaScreenGui" }  (+ frame = "NomDuCadre" si la ScreenGui
+--    reste active et que c'est un cadre dedans qui s'affiche / se cache).
+-- ⚡ 0 boucle quand rien n'est ouvert (uniquement des événements sur ces 4 interfaces).
+
+local ENABLED = true
+local WINDOWS = {
+	{ gui = "MapVoteGui" },                     -- 🗳️ vote de la map PvP
+	{ gui = "Servers", frame = "ShopFrame" },   -- 🌐 server hop (liste des serveurs)
+	{ gui = "KillTopShowcaseUI" },              -- 🏆 Mk47 « How to unlock » (top 100 kills)
+	{ gui = "EmptyArenaPrompt" },               -- 👥 proposition de rejoindre un serveur (le tien est vide)
+}
+if not ENABLED then return end
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local LP = Players.LocalPlayer
+local PG = LP:WaitForChild("PlayerGui")
+
+local Shared
+do
+	local ok, r = pcall(function()
+		return require(ReplicatedStorage:WaitForChild("WeaponSystem"):WaitForChild("WeaponSharedState"))
+	end)
+	if ok then Shared = r end
+end
+if not Shared then warn("[CursorFreeUI] WeaponSharedState introuvable") return end
+
+local byName = {}
+for _, w in ipairs(WINDOWS) do byName[w.gui] = w end
+
+local function pcMouse()
+	return UserInputService.MouseEnabled and not (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled)
+end
+local function lockActive()
+	if not pcMouse() or not Shared.IsThirdPersonLock() then return false end
+	return LP:GetAttribute("InArena") == true or Shared.AnyEquipped()
+end
+local function isOpen(w)
+	local g = PG:FindFirstChild(w.gui)
+	if not (g and g:IsA("ScreenGui") and g.Enabled) then return false end
+	if w.frame then
+		local f = g:FindFirstChild(w.frame, true)
+		return f ~= nil and f:IsA("GuiObject") and f.Visible
+	end
+	return true
+end
+local function anyOpen()
+	for _, w in ipairs(WINDOWS) do if isOpen(w) then return true end end
+	return false
+end
+
+-- boucle SEULEMENT pendant qu'une fenêtre est ouverte (garde le curseur libre)
+local BIND = "CursorFreeUI"
+local freeOn = false
+local function keepFree()
+	if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	end
+	if not UserInputService.MouseIconEnabled then UserInputService.MouseIconEnabled = true end
+end
+local function apply()
+	local want = lockActive() and anyOpen()
+	if want == freeOn then return end
+	freeOn = want
+	LP:SetAttribute("UICursorFree", want or nil)
+	if want then
+		keepFree()
+		RunService:BindToRenderStep(BIND, Enum.RenderPriority.Last.Value, keepFree)
+	else
+		RunService:UnbindFromRenderStep(BIND)
+		-- les caméras (arme / arène) re-lockent la souris et recachent le curseur d'elles-mêmes
+	end
+end
+local function soon() task.defer(apply) end
+
+-- 👀 événements sur les 4 interfaces seulement
+local hooked = setmetatable({}, { __mode = "k" })
+local function hookGui(g)
+	local w = byName[g.Name]
+	if not w or not g:IsA("ScreenGui") or hooked[g] then return end
+	hooked[g] = true
+	g:GetPropertyChangedSignal("Enabled"):Connect(soon)
+	if w.frame then
+		local function hookFrame(f)
+			if f.Name == w.frame and f:IsA("GuiObject") and not hooked[f] then
+				hooked[f] = true
+				f:GetPropertyChangedSignal("Visible"):Connect(soon)
+			end
+		end
+		for _, d in ipairs(g:GetDescendants()) do hookFrame(d) end
+		g.DescendantAdded:Connect(function(d) hookFrame(d); if d.Name == w.frame then soon() end end)
+	end
+	soon()
+end
+for _, g in ipairs(PG:GetChildren()) do hookGui(g) end
+PG.ChildAdded:Connect(hookGui)
+PG.ChildRemoved:Connect(function(g) if byName[g.Name] then soon() end end)
+
+-- le mode change pendant qu'une fenêtre est ouverte (B, arène, arme sortie / rangée, respawn)
+LP.AttributeChanged:Connect(function(a) if a ~= "UICursorFree" then soon() end end)
+local function hookChar(char)
+	char.ChildAdded:Connect(function(c) if c:IsA("Tool") then soon() end end)
+	char.ChildRemoved:Connect(function(c) if c:IsA("Tool") then soon() end end)
+end
+if LP.Character then hookChar(LP.Character) end
+LP.CharacterAdded:Connect(function(char) hookChar(char); soon() end)
+-- sécurité : au démarrage, jamais d'état « libre » resté collé
+LP:SetAttribute("UICursorFree", nil)
+apply()]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

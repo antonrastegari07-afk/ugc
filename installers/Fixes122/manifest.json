@@ -1,0 +1,11 @@
+{
+  "id": "Fixes122",
+  "title": "🛠️ v122 : lock view réparé — curseur libre SEULEMENT pour le vote de map, le server hop, le Mk47 top 100 et la proposition de serveur",
+  "version": 1,
+  "marker": "[Fixes122]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/ww6/x",
+  "bundle": "v122",
+  "targets": [
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "CursorFreeUI"], "class": "LocalScript", "edits": ["C1"], "testsource": "Fixes121/CursorFreeUI.client.lua" }
+  ]
+}
