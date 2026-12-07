@@ -1,0 +1,13 @@
+{
+  "id": "Fixes127",
+  "title": "📱 v127 (à installer APRÈS la v126) : boutons PvP mobile — Exit Arena plus haut et bien placé, bouton lock caché en PvP, VIEW aussi sans arme, anneau bleu, munitions réparées, éditeur au style Settings",
+  "version": 1,
+  "marker": "[Fixes127]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/ww7/x",
+  "bundle": "v127",
+  "targets": [
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "MobilePvPButtons"], "class": "LocalScript",
+      "testsource": "Fixes126/MobilePvPButtons.client.lua", "edits": ["W1"] }
+  ],
+  "creates": []
+}
