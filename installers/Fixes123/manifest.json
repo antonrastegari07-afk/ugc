@@ -1,0 +1,19 @@
+{
+  "id": "Fixes123",
+  "title": "🛠️ v123 : sons des nouvelles armes -35 % · viseur de l'arme SOUS les fenêtres quand le curseur est libre",
+  "version": 1,
+  "marker": "[Fixes123]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/ww6/x",
+  "bundle": "v123",
+  "targets": [
+    { "path": ["ServerStorage", "NewGuns", "Mk47 mutant", "Stats"], "class": "ModuleScript", "edits": ["V1"] },
+    { "path": ["ServerStorage", "NewGuns", "Honeybadger", "Stats"], "class": "ModuleScript", "edits": ["V1"] },
+    { "path": ["ServerStorage", "NewGuns", "Barrett M82A1", "Stats"], "class": "ModuleScript", "edits": ["V2"] },
+    { "path": ["ServerStorage", "NewGuns", "Mk47 mutant", "GunWeld"], "class": "Script", "edits": ["W1"] },
+    { "path": ["ServerStorage", "NewGuns", "Honeybadger", "GunWeld"], "class": "Script", "edits": ["W1"] },
+    { "path": ["ServerStorage", "NewGuns", "Barrett M82A1", "GunWeld"], "class": "Script", "edits": ["W1"] },
+    { "path": ["ReplicatedStorage", "WeaponSystem", "GunAnimator"], "class": "ModuleScript", "edits": ["A1"] },
+    { "path": ["ReplicatedStorage", "WeaponSystem", "GunAnimConfig"], "class": "ModuleScript", "edits": ["G1"] },
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "CursorFreeUI"], "class": "LocalScript", "edits": ["X1", "X2"] }
+  ]
+}
