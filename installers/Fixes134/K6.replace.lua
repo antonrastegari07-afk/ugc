@@ -1,0 +1,1 @@
+notifyLbl.TextSize               = f(14, 17)  -- [Fixes134] (avant : 12 / 15)

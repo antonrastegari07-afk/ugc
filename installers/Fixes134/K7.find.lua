@@ -1,0 +1,1 @@
+closeBtn.TextSize         = f(14, 18)

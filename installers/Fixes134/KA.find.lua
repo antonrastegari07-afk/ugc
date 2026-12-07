@@ -1,0 +1,1 @@
+feedFrame.ScrollBarImageColor3   = COL.LINE

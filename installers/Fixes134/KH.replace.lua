@@ -1,0 +1,1 @@
+	dateLbl.TextColor3             = SET.Sub  -- [Fixes134] gris de Settings

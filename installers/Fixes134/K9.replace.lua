@@ -1,0 +1,1 @@
+countdown.FontFace               = SF.Bold  -- [Fixes134] police de Settings

@@ -1,0 +1,1 @@
+	dateLbl.TextColor3             = Color3.fromRGB(176, 190, 212)

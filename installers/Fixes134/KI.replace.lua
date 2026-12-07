@@ -1,0 +1,1 @@
+	viewLbl.TextColor3             = SET.Sub  -- [Fixes134]

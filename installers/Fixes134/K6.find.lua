@@ -1,0 +1,1 @@
+notifyLbl.TextSize               = f(12, 15)

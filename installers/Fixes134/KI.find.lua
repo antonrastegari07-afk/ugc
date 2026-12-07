@@ -1,0 +1,1 @@
+	viewLbl.TextColor3             = Color3.fromRGB(150, 168, 192)

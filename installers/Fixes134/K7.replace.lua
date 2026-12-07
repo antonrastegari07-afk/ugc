@@ -1,0 +1,1 @@
+closeBtn.TextSize         = f(20, 22)  -- [Fixes134] même X que Settings

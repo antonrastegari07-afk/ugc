@@ -1,0 +1,1 @@
+		{ BackgroundTransparency = 0.5 }):Play()  -- [Fixes134] même fond assombri que Settings

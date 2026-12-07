@@ -1,0 +1,1 @@
+-- [Fixes134] bouton Notify : plus de survol qui change la couleur (comme Settings)

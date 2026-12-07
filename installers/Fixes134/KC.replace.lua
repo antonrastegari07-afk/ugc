@@ -1,0 +1,1 @@
+-- [Fixes134] bouton carré : plus de survol qui change la couleur (comme Settings)
