@@ -1,0 +1,24 @@
+{
+  "id": "Fixes120",
+  "title": "🛠️ v120 : perso qui clignote (lock sans arme) · ordre des UGC redeems · armes de streak en changeant de serveur PvP · mouvements des bras des nouvelles armes (saut, atterrissage, strafe, slide) · panneaux de contrôles en double · prompt groupe sur le Deagle · bras gauche à l'envers · tips",
+  "version": 1,
+  "marker": "[Fixes120]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/ww5/x",
+  "bundle": "v120",
+  "targets": [
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "ArenaViewKeeper"], "class": "LocalScript", "edits": ["K1", "K2", "K3", "K4", "K5", "J1"] },
+    { "path": ["ReplicatedStorage", "WeaponSystem", "WeaponController"], "class": "ModuleScript", "edits": ["W1", "W2", "W3"] },
+    { "path": ["ReplicatedStorage", "WeaponSystem", "GunAnimator"], "class": "ModuleScript", "edits": ["A3", "A5", "A6", "A1", "A2", "A4", "A7"] },
+    { "path": ["ReplicatedStorage", "WeaponSystem", "GunAnimConfig"], "class": "ModuleScript", "edits": ["G1"] },
+    { "path": ["ServerStorage", "NewGuns", "Honeybadger", "GunWeld"], "class": "Script", "edits": ["N1", "N2", "N3"] },
+    { "path": ["ServerStorage", "NewGuns", "Barrett M82A1", "GunWeld"], "class": "Script", "edits": ["N1", "N2", "N3"] },
+    { "path": ["ServerStorage", "NewGuns", "Mk47 mutant", "GunWeld"], "class": "Script", "edits": ["N1", "N2", "N3"] },
+    { "path": ["ServerScriptService", "UGCLiveFeedServer"], "class": "Script", "edits": ["U1", "U2", "U3", "U4", "U5"] },
+    { "path": ["ServerScriptService", "tp1v1 new gestion"], "class": "Script", "edits": ["T1"] },
+    { "path": ["ServerScriptService", "Streak system (+rewards)"], "class": "Script", "edits": ["S1"] },
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "ChatTips"], "class": "LocalScript", "edits": ["C1", "C2"] }
+  ],
+  "creates": [
+    { "parent": ["StarterPlayer", "StarterPlayerScripts"], "name": "DeagleGroupPrompt", "class": "LocalScript", "file": "DeagleGroupPrompt.client.lua" }
+  ]
+}

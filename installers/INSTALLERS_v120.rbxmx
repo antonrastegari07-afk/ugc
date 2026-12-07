@@ -1,0 +1,1042 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v120</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">Fixes120</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ v120 : perso qui clignote (lock sans arme) · ordre des UGC redeems · armes de streak en changeant de serveur PvP · mouvements des bras des nouvelles armes (saut, atterrissage, strafe, slide) · panneaux de contrôles en double · prompt groupe sur le Deagle · bras gauche à l'envers · tips  —  installeur v120
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v120.Fixes120)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v120.Fixes120)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v120.Fixes120)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Fixes120", title = "🛠️ v120 : perso qui clignote (lock sans arme) · ordre des UGC redeems · armes de streak en changeant de serveur PvP · mouvements des bras des nouvelles armes (saut, atterrissage, strafe, slide) · panneaux de contrôles en double · prompt groupe sur le Deagle · bras gauche à l'envers · tips",
+	version = 1, marker = "[Fixes120]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "ArenaViewKeeper" }, class = "LocalScript", edits = {
+			{ -- K1
+				find = [=[
+local function step(dt)]=],
+				replace = [=[
+-- [Fixes120] 👀 vue lock SANS arme : le perso CLIGNOTAIT (la caméra de Roblox le recachait
+--   pendant que ce script le réaffichait). On le réaffiche à chaque image JUSTE APRÈS la caméra
+--   de Roblox → plus de clignotement. OPTIMISÉ : la boucle n'existe QUE dans ce mode (branchée /
+--   débranchée automatiquement), liste des pièces gardée en mémoire, rien n'est écrit si déjà visible.
+local forceShow = false
+local showOn = false
+local showList, showChar, showConn = {}, nil, nil
+local function showFrame()
+	local char = player.Character
+	if not char then return end
+	if char ~= showChar then
+		showChar = char
+		table.clear(showList)
+		if showConn then showConn:Disconnect() end
+		for _, d in ipairs(char:GetDescendants()) do
+			if d:IsA("BasePart") or d:IsA("Decal") then table.insert(showList, d) end
+		end
+		showConn = char.DescendantAdded:Connect(function(d)
+			if d:IsA("BasePart") or d:IsA("Decal") then table.insert(showList, d) end
+		end)
+	end
+	for _, d in ipairs(showList) do
+		if d.LocalTransparencyModifier > 0 then d.LocalTransparencyModifier = 0 end
+	end
+end
+local function setShow(v)
+	forceShow = v
+	if v == showOn then return end
+	showOn = v
+	if v then
+		RunService:BindToRenderStep("ArenaViewKeeperShow", Enum.RenderPriority.Camera.Value + 5, showFrame)
+	else
+		RunService:UnbindFromRenderStep("ArenaViewKeeperShow")
+		if showConn then showConn:Disconnect(); showConn = nil end
+		showChar = nil
+		table.clear(showList)
+	end
+end
+
+local function step(dt)]=],
+			},
+			{ -- K2
+				find = [=[
+	local mode = wantMode()]=],
+				replace = [=[
+	local mode = wantMode()
+	forceShow = false   -- [Fixes120] remis à true plus bas, seulement en vue lock sans arme]=],
+			},
+			{ -- K3
+				find = [=[
+		-- [Fixes117] 👀 1re personne → lock SANS arme : la caméra de Roblox avait rendu le perso
+		--   invisible (vue dans la tête) et ne le réaffiche plus une fois la caméra reprise ici.
+		--   On le réaffiche (vérifié 2 fois par seconde : accessoires ajoutés, réapparition…).
+		if not saved.shownAt or os.clock() - saved.shownAt > 0.5 then
+			saved.shownAt = os.clock()
+			for _, d in ipairs(char:GetDescendants()) do
+				if (d:IsA("BasePart") or d:IsA("Decal")) and d.LocalTransparencyModifier > 0 then
+					d.LocalTransparencyModifier = 0
+				end
+			end
+		end]=],
+				replace = [=[
+		-- [Fixes117] 👀 1re personne → lock SANS arme : la caméra de Roblox avait rendu le perso
+		--   invisible (vue dans la tête) et ne le réaffiche plus une fois la caméra reprise ici.
+		-- [Fixes120] réaffiché à CHAQUE image, après la caméra de Roblox (voir « ArenaViewKeeperShow »)
+		forceShow = true]=],
+			},
+			{ -- K4
+				find = [=[
+	updatePanel()
+	step(dt)
+end]=],
+				replace = [=[
+	updatePanel()
+	step(dt)
+	setShow(forceShow)   -- [Fixes120] boucle « perso visible » branchée seulement si besoin
+end]=],
+			},
+			{ -- K5
+				find = [=[
+		release(true)
+		updatePanel()]=],
+				replace = [==[
+		release(true)
+		updatePanel()
+		forceShow = false; setShow(false)   -- [Fixes120]]==],
+			},
+			{ -- J1
+				find = [=[
+	table.clear(hiddenParts)
+end)
+refresh()]=],
+				replace = [=[
+	table.clear(hiddenParts)
+end)
+refresh()
+
+-- [Fixes120] 🧹 PANNEAUX DE CONTRÔLES EN DOUBLE : quand une arme disparaît SANS être rangée
+--   (arme retirée par le serveur, changement d'armes en arène…), son panneau (munitions + touches)
+--   restait à l'écran et s'empilait avec les autres. Maintenant : dès qu'un panneau d'arme apparaît,
+--   on surveille SON arme ; si elle quitte la main du perso, le panneau est supprimé.
+--   OPTIMISÉ : aucune boucle, juste un événement par panneau (débranché avec lui).
+do
+	local pg = player:WaitForChild("PlayerGui")
+	local function watchHud(g)
+		if g:GetAttribute("WeaponHud") ~= true then return end
+		local ov = g:FindFirstChild("OwnerTool")
+		local t = ov and ov.Value
+		if not t then return end
+		local conn
+		local function check()
+			if g.Parent and t.Parent ~= player.Character then
+				if conn then conn:Disconnect() end
+				g:Destroy()
+			end
+		end
+		conn = t.AncestryChanged:Connect(check)
+		g.Destroying:Once(function() if conn then conn:Disconnect() end end)
+		task.defer(check)
+	end
+	for _, g in ipairs(pg:GetChildren()) do watchHud(g) end
+	pg.ChildAdded:Connect(watchHud)
+end]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- W1
+				find = [=[
+			WeaponGui = hud:Clone(); WeaponGui.Parent = MyPlayer.PlayerGui]=],
+				replace = [=[
+			WeaponGui = hud:Clone()
+			-- [Fixes120] panneau marqué avec son arme : un panneau orphelin (arme disparue sans être
+			-- rangée) est supprimé ici ET par ArenaViewKeeper → plus de panneaux qui s'empilent
+			WeaponGui:SetAttribute("WeaponHud", true)
+			do
+				local ov = Instance.new("ObjectValue"); ov.Name = "OwnerTool"; ov.Value = tool; ov.Parent = WeaponGui
+				for _, g in ipairs(MyPlayer.PlayerGui:GetChildren()) do
+					if g ~= WeaponGui and g:GetAttribute("WeaponHud") == true then g:Destroy() end
+				end
+			end
+			WeaponGui.Parent = MyPlayer.PlayerGui]=],
+			},
+			{ -- W2
+				find = [=[
+	tool.Destroying:Connect(function()
+		HardResetVisualState()
+		CleanupAllMobileUI()
+	end)]=],
+				replace = [=[
+	tool.Destroying:Connect(function()
+		HardResetVisualState()
+		CleanupAllMobileUI()
+		if WeaponGui then pcall(function() WeaponGui:Destroy() end); WeaponGui = nil end   -- [Fixes120] pas de panneau orphelin
+	end)]=],
+			},
+			{ -- W3
+				find = [=[
+				fp = IsActuallyFirstPerson,]=],
+				replace = [=[
+				fp = IsActuallyFirstPerson,
+				-- [Fixes120] mêmes mouvements que les autres armes (saut, atterrissage, strafe, slide),
+				-- calculés par CE contrôleur à chaque image → l'animateur les ajoute par-dessus ses animations
+				motion = function()
+					local mo = Extra.gaMotion or {}
+					Extra.gaMotion = mo
+					mo.w, mo.r, mo.l, mo.z = Extra.mvW, Extra.mvR, Extra.mvL, Extra.mvZ
+					local s = Extra.slideLean
+					mo.slide = (s and s.weight and s.angle) and (s.angle * s.weight) or 0
+					return mo
+				end,]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "GunAnimator" }, class = "ModuleScript", edits = {
+			{ -- A3
+				find = [=[
+function GA.new(tool, ctx)]=],
+				replace = [=[
+-- [Fixes120] 🏃 mouvements du WeaponController (saut, atterrissage, strafe) → décalage d'un bras.
+--   Exactement la même formule que les autres armes (Extra.mvOf) : vecteur en axes du monde ramené
+--   dans le repère de « ref », bascule (bras R / L) et roulis de strafe. k = intensité (0 → 1).
+local function motionCF(ref, mo, side, k)
+	if not (mo and mo.w and ref and ref.Parent) or k <= 0.001 then return CFrame.identity end
+	local t = ref.CFrame:VectorToObjectSpace(mo.w) * k
+	local tilt = ((side == "R") and (mo.r or 0) or (mo.l or 0)) * k
+	return CFrame.new(t) * CFrame.Angles(tilt, 0, (mo.z or 0) * k)
+end
+-- même décalage posé sur un Motor6D, pivot sur l'articulation (C0 de base gardé à part)
+local function applyMotion(motor, baseC0, m)
+	if not (motor and motor.Parent) then return end
+	local p = baseC0.Position
+	local c0 = (CFrame.new(p) * m * CFrame.new(-p)):Inverse() * baseC0
+	if motor.C0 ~= c0 then motor.C0 = c0 end
+end
+
+function GA.new(tool, ctx)]=],
+			},
+			{ -- A5
+				find = [=[
+		self.char, self.hum = char, hum]=],
+				replace = [=[
+		self.char, self.hum = char, hum
+		-- [Fixes120] épaules du perso (3e personne) : C0 d'origine gardé pour y ajouter les mouvements
+		self.sh = {}
+		do
+			local torso = char and char:FindFirstChild("Torso")
+			for side, nm in pairs({ R = "Right Shoulder", L = "Left Shoulder" }) do
+				local m = torso and torso:FindFirstChild(nm)
+				if m and m:IsA("Motor6D") then
+					local b = m:GetAttribute("GA_BaseC0")
+					if typeof(b) ~= "CFrame" then b = m.C0; m:SetAttribute("GA_BaseC0", b) end
+					self.sh[side] = { m = m, base = b }
+				end
+			end
+		end]=],
+			},
+			{ -- A6
+				find = [=[
+		pcall(function() RunService:UnbindFromRenderStep(self.stepName) end)]=],
+				replace = [=[
+		pcall(function() RunService:UnbindFromRenderStep(self.stepName) end)
+		-- [Fixes120] épaules remises exactement comme avant
+		for _, s in pairs(self.sh or {}) do
+			if s.m.Parent then s.m.C0 = s.base end
+		end
+		self.sh = nil]=],
+			},
+			{ -- A1
+				find = [=[
+		motor("RightArmMotor", root, R, CFrame.new(), Config.BR)
+		motor("LeftArmMotor", root, L, CFrame.new(), Config.BL)]=],
+				replace = [=[
+		-- [Fixes120] bras gauche tourné de 180° sur son propre axe (réglage : GunAnimConfig.LeftArmTwistFP)
+		local twFP = CFrame.Angles(0, math.rad(tonumber(Config.LeftArmTwistFP) or 180), 0)
+		local rmFP = motor("RightArmMotor", root, R, CFrame.new(), Config.BR)
+		local lmFP = motor("LeftArmMotor", root, L, CFrame.new(), twFP * Config.BL)]=],
+			},
+			{ -- A2
+				find = [=[
+			back = tool:GetAttribute("SightBack") or 0.25 }]=],
+				replace = [=[
+			back = tool:GetAttribute("SightBack") or 0.25, rm = rmFP, lm = lmFP }   -- [Fixes120] rm / lm]=],
+			},
+			{ -- A4
+				find = [=[
+			vm.root.CFrame = cam.CFrame * off]=],
+				replace = [=[
+			vm.root.CFrame = cam.CFrame * off
+			-- [Fixes120] 🏃 mêmes mouvements que les autres armes : bras qui descendent au saut,
+			--   coup à l'atterrissage, arme qui penche en strafe et en slide. En VISÉE l'effet
+			--   s'efface (lissé) → le viseur reste parfaitement aligné, le tir reste précis.
+			local mo = ctx.motion and ctx.motion()
+			local free = 1 - self.aimAlpha * self.aimAlpha * (3 - 2 * self.aimAlpha)
+			if vm.rm then applyMotion(vm.rm, CFrame.new(), motionCF(vm.root, mo, "R", free)) end
+			if vm.lm then applyMotion(vm.lm, CFrame.new(), motionCF(vm.root, mo, "L", free)) end
+			local lean = (mo and mo.slide or 0) * free
+			if math.abs(lean) > 1e-4 and vm.handle.Parent then
+				local anchor = CFrame.new(vm.handle.Position) * cam.CFrame.Rotation
+				vm.root.CFrame = anchor * CFrame.Angles(0, 0, lean) * anchor:Inverse() * vm.root.CFrame
+			end]=],
+			},
+			{ -- A7
+				find = [=[
+			if vm.dot then vm.dot.Transparency = 1 - math.clamp((self.aimAlpha - 0.55) / 0.4, 0, 1) end
+		end]=],
+				replace = [=[
+			if vm.dot then vm.dot.Transparency = 1 - math.clamp((self.aimAlpha - 0.55) / 0.4, 0, 1) end
+		end
+		-- [Fixes120] 🏃 3e personne (vue lock) : mêmes mouvements que les autres armes sur les épaules.
+		--   Le tir vise toujours le curseur : ces petits mouvements des bras ne changent pas la précision.
+		local mo = self.sh and (not ctx.fp()) and ctx.motion and ctx.motion() or nil
+		-- optimisé : en 1re personne (mo = nil), on remet les épaules UNE fois puis plus rien
+		if self.sh and (mo or not self.shIdle) then
+			self.shIdle = (mo == nil)
+			local torso = self.char and self.char:FindFirstChild("Torso")
+			for side, s in pairs(self.sh) do
+				local m = motionCF(torso, mo, side, 1)
+				if mo and mo.slide and math.abs(mo.slide) > 1e-4 then
+					m = m * CFrame.Angles(0, 0, mo.slide * 0.5)   -- slide : l'arme penche
+				end
+				applyMotion(s.m, s.base, m)
+			end
+		end]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "GunAnimConfig" }, class = "ModuleScript", edits = {
+			{ -- G1
+				find = [=[
+C.FP_GW = CFrame.new(0, -1.15, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0)]=],
+				replace = [=[
+C.FP_GW = CFrame.new(0, -1.15, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0)
+-- [Fixes120] 🔄 bras GAUCHE tourné sur son propre axe (degrés) — il était à l'envers de 180°.
+--   1re personne (viewmodel) et 3e personne (ton perso, vu par tout le monde). 0 = comme avant.
+C.LeftArmTwistFP = 180
+C.LeftArmTwistTP = 180]=],
+			},
+		} },
+		{ path = { "ServerStorage", "NewGuns", "Honeybadger", "GunWeld" }, class = "Script", edits = {
+			{ -- N1
+				find = [=[
+local motor, grip = nil, nil]=],
+				replace = [=[
+local motor, grip = nil, nil
+local lsh = nil   -- [Fixes120] épaule gauche tournée (remise à l'origine en rangeant l'arme)]=],
+			},
+			{ -- N2
+				find = [=[
+	motor.Parent = arm
+end]=],
+				replace = [=[
+	motor.Parent = arm
+	-- [Fixes120] 🔄 bras gauche tourné de 180° sur son propre axe (il était à l'envers).
+	--   Fait ici, sur le serveur → tout le monde le voit. Réglage : GunAnimConfig.LeftArmTwistTP
+	local torso = char:FindFirstChild("Torso")
+	local ls = torso and torso:FindFirstChild("Left Shoulder")
+	if ls and ls:IsA("Motor6D") then
+		local b = ls:GetAttribute("GA_BaseC1")
+		if typeof(b) ~= "CFrame" then b = ls.C1; ls:SetAttribute("GA_BaseC1", b) end
+		ls.C1 = CFrame.Angles(0, math.rad(tonumber(Cfg.LeftArmTwistTP) or 180), 0) * b
+		lsh = ls
+	end
+end]=],
+			},
+			{ -- N3
+				find = [=[
+	if motor then motor:Destroy(); motor = nil end
+	grip = nil]=],
+				replace = [=[
+	if motor then motor:Destroy(); motor = nil end
+	grip = nil
+	-- [Fixes120] épaule gauche remise exactement comme avant
+	if lsh and lsh.Parent then
+		local b = lsh:GetAttribute("GA_BaseC1")
+		if typeof(b) == "CFrame" then lsh.C1 = b end
+	end
+	lsh = nil]=],
+			},
+		} },
+		{ path = { "ServerStorage", "NewGuns", "Barrett M82A1", "GunWeld" }, class = "Script", edits = {
+			{ -- N1
+				find = [=[
+local motor, grip = nil, nil]=],
+				replace = [=[
+local motor, grip = nil, nil
+local lsh = nil   -- [Fixes120] épaule gauche tournée (remise à l'origine en rangeant l'arme)]=],
+			},
+			{ -- N2
+				find = [=[
+	motor.Parent = arm
+end]=],
+				replace = [=[
+	motor.Parent = arm
+	-- [Fixes120] 🔄 bras gauche tourné de 180° sur son propre axe (il était à l'envers).
+	--   Fait ici, sur le serveur → tout le monde le voit. Réglage : GunAnimConfig.LeftArmTwistTP
+	local torso = char:FindFirstChild("Torso")
+	local ls = torso and torso:FindFirstChild("Left Shoulder")
+	if ls and ls:IsA("Motor6D") then
+		local b = ls:GetAttribute("GA_BaseC1")
+		if typeof(b) ~= "CFrame" then b = ls.C1; ls:SetAttribute("GA_BaseC1", b) end
+		ls.C1 = CFrame.Angles(0, math.rad(tonumber(Cfg.LeftArmTwistTP) or 180), 0) * b
+		lsh = ls
+	end
+end]=],
+			},
+			{ -- N3
+				find = [=[
+	if motor then motor:Destroy(); motor = nil end
+	grip = nil]=],
+				replace = [=[
+	if motor then motor:Destroy(); motor = nil end
+	grip = nil
+	-- [Fixes120] épaule gauche remise exactement comme avant
+	if lsh and lsh.Parent then
+		local b = lsh:GetAttribute("GA_BaseC1")
+		if typeof(b) == "CFrame" then lsh.C1 = b end
+	end
+	lsh = nil]=],
+			},
+		} },
+		{ path = { "ServerStorage", "NewGuns", "Mk47 mutant", "GunWeld" }, class = "Script", edits = {
+			{ -- N1
+				find = [=[
+local motor, grip = nil, nil]=],
+				replace = [=[
+local motor, grip = nil, nil
+local lsh = nil   -- [Fixes120] épaule gauche tournée (remise à l'origine en rangeant l'arme)]=],
+			},
+			{ -- N2
+				find = [=[
+	motor.Parent = arm
+end]=],
+				replace = [=[
+	motor.Parent = arm
+	-- [Fixes120] 🔄 bras gauche tourné de 180° sur son propre axe (il était à l'envers).
+	--   Fait ici, sur le serveur → tout le monde le voit. Réglage : GunAnimConfig.LeftArmTwistTP
+	local torso = char:FindFirstChild("Torso")
+	local ls = torso and torso:FindFirstChild("Left Shoulder")
+	if ls and ls:IsA("Motor6D") then
+		local b = ls:GetAttribute("GA_BaseC1")
+		if typeof(b) ~= "CFrame" then b = ls.C1; ls:SetAttribute("GA_BaseC1", b) end
+		ls.C1 = CFrame.Angles(0, math.rad(tonumber(Cfg.LeftArmTwistTP) or 180), 0) * b
+		lsh = ls
+	end
+end]=],
+			},
+			{ -- N3
+				find = [=[
+	if motor then motor:Destroy(); motor = nil end
+	grip = nil]=],
+				replace = [=[
+	if motor then motor:Destroy(); motor = nil end
+	grip = nil
+	-- [Fixes120] épaule gauche remise exactement comme avant
+	if lsh and lsh.Parent then
+		local b = lsh:GetAttribute("GA_BaseC1")
+		if typeof(b) == "CFrame" then lsh.C1 = b end
+	end
+	lsh = nil]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "UGCLiveFeedServer" }, class = "Script", edits = {
+			{ -- U1
+				find = [=[
+local function sanitize(e)
+	return {
+		id = e.id, u = tonumber(e.u), a = tonumber(e.a),
+		n  = tostring(e.n or ("Player_" .. tostring(e.u))),
+		an = tostring(e.an or ("UGC " .. tostring(e.a))),
+	}
+end]=],
+				replace = [=[
+local function sanitize(e)
+	return {
+		id = e.id, u = tonumber(e.u), a = tonumber(e.a),
+		n  = tostring(e.n or ("Player_" .. tostring(e.u))),
+		an = tostring(e.an or ("UGC " .. tostring(e.a))),
+		t  = tonumber(e.t),   -- [Fixes120] heure du redeem (ms)
+	}
+end
+
+-- [Fixes120] 🕒 ORDRE TOUJOURS CORRECT : le plus récent en haut, le plus ancien en bas.
+--   Avant, un redeem venu d'un autre serveur (ou pas encore sauvegardé) se mettait en haut, puis la
+--   relecture le renvoyait plus bas → les UGC changeaient de place. Chaque redeem a maintenant son
+--   heure, et la liste est TRIÉE par heure. Les anciens redeems (sans heure) gardent leur ordre.
+local function sortFeed(list)
+	for i, e in ipairs(list) do e._i = i end
+	table.sort(list, function(a, b)
+		local ta, tb = tonumber(a.t) or 0, tonumber(b.t) or 0
+		if ta ~= tb then return ta > tb end
+		return a._i < b._i
+	end)
+	for _, e in ipairs(list) do e._i = nil end
+end]=],
+			},
+			{ -- U2
+				find = [=[
+local function addLocal(item)
+	if seen[item.id] then return false end
+	seen[item.id] = true
+	table.insert(feed, 1, item)
+	while #feed > MAX_FEED do
+		local r = table.remove(feed)
+		seen[r.id] = nil
+	end
+	newEvt:FireAllClients(toClient(item))
+	return true
+end]=],
+				replace = [=[
+local function addLocal(item)
+	if seen[item.id] then return false end
+	seen[item.id] = true
+	table.insert(feed, 1, item)
+	sortFeed(feed)   -- [Fixes120] à sa place selon son heure (pas forcément en haut)
+	while #feed > MAX_FEED do
+		local r = table.remove(feed)
+		seen[r.id] = nil
+	end
+	if not seen[item.id] then return true end   -- trop ancien : pas affiché
+	if feed[1] == item then
+		newEvt:FireAllClients(toClient(item))            -- le plus récent : arrive en haut, en douceur
+	else
+		newEvt:FireAllClients({ full = clientList() })   -- plus ancien qu'un autre : liste complète, dans l'ordre
+	end
+	return true
+end]=],
+			},
+			{ -- U3
+				find = [=[
+	while #merged > MAX_FEED do table.remove(merged) end]=],
+				replace = [=[
+	sortFeed(merged)   -- [Fixes120] toujours du plus récent au plus ancien
+	while #merged > MAX_FEED do table.remove(merged) end]=],
+			},
+			{ -- U4
+				find = [=[
+			table.insert(old, 1, item)
+			while #old > MAX_FEED do table.remove(old) end]=],
+				replace = [=[
+			table.insert(old, 1, item)
+			sortFeed(old)   -- [Fixes120] sauvegarde aussi dans le bon ordre
+			while #old > MAX_FEED do table.remove(old) end]=],
+			},
+			{ -- U5
+				find = [=[
+		an = entry.an or ("UGC " .. aid),
+	}]=],
+				replace = [=[
+		an = entry.an or ("UGC " .. aid),
+		t  = DateTime.now().UnixTimestampMillis,   -- [Fixes120] heure du redeem
+	}]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "tp1v1 new gestion" }, class = "Script", edits = {
+			{ -- T1
+				find = [=[
+-- 🔄 Un admin donne / retire le VIP → la Scar apparaît ou disparaît tout de]=],
+				replace = [=[
+-- [Fixes120] 🔥 redonne les armes à un joueur DÉJÀ en arène (même chose que pour le VIP plus bas).
+--   Utilisé par la streak : en arrivant DIRECTEMENT en PvP (changement de serveur), les armes étaient
+--   données avant que la streak soit chargée → les armes de streak manquaient jusqu'au prochain retour.
+_G.ArenaRegiveGuns = function(userId)
+	if not (_G.PlayersInArena and _G.PlayersInArena[userId]) then return end
+	local p = Players:GetPlayerByUserId(userId)
+	if p and p.Character then task.spawn(giveGuns, p) end
+end
+
+-- 🔄 Un admin donne / retire le VIP → la Scar apparaît ou disparaît tout de]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "Streak system (+rewards)" }, class = "Script", edits = {
+			{ -- S1
+				find = [=[
+	syncToClient(player)
+	if _G.StreakPermSync then task.defer(_G.StreakPermSync, player) end   -- [StreakUI v2] objets permanents
+	pruneExpiredTools(userId)]=],
+				replace = [=[
+	syncToClient(player)
+	if _G.StreakPermSync then task.defer(_G.StreakPermSync, player) end   -- [StreakUI v2] objets permanents
+	pruneExpiredTools(userId)
+	-- [Fixes120] 🔥 arrivé DIRECTEMENT en PvP (changement de serveur) : l'arène a donné les armes AVANT
+	--   que la streak soit chargée → on les redonne maintenant, armes de streak comprises.
+	--   (2 vérifications : tout de suite et 3 s plus tard, si l'entrée en arène était en cours)
+	task.spawn(function()
+		for _, delay in ipairs({ 0.5, 3 }) do
+			task.wait(delay)
+			if not player.Parent then return end
+			local pa = _G.PlayersInArena
+			if type(pa) == "table" and pa[userId] and _G.ArenaRegiveGuns and _G.GetStreakTempWeapons then
+				local ok, set = pcall(_G.GetStreakTempWeapons, userId)
+				if ok and type(set) == "table" and next(set) ~= nil then
+					-- déjà toutes là ? (rien à faire)
+					local missing = false
+					for name in pairs(set) do
+						local has = false
+						for _, h in ipairs({ player:FindFirstChildOfClass("Backpack"), player.Character }) do
+							if h and h:FindFirstChild(name) then has = true end
+						end
+						if not has then missing = true; break end
+					end
+					if missing then _G.ArenaRegiveGuns(userId) end
+					return
+				end
+			end
+		end
+	end)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "ChatTips" }, class = "LocalScript", edits = {
+			{ -- C1
+				find = [=[
+	"Send us your feedback in the setting section",
+}]=],
+				replace = [=[
+	"Send us your feedback in the setting section",
+	-- [Fixes120] revenir chaque jour
+	"Come back every day! Your Daily Streak, Daily Rewards and Playtime Rewards give you more and more points!",
+}]=],
+			},
+			{ -- C2
+				find = [=[
+post(JOIN_TIP)
+otherMsg = false
+-- 1er tour sans le tip du groupe (il vient d'être montré)
+bag = {}
+for i = 2, #TIPS do bag[#bag + 1] = i end]=],
+				replace = [=[
+-- [Fixes120] tip du join tiré AU HASARD (plus toujours le même)
+local firstI = math.random(1, #TIPS)
+local firstTip = TIPS[firstI]
+if type(firstTip) == "function" then
+	local okT, sT = pcall(firstTip)
+	firstTip = okT and sT or nil
+end
+if firstTip then post(firstTip) end
+otherMsg = false
+-- 1er tour sans le tip qu'on vient de montrer
+bag = {}
+for i = 1, #TIPS do if i ~= firstI then bag[#bag + 1] = i end end]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "DeagleGroupPrompt", class = "LocalScript",
+			source = [=[
+-- 🔫 DeagleGroupPrompt — prompt « Join the group » sur le Deagle exposé dans les maps PvP   [Fixes120]
+-- LocalScript (StarterPlayer ▸ StarterPlayerScripts). 100 % LOCAL : rien côté serveur.
+-- • Surveille SEULEMENT le dossier Workspace ▸ CurrentMap (là où PVPMapManager pose la map),
+--   et seulement ses enfants directs → aucun coût pendant les combats (balles, effets…).
+-- • Ajoute un ProximityPrompt sur la pièce « DeagleShow » : E → fenêtre officielle Roblox
+--   « rejoindre le groupe » (GroupService:PromptJoinAsync, comme ton panneau « Text Board »).
+-- • Déjà dans le groupe → le script s'arrête tout de suite (0 écouteur). Rejoint → tout est retiré.
+-- 👉 Réglages : GROUP_ID, SHOW_NAME, textes du prompt.
+
+local GROUP_ID  = 684717971
+local SHOW_NAME = "DeagleShow"
+local ACTION    = "Join the group"
+local OBJECT    = "+10% points & Deagle"
+
+local Players      = game:GetService("Players")
+local GroupService = game:GetService("GroupService")
+local LP = Players.LocalPlayer
+
+local function isInGroup()
+	local ok, r = pcall(function() return LP:IsInGroup(GROUP_ID) end)
+	return ok and r == true
+end
+if isInGroup() then return end
+
+local prompts, conns = {}, {}
+local done = false
+
+local function stopAll()
+	done = true
+	for _, c in ipairs(conns) do c:Disconnect() end
+	table.clear(conns)
+	for _, p in ipairs(prompts) do if p.Parent then p:Destroy() end end
+	table.clear(prompts)
+end
+
+local function addPrompt(part)
+	if done or not part:IsA("BasePart") or part:FindFirstChild("GroupJoinPrompt") then return end
+	local pp = Instance.new("ProximityPrompt")
+	pp.Name = "GroupJoinPrompt"
+	pp.ActionText = ACTION
+	pp.ObjectText = OBJECT
+	pp.HoldDuration = 0
+	pp.MaxActivationDistance = 12
+	pp.RequiresLineOfSight = false
+	pp.KeyboardKeyCode = Enum.KeyCode.E
+	pp.Parent = part
+	table.insert(prompts, pp)
+	pp.Triggered:Connect(function()
+		local ok, err = pcall(function() GroupService:PromptJoinAsync(GROUP_ID) end)
+		if not ok then warn("[DeagleGroupPrompt] " .. tostring(err)) return end
+		task.wait(1)
+		if isInGroup() then stopAll() end
+	end)
+end
+
+local function watchMap(map)
+	local d = map:FindFirstChild(SHOW_NAME)
+	if d then addPrompt(d) end
+	-- map qui arrive en morceaux (streaming) : on écoute ses enfants directs seulement
+	table.insert(conns, map.ChildAdded:Connect(function(c)
+		if c.Name == SHOW_NAME then task.defer(addPrompt, c) end
+	end))
+end
+
+task.spawn(function()
+	local live = workspace:WaitForChild("CurrentMap", 60)
+	if not live or done then return end
+	for _, m in ipairs(live:GetChildren()) do watchMap(m) end
+	table.insert(conns, live.ChildAdded:Connect(watchMap))
+end)]=] },
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

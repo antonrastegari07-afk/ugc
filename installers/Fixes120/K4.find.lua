@@ -1,0 +1,3 @@
+	updatePanel()
+	step(dt)
+end

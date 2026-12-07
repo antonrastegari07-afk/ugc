@@ -1,0 +1,2 @@
+	motor.Parent = arm
+end

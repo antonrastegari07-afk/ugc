@@ -1,0 +1,1 @@
+-- 🔄 Un admin donne / retire le VIP → la Scar apparaît ou disparaît tout de
