@@ -1,0 +1,1 @@
+l.TextColor3 = slot.color; l.Size = UDim2.fromScale(1, 1); l.Position = UDim2.fromScale(0, yScale)

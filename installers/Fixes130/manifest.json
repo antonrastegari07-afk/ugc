@@ -1,0 +1,16 @@
+{
+  "id": "Fixes130",
+  "title": "📱 v130 (à installer APRÈS la v129) : munitions — plus de « RELOAD » rouge au-dessus, cadre et chiffres un peu transparents",
+  "version": 1,
+  "marker": "[Fixes130]",
+  "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted22",
+  "bundle": "v130",
+  "baseline": [
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "MobilePvPButtons"], "folder": "Fixes128", "edits": ["B1", "B2", "B7", "B8", "B5", "B3", "B4", "B9", "B6", "BA"] },
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "MobilePvPButtons"], "folder": "Fixes129", "edits": ["C1", "C2", "C4", "C5", "C6", "C7", "C8"] }
+  ],
+  "targets": [
+    { "path": ["StarterPlayer", "StarterPlayerScripts", "MobilePvPButtons"], "class": "LocalScript", "edits": ["F1", "F2", "F3", "F4", "F5", "F6", "F7"] }
+  ],
+  "creates": []
+}

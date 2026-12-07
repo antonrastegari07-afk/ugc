@@ -1,0 +1,1 @@
+hud.BackgroundTransparency = 0.2; hud.BorderSizePixel = 0

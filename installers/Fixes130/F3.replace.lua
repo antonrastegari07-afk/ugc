@@ -1,0 +1,1 @@
+hud.BackgroundTransparency = AMMO_BG_T; hud.BorderSizePixel = 0   -- [Fixes130] (avant : 0.2)
