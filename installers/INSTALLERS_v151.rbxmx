@@ -1,0 +1,654 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v151</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">Fixes151</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🔭 v151 (à installer APRÈS la v150) : lunette OK après la mort, ELIMINATED ne reste plus, glisser depuis un bouton tourne la vue  —  installeur v151
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v151.Fixes151)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v151.Fixes151)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v151.Fixes151)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Fixes151", title = "🔭 v151 (à installer APRÈS la v150) : lunette OK après la mort, ELIMINATED ne reste plus, glisser depuis un bouton tourne la vue",
+	version = 1, marker = "[Fixes151]",
+	targets = {
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- M1
+				find = [=[
+	Extra.holdScope = function()]=],
+				replace = [=[
+	-- [Fixes151] 🔁 MORT / RÉAPPARITION : l'arme de la vie précédente reste parfois en mémoire (perso mort
+	--   gardé par Roblox). Avant, elle continuait d'écouter l'écran et, en se rangeant / en disparaissant,
+	--   effaçait PAR LEUR NOM les boutons (visée !) et la lunette de la NOUVELLE arme → lunette morte.
+	--   Maintenant : à la mort elle se DÉBRANCHE complètement, et une arme qui n'est pas en main ne touche
+	--   plus jamais à ce qui appartient à l'arme tenue.
+	Extra.otherActive = function()
+		local a = WeaponController.ActiveTool
+		if not a or a == tool or not a.Parent then return false end
+		local ch = Players.LocalPlayer.Character
+		if not ch or a.Parent ~= ch then return false end
+		local h = ch:FindFirstChildOfClass("Humanoid")
+		return h ~= nil and h.Health > 0
+	end
+	Extra.detach = function()
+		if Extra.detached then return end
+		Extra.detached = true
+		if WeaponController.ActiveTool == tool then WeaponController.ActiveTool = nil end
+		if FeelConnection then FeelConnection:Disconnect(); FeelConnection = nil end
+		for _, c in ipairs(conns) do c:Disconnect() end; conns = {}
+		if ModeChangedConnection then ModeChangedConnection:Disconnect(); ModeChangedConnection = nil end
+		if DiedConnection then DiedConnection:Disconnect(); DiedConnection = nil end
+		if Extra.GA then pcall(Extra.GA.unequipped) end
+		Extra.aimDragInput, Extra.aimDragLast, Extra.btnLook = nil, nil, nil
+		RightDragInput, RightDragLastPos = nil, nil
+		if WeaponGui then pcall(function() WeaponGui:Destroy() end); WeaponGui = nil end
+		if RecoilTrack then pcall(function() RecoilTrack:Stop() end); RecoilTrack = nil end
+		MyCharacter, MyHumanoid, MyPlayer, MyMouse = nil, nil, nil, nil
+	end
+	-- rangement de NOS objets seulement (quand une autre arme est déjà en main)
+	Extra.ownCleanup = function()
+		pcall(CleanupAllMobileUI)
+		SCOPE.hideUI(false)
+		if ScopeGui then pcall(function() ScopeGui:Destroy() end); ScopeGui, ScopeCanvas, ScopeScale = nil, nil, nil end
+		scopeEls, scopeKey, scopeMaskKey = nil, nil, nil
+		ScopeAlpha = 0
+		if Extra.stopVM then pcall(Extra.stopVM) end   -- (StopViewmodel est défini plus bas)
+	end
+	-- [Fixes151] 👆 doigt posé sur un BOUTON de jeu (saut, recharge, sprint, glissade, vue, visée…) :
+	--   le bouton garde son action ET, si le doigt glisse, la vue tourne (comme le bouton de tir).
+	--   Seulement les boutons du combat (jamais les menus, listes, champs de texte ni le joystick).
+	--   Coupure : CombatSettings.MobileLookFromButtons = false
+	Extra.LOOK_GUIS = { MobileReloadGui = true, MobileAimGui = true, MobileViewGui = true, MobileInspectGui = true,
+		MechanicsGui = true, PvPJumpGui = true, PvPViewGui = true }
+	Extra.lookButton = function(o)
+		if CS.Enabled == false or CS.MobileLookFromButtons == false then return false end
+		if o:FindFirstAncestorWhichIsA("ScrollingFrame") then return false end
+		local sg = o:FindFirstAncestorWhichIsA("ScreenGui")
+		if not sg then return false end
+		if sg.Name == "TouchGui" then return o.Name == "JumpButton" end   -- saut de Roblox (pas le joystick)
+		if sg.Name == "MobileAimGui" and Extra.holdScope() then return false end   -- la lunette a déjà sa glisse
+		return Extra.LOOK_GUIS[sg.Name] == true
+	end
+	Extra.holdScope = function()]=],
+			},
+			{ -- M2
+				find = [=[
+		MyMouse     = mouse]=],
+				replace = [==[
+		MyMouse     = mouse
+		WeaponController.ActiveTool = tool; Extra.detached = false; Extra.stopVM = StopViewmodel   -- [Fixes151]]==],
+			},
+			{ -- M3
+				find = [=[
+		table.insert(conns, Players.LocalPlayer.CharacterRemoving:Connect(function()
+			HardResetVisualState()
+			CleanupAllMobileUI()]=],
+				replace = [=[
+		table.insert(conns, Players.LocalPlayer.CharacterRemoving:Connect(function()
+			HardResetVisualState()
+			CleanupAllMobileUI()
+			Extra.detach()   -- [Fixes151] plus aucune écoute ni aucun effacement venant de l'ancienne vie]=],
+			},
+			{ -- M4
+				find = [=[
+	local function OnUnequipped()]=],
+				replace = [=[
+	local function OnUnequipped()
+		-- [Fixes151] déjà débranchée à la mort → rien à faire ; une AUTRE arme est déjà en main → on ne
+		--   range que NOS objets (jamais la caméra, la visée, les boutons ni le perso de l'arme tenue)
+		if Extra.detached then return end
+		if Extra.otherActive() then Extra.detach(); Extra.ownCleanup() return end
+		if WeaponController.ActiveTool == tool then WeaponController.ActiveTool = nil end]=],
+			},
+			{ -- M5
+				find = [=[
+	tool.Destroying:Connect(function()
+		HardResetVisualState()
+		CleanupAllMobileUI()]=],
+				replace = [=[
+	tool.Destroying:Connect(function()
+		-- [Fixes151] arme d'une vie précédente, ou redonnée par le serveur pendant qu'une autre est en main :
+		--   on ne range que NOS objets (avant : la lunette et les boutons de l'arme tenue étaient effacés)
+		if Extra.detached or Extra.otherActive() then
+			Extra.detach(); Extra.ownCleanup()
+			return
+		end
+		HardResetVisualState()
+		CleanupAllMobileUI()]=],
+			},
+			{ -- M6
+				find = [=[
+		if SavedMouseIconEnabled ~= nil then
+			UserInputService.MouseIconEnabled = SavedMouseIconEnabled; SavedMouseIconEnabled = nil
+		end
+		-- même logique : pas de dé-lock souris en 1re personne (switch d'arme)
+		if (WeaponSharedState.IsThirdPersonLock() or IsMobile)
+			and not (Extra and Extra.otherOwnsCam and Extra.otherOwnsCam()) then]=],
+				replace = [=[
+		-- [Fixes151] une AUTRE arme est en main : on ne range que nos objets (souris, boutons des autres : intacts)
+		local otherOn = Extra and Extra.otherActive and Extra.otherActive() or false
+		if SavedMouseIconEnabled ~= nil then
+			if not otherOn then UserInputService.MouseIconEnabled = SavedMouseIconEnabled end
+			SavedMouseIconEnabled = nil
+		end
+		-- même logique : pas de dé-lock souris en 1re personne (switch d'arme)
+		if not otherOn and (WeaponSharedState.IsThirdPersonLock() or IsMobile)
+			and not (Extra and Extra.otherOwnsCam and Extra.otherOwnsCam()) then]=],
+			},
+			{ -- M7
+				find = [=[
+		if MyPlayer then
+			local pg = MyPlayer:FindFirstChild("PlayerGui")
+			if pg then
+				for _, ch in ipairs(pg:GetChildren()) do
+					if ch.Name=="MobileFireGui"]=],
+				replace = [=[
+		if MyPlayer and not otherOn then   -- [Fixes151]
+			local pg = MyPlayer:FindFirstChild("PlayerGui")
+			if pg then
+				for _, ch in ipairs(pg:GetChildren()) do
+					if ch.Name=="MobileFireGui"]=],
+			},
+			{ -- M8
+				find = [=[
+		RightDragInput=nil; RightDragLastPos=nil
+		if FireTouchInput then WeaponSharedState.ReleaseTouch(FireTouchInput) end]=],
+				replace = [=[
+		RightDragInput=nil; RightDragLastPos=nil
+		if Extra then Extra.btnLook = nil end   -- [Fixes151]
+		if FireTouchInput then WeaponSharedState.ReleaseTouch(FireTouchInput) end]=],
+			},
+			{ -- M9
+				find = [=[
+				if ScopeAlpha > 0.001 and not ScopeGui then CreateScope() end]=],
+				replace = [=[
+				-- [Fixes151] lunette absente OU effacée par un autre script → recréée (avant : plus jamais)
+				if ScopeAlpha > 0.001 and (not ScopeGui or not ScopeGui.Parent) then CreateScope() end]=],
+			},
+			{ -- M10
+				find = [=[
+			if not ScopeGui then CreateScope() end
+			LayoutScope()]=],
+				replace = [=[
+			if not ScopeGui or not ScopeGui.Parent then CreateScope() end   -- [Fixes151]
+			LayoutScope()]=],
+			},
+			{ -- M11
+				find = [=[
+		if ScopeGui then ScopeGui:Destroy(); ScopeGui=nil; ScopeCanvas=nil; ScopeScale=nil end
+		ScopeAlpha = 0]=],
+				replace = [=[
+		if ScopeGui then ScopeGui:Destroy(); ScopeGui=nil; ScopeCanvas=nil; ScopeScale=nil end
+		ScopeAlpha = 0
+		scopeEls, scopeKey, scopeMaskKey = nil, nil, nil                    -- [Fixes151]
+		Extra.aimDragInput, Extra.aimDragLast, Extra.btnLook = nil, nil, nil]=],
+			},
+			{ -- M12
+				find = [=[
+	Extra.refreshMobileAim = function()
+		local b = Extra.mobileAimButton
+		if not b then return end]=],
+				replace = [=[
+	Extra.refreshMobileAim = function()
+		local b = Extra.mobileAimButton
+		if not b then return end
+		-- [Fixes151] bouton effacé de l'extérieur → recréé UNE fois (au calme), seulement si l'arme est en main
+		if not b:IsDescendantOf(game) then
+			Extra.mobileAimButton = nil
+			if not Extra.aimHeal and not Extra.detached and MyCharacter and tool.Parent == MyCharacter then
+				Extra.aimHeal = true
+				task.defer(function()
+					Extra.aimHeal = nil
+					if not Extra.detached and MyCharacter and tool.Parent == MyCharacter then pcall(Extra.createMobileAim) end
+				end)
+			end
+			return
+		end]=],
+			},
+			{ -- M13
+				find = [=[
+			if input.UserInputType ~= Enum.UserInputType.Touch then return end
+			if RightDragInput or FireTouchInput == input then return end
+			local pos = Vector2.new(input.Position.X, input.Position.Y)
+			-- [Combat C7] tout l'écran tourne la vue (côté gauche compris), SAUF le joystick et les boutons
+			local anywhere = CS.Enabled ~= false and CS.MobileLookAnywhere ~= false
+			if not anywhere and pos.X < camera.ViewportSize.X * 0.5 then return end
+			local pg = MyPlayer:FindFirstChild("PlayerGui")
+			if pg then for _, o in ipairs(pg:GetGuiObjectsAtPosition(pos.X, pos.Y)) do
+					if o:IsA("GuiButton") or o:IsA("TextBox") then return end
+					if anywhere and (o.Name:find("Thumbstick") or (o:FindFirstAncestor("TouchGui") and o.Name ~= "TouchControlFrame")) then return end
+				end end]=],
+				replace = [=[
+			if input.UserInputType ~= Enum.UserInputType.Touch then return end
+			if FireTouchInput == input then return end
+			local pos = Vector2.new(input.Position.X, input.Position.Y)
+			-- [Combat C7] tout l'écran tourne la vue (côté gauche compris), SAUF le joystick et les boutons
+			local anywhere = CS.Enabled ~= false and CS.MobileLookAnywhere ~= false
+			local pg = MyPlayer:FindFirstChild("PlayerGui")
+			local btn = nil   -- [Fixes151] bouton de jeu sous le doigt : il pourra tourner la vue en glissant
+			if pg then for _, o in ipairs(pg:GetGuiObjectsAtPosition(pos.X, pos.Y)) do
+					if o:IsA("TextBox") then return end
+					if o:IsA("GuiButton") then
+						if Extra.lookButton(o) then btn = o; break end
+						return
+					end
+					if anywhere and (o.Name:find("Thumbstick") or (o:FindFirstAncestor("TouchGui") and o.Name ~= "TouchControlFrame")) then return end
+				end end
+			if btn then
+				Extra.btnLook = Extra.btnLook or {}
+				Extra.btnLook[input] = { start = pos, last = pos }
+				return
+			end
+			if RightDragInput then return end
+			if not anywhere and pos.X < camera.ViewportSize.X * 0.5 then return end]=],
+			},
+			{ -- M14
+				find = [=[
+				local d = np - Extra.aimDragLast; Extra.aimDragLast = np
+				CameraYaw -= d.X * FireDragSensitivity * hipMult
+				CameraPitch = math.clamp(CameraPitch - d.Y * FireDragSensitivity * hipMult, PitchMin, PitchMax)
+			end]=],
+				replace = [=[
+				local d = np - Extra.aimDragLast; Extra.aimDragLast = np
+				CameraYaw -= d.X * FireDragSensitivity * hipMult
+				CameraPitch = math.clamp(CameraPitch - d.Y * FireDragSensitivity * hipMult, PitchMin, PitchMax)
+			elseif Extra.btnLook and Extra.btnLook[input] then   -- [Fixes151] doigt parti d'un bouton de jeu
+				local L = Extra.btnLook[input]
+				local np = Vector2.new(input.Position.X, input.Position.Y)
+				if not L.on then
+					-- simple appui (petit tremblement du doigt) : la vue ne bouge pas
+					if (np - L.start).Magnitude < 12 then return end
+					L.on = true; L.last = np   -- la vue part d'ici : aucun saut
+					return
+				end
+				local d = np - L.last; L.last = np
+				if RightDragInput then return end   -- un autre doigt tourne déjà la vue : pas de double rotation
+				CameraYaw -= d.X * FireDragSensitivity * hipMult
+				CameraPitch = math.clamp(CameraPitch - d.Y * FireDragSensitivity * hipMult, PitchMin, PitchMax)
+			end]=],
+			},
+			{ -- M15
+				find = [=[
+			if input == RightDragInput then RightDragInput=nil; RightDragLastPos=nil end
+			if input == FireTouchInput then]=],
+				replace = [=[
+			if input == RightDragInput then RightDragInput=nil; RightDragLastPos=nil end
+			if Extra.btnLook then Extra.btnLook[input] = nil end   -- [Fixes151]
+			if input == FireTouchInput then]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "KillConfirm" }, class = "LocalScript", edits = {
+			{ -- KC1
+				find = [=[
+WC.OnKill = function(isMulti)
+	if isMulti then hide(0.06) return end   -- DOUBLE KILL prend la place
+	if K.OnlyInArena ~= false and player:GetAttribute("InArena") ~= true then return end
+	show()
+end]=],
+				replace = [=[
+-- [Fixes151] le kill est annoncé par le script de l'ARME. Avant, « show » tournait dans ce script-là : si
+--   on mourait pendant que le texte était affiché, l'arme disparaissait avec son minuteur « effacer »
+--   → ELIMINATED restait à l'écran pour toujours. Maintenant tout tourne ICI (événement local), et la
+--   réapparition efface le texte par sécurité. 0 boucle.
+local killEvent = Instance.new("BindableEvent")
+killEvent.Event:Connect(function(isMulti)
+	if isMulti then hide(0.06) return end   -- DOUBLE KILL prend la place
+	if K.OnlyInArena ~= false and player:GetAttribute("InArena") ~= true then return end
+	show()
+end)
+WC.OnKill = function(isMulti) killEvent:Fire(isMulti) end
+player.CharacterAdded:Connect(function() hide(0.15) end)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>
