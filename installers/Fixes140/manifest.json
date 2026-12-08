@@ -1,0 +1,94 @@
+{
+ "id": "Fixes140",
+ "title": "📱 v140 (à installer APRÈS la v139) : What's New pleine hauteur sur mobile, comme Settings",
+ "version": 1,
+ "marker": "[Fixes140]",
+ "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted22",
+ "bundle": "v140",
+ "baseline": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "EVENT INFO"
+   ],
+   "folder": "Fixes128",
+   "edits": [
+    "N1",
+    "N2",
+    "N3",
+    "N4",
+    "N5",
+    "N6",
+    "N7",
+    "N8",
+    "N9",
+    "NA",
+    "NB"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "EVENT INFO"
+   ],
+   "folder": "Fixes134",
+   "edits": [
+    "K1",
+    "K2",
+    "K3",
+    "K4",
+    "K5",
+    "K6",
+    "K7",
+    "K8",
+    "K9",
+    "KA",
+    "KB",
+    "KC",
+    "KD",
+    "KE",
+    "KF",
+    "KG",
+    "KH",
+    "KI",
+    "KJ",
+    "KK",
+    "KL",
+    "KM",
+    "KN"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "EVENT INFO"
+   ],
+   "folder": "Fixes135",
+   "edits": [
+    "Q1",
+    "Q2",
+    "Q3",
+    "Q4",
+    "Q5",
+    "Q6"
+   ]
+  }
+ ],
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "EVENT INFO"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "U8"
+   ]
+  }
+ ],
+ "creates": []
+}
