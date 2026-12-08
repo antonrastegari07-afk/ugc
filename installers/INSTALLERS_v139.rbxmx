@@ -1,0 +1,671 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v139</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">Fixes139</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	👤 v139 (à installer APRÈS la v138) : 1re personne sans arme / avec la faux sans tête visible, Settings mobile pleine hauteur + liste plus grande, mode AFK qui économise vraiment  —  installeur v139
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v139.Fixes139)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v139.Fixes139)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v139.Fixes139)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Fixes139", title = "👤 v139 (à installer APRÈS la v138) : 1re personne sans arme / avec la faux sans tête visible, Settings mobile pleine hauteur + liste plus grande, mode AFK qui économise vraiment",
+	version = 1, marker = "[Fixes139]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "ArenaViewKeeper" }, class = "LocalScript", edits = {
+			{ -- U1
+				find = [=[
+local function setHidden(char, on)
+	if on then
+		for _, d in ipairs(char:GetDescendants()) do
+			if (d:IsA("BasePart") or d:IsA("Decal")) and hiddenParts[d] == nil then
+				hiddenParts[d] = d.LocalTransparencyModifier
+				d.LocalTransparencyModifier = 1
+			end
+		end
+	else
+		for d, v in pairs(hiddenParts) do
+			if d.Parent then d.LocalTransparencyModifier = v end
+		end
+		table.clear(hiddenParts)
+	end
+end]=],
+				replace = [=[
+-- [Fixes139] 👤 1re PERSONNE SANS ARME (et avec la FAUX, qui n'est pas une arme du WeaponSystem,
+--   donc c'est ce script qui tient la caméra) : on voyait l'intérieur de la tête et les accessoires.
+--   Avant, chaque pièce n'était cachée qu'UNE fois. Quand la caméra de Roblox la remettait visible
+--   (accessoires qui arrivent au respawn, outil mis en main…), elle le restait.
+--   Maintenant : liste gardée à jour (DescendantAdded, plus de GetDescendants à chaque image) et on
+--   RE-CACHE à chaque image, JUSTE APRÈS la caméra de Roblox (seulement ce qui a été réaffiché).
+--   L'outil en main (la faux) n'est PAS caché : il reste visible devant toi.
+--   La boucle n'existe que pendant la 1re personne (branchée / débranchée automatiquement).
+local HIDE_BIND = "ArenaViewKeeperHide"
+local hideOn, hideChar, hideConn = false, nil, nil
+local function hideable(d)
+	return (d:IsA("BasePart") or d:IsA("Decal")) and d:FindFirstAncestorWhichIsA("Tool") == nil
+end
+local function hideFrame()
+	local char = hideChar
+	if not char then return end
+	for d, v in pairs(hiddenParts) do
+		if d.Parent == nil then
+			hiddenParts[d] = nil
+		elseif not d:IsDescendantOf(char) or d:FindFirstAncestorWhichIsA("Tool") then
+			d.LocalTransparencyModifier = v     -- sorti du perso (ou devenu un outil) : on le rend
+			hiddenParts[d] = nil
+		elseif d.LocalTransparencyModifier ~= 1 then
+			d.LocalTransparencyModifier = 1
+		end
+	end
+end
+local function setHidden(char, on)
+	if on and char then
+		if hideChar ~= char then
+			for d, v in pairs(hiddenParts) do
+				if d.Parent then d.LocalTransparencyModifier = v end
+			end
+			table.clear(hiddenParts)
+			if hideConn then hideConn:Disconnect() end
+			hideChar = char
+			for _, d in ipairs(char:GetDescendants()) do
+				if hideable(d) then hiddenParts[d] = d.LocalTransparencyModifier end
+			end
+			hideConn = char.DescendantAdded:Connect(function(d)
+				if hideable(d) and hiddenParts[d] == nil then hiddenParts[d] = d.LocalTransparencyModifier end
+			end)
+		end
+		if not hideOn then
+			hideOn = true
+			RunService:BindToRenderStep(HIDE_BIND, Enum.RenderPriority.Camera.Value + 5, hideFrame)
+		end
+		hideFrame()
+	elseif not on then
+		if hideOn then
+			hideOn = false
+			RunService:UnbindFromRenderStep(HIDE_BIND)
+		end
+		if hideConn then hideConn:Disconnect(); hideConn = nil end
+		hideChar = nil
+		for d, v in pairs(hiddenParts) do
+			if d.Parent then d.LocalTransparencyModifier = v end
+		end
+		table.clear(hiddenParts)
+	end
+end]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SettingsUI" }, class = "LocalScript", edits = {
+			{ -- U2
+				find = [=[
+local TOP = nil
+local function insetY() return math.max(GuiService:GetGuiInset().Y, 36) end
+local function topY() return TOP or insetY() end
+-- Centré dans la zone sous la barre Roblox
+local function openPos(opened)
+	return UDim2.new(0.5, 0, opened and 0.5 or 0.56, topY() / 2)
+end
+local function fit()
+	local vp = gui.AbsoluteSize
+	if vp.X < 2 or vp.Y < 2 then return end
+	if not (IS_TOUCH or vp.Y < 560) then   -- [Fixes137] + petit écran (téléphone simulé dans Studio)
+		TOP = nil
+		uiScale.Scale = math.clamp(math.min((vp.Y - topY() - 20) / D.H, vp.X * C.MaxScreenWidth / D.W,
+			C.MaxScale or 1.1), 0.35, 1.3)
+	else
+		local function scaleFor(top)
+			return math.clamp(math.min((vp.Y - top - 12) / D.H, vp.X * C.MaxScreenWidth / D.W, C.MaxScale or 1.1), 0.35, 1.3)
+		end
+		-- [Fixes137] TOUT EN HAUT (6 px du bord). On reste sous la barre Roblox SEULEMENT si le panneau
+		--   toucherait ses boutons (coin haut-gauche). Avant, la vérification refusait presque toujours.
+		local top = 6
+		local leftUsed = insetY() * 2.6 + 12   -- menu + chat Roblox (estimation si Roblox ne dit rien)
+		local ok, bar = pcall(function() return GuiService.TopbarInset end)
+		if ok and typeof(bar) == "Rect" and bar.Min.X > 0 then leftUsed = bar.Min.X end
+		if vp.X / 2 - D.W * scaleFor(top) / 2 < leftUsed + 6 then top = insetY() end
+		TOP = top
+		local s = scaleFor(top)
+		uiScale.Scale = s
+		local h = math.clamp((vp.Y - top - 12) / s, D.H, D.H * 1.6)
+		root.Size = UDim2.fromOffset(D.W, math.floor(h))
+	end
+	if panelOpen then root.Position = openPos(true) end
+end]=],
+				replace = [=[
+local TOP = nil
+local applyCompact, COMPACT = nil, false   -- [Fixes139] en-tête / bas plus petits sur mobile (défini plus bas)
+local function insetY() return math.max(GuiService:GetGuiInset().Y, 36) end
+local function topY() return TOP or insetY() end
+-- Centré dans la zone sous la barre Roblox (mobile : centré sur tout l'écran, TOP = 0)
+local function openPos(opened)
+	return UDim2.new(0.5, 0, opened and 0.5 or 0.56, topY() / 2)
+end
+local function fit()
+	local vp = gui.AbsoluteSize
+	if vp.X < 2 or vp.Y < 2 then return end
+	local compact = IS_TOUCH or vp.Y < 560   -- [Fixes137] + petit écran (téléphone simulé dans Studio)
+	if not compact then
+		TOP = nil
+		uiScale.Scale = math.clamp(math.min((vp.Y - topY() - 20) / D.H, vp.X * C.MaxScreenWidth / D.W,
+			C.MaxScale or 1.1), 0.35, 1.3)
+		root.Size = UDim2.fromOffset(D.W, D.H)   -- [Fixes139] taille d'origine (grand écran)
+	else
+		-- [Fixes139] 📱 COMME LE PANNEAU STREAK : toute la hauteur de l'écran (12 px en haut et en bas),
+		--   centré. La LARGEUR ne grandit PAS avec la hauteur : elle reste limitée pour ne pas passer sur
+		--   les boutons noirs de Roblox (en haut à gauche). Toute la place en plus rallonge la liste.
+		local M = 12
+		local leftUsed = insetY() * 2.6 + 12   -- menu + chat Roblox (estimation si Roblox ne dit rien)
+		local ok, bar = pcall(function() return GuiService.TopbarInset end)
+		if ok and typeof(bar) == "Rect" and bar.Min.X > 0 then leftUsed = bar.Min.X end
+		local maxW = vp.X * C.MaxScreenWidth / D.W
+		local sBefore = math.min((vp.Y - insetY() - 12) / D.H, maxW, C.MaxScale or 1.1)   -- largeur d'avant
+		local sClear = (vp.X / 2 - leftUsed - 8) * 2 / D.W                                 -- sans toucher les boutons
+		local s = math.min((vp.Y - 2 * M) / D.H, maxW, C.MaxScale or 1.1, math.max(sClear, sBefore * 0.9))
+		s = math.clamp(s, 0.35, 1.3)
+		TOP = 0
+		uiScale.Scale = s
+		local h = math.clamp((vp.Y - 2 * M) / s, D.H * 0.5, D.H * 2.2)
+		root.Size = UDim2.fromOffset(D.W, math.floor(h))
+	end
+	if COMPACT ~= compact then
+		COMPACT = compact
+		if applyCompact then applyCompact(compact) end
+	end
+	if panelOpen then root.Position = openPos(true) end
+end]=],
+			},
+			{ -- U3
+				find = [=[
+title(root, { Text = "SETTINGS", TextSize = 26, Position = UDim2.fromOffset(18, 6), Size = UDim2.new(1, -90, 0, 46) })]=],
+				replace = [=[
+local titleLbl = title(root, { Text = "SETTINGS", TextSize = 26, Position = UDim2.fromOffset(18, 6), Size = UDim2.new(1, -90, 0, 46) })   -- [Fixes139] gardé pour le mode compact]=],
+			},
+			{ -- U4
+				find = [=[
+local function layout()
+	local inSub = sub.Visible
+	local bottomH = inSub and 0 or 64
+	local saveH = saveBar.Visible and 64 or 0
+	bottomRow.Visible = not inSub
+	tabsRow.Visible = not inSub
+	list.Visible = not inSub
+	saveBar.Position = UDim2.new(0, 14, 1, -(12 + bottomH))
+	list.Size = UDim2.new(1, -28, 1, -(LIST_Y + 12 + bottomH + saveH))
+	cover.Size = list.Size
+	cover.Visible = (not loaded) and not inSub
+	sub.Size = UDim2.new(1, 0, 1, -(58 + saveH))
+end
+layout()]=],
+				replace = [=[
+local FOOT_H, SAVE_H, BOT_M = 64, 64, 12   -- [Fixes139] hauteurs du bas (plus petites en mode compact)
+local function layout()
+	local inSub = sub.Visible
+	local bottomH = inSub and 0 or FOOT_H
+	local saveH = saveBar.Visible and SAVE_H or 0
+	bottomRow.Visible = not inSub
+	tabsRow.Visible = not inSub
+	list.Visible = not inSub
+	saveBar.Position = UDim2.new(0, 14, 1, -(BOT_M + bottomH))
+	list.Size = UDim2.new(1, -28, 1, -(LIST_Y + BOT_M + bottomH + saveH))
+	cover.Size = list.Size
+	cover.Visible = (not loaded) and not inSub
+	sub.Size = UDim2.new(1, 0, 1, -(58 + saveH))
+end
+layout()
+
+-- [Fixes139] 📱 MOBILE SEULEMENT : on voit PLUS de la liste. Titre, bouton X et onglets plus petits
+--   en haut (la liste commence 30 px plus haut), boutons PROFILE / FEEDBACK et SAVE / CANCEL moins
+--   hauts en bas. PC / console : exactement comme avant.
+do
+	local function lblOf(b) return b and b:FindFirstChildOfClass("TextLabel") end
+	applyCompact = function(on)
+		titleLbl.TextSize = on and 22 or 26
+		titleLbl.Position = on and UDim2.fromOffset(16, 3) or UDim2.fromOffset(18, 6)
+		titleLbl.Size = on and UDim2.new(1, -80, 0, 36) or UDim2.new(1, -90, 0, 46)
+		local cs = closeBtn.Parent
+		cs.Size = on and UDim2.fromOffset(38, 36) or UDim2.fromOffset(44, 46)
+		cs.Position = on and UDim2.new(1, -10, 0, 4) or UDim2.new(1, -12, 0, 8)
+		local cl = lblOf(closeBtn)
+		if cl then cl.TextSize = on and 18 or 22 end
+		tabsRow.Position = on and UDim2.fromOffset(14, 44) or UDim2.fromOffset(14, 60)
+		tabsRow.Size = on and UDim2.new(1, -28, 0, 38) or UDim2.new(1, -28, 0, 48)
+		for _, t in pairs(tabs) do
+			local slot = t.btn.Parent
+			if slot then slot.Size = UDim2.new(1, 0, 0, on and 36 or 46) end
+		end
+		LIST_Y = on and 86 or 114
+		list.Position = UDim2.fromOffset(14, LIST_Y)
+		cover.Position = list.Position
+		FOOT_H, SAVE_H, BOT_M = on and 48 or 64, on and 48 or 64, on and 8 or 12
+		bottomRow.Size = UDim2.new(1, -28, 0, on and 40 or 54)
+		bottomRow.Position = UDim2.new(0, 14, 1, -BOT_M)
+		saveBar.Size = UDim2.new(1, -28, 0, on and 40 or 54)
+		for _, b in ipairs({ statsBtn, feedbackBtn, saveBtn, cancelBtn }) do
+			local l = lblOf(b)
+			if l then l.TextSize = on and 16 or 18 end
+		end
+		layout()
+		task.defer(updateSpacer)
+	end
+	if COMPACT then applyCompact(true) end
+end]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "AFKPowerSaver" }, class = "LocalScript", edits = {
+			{ -- U5
+				find = [=[
+local lastTick = 0
+local function enterStage2()]=],
+				replace = [=[
+-- [Fixes139] 🔋 VRAIE ÉCONOMIE : le monde 3D était DÉJÀ coupé (Set3dRenderingEnabled), mais TOUTES les
+--   autres interfaces du jeu (HUD, boutons, inventaire, chat et liste des joueurs de Roblox…) étaient
+--   encore dessinées et animées DERRIÈRE l'écran AFK, à chaque image. Elles sont maintenant ÉTEINTES
+--   pendant l'AFK, puis remises EXACTEMENT comme avant au réveil. Si le jeu allume une interface
+--   pendant l'AFK, c'est retenu : elle sera allumée au réveil.
+local KEEP_GUIS = { AFKPowerSaverScreen = true, TouchGui = true }
+local held, heldConns, coreOff = {}, {}, {}
+local CORE_TYPES = { Enum.CoreGuiType.Chat, Enum.CoreGuiType.PlayerList, Enum.CoreGuiType.EmotesMenu }
+local StarterGui = game:GetService("StarterGui")
+local function holdGuis(pg)
+	if not pg then return end
+	for _, g in ipairs(pg:GetChildren()) do
+		if g:IsA("ScreenGui") and g ~= gui and not KEEP_GUIS[g.Name] and held[g] == nil and not hiddenGuis[g] then
+			held[g] = g.Enabled
+			if g.Enabled then g.Enabled = false end
+			table.insert(heldConns, g:GetPropertyChangedSignal("Enabled"):Connect(function()
+				if held[g] ~= nil and g.Enabled then
+					held[g] = true          -- le jeu veut l'afficher : ce sera fait au réveil
+					g.Enabled = false
+				end
+			end))
+		end
+	end
+	for _, t in ipairs(CORE_TYPES) do
+		local ok, on = pcall(StarterGui.GetCoreGuiEnabled, StarterGui, t)
+		if ok and on and pcall(StarterGui.SetCoreGuiEnabled, StarterGui, t, false) then coreOff[t] = true end
+	end
+end
+local function releaseGuis()
+	for _, c in ipairs(heldConns) do c:Disconnect() end
+	heldConns = {}
+	for g, was in pairs(held) do
+		if g.Parent and g.Enabled ~= was then g.Enabled = was end
+	end
+	held = {}
+	for t in pairs(coreOff) do pcall(StarterGui.SetCoreGuiEnabled, StarterGui, t, true) end
+	coreOff = {}
+end
+
+local lastTick = 0
+local function enterStage2()]=],
+			},
+			{ -- U6
+				find = [=[
+	if fx and fx:IsA("ScreenGui") and fx.Enabled then fx.Enabled = false ; hiddenGuis[fx] = true end
+	rememberAfk(true)]=],
+				replace = [=[
+	if fx and fx:IsA("ScreenGui") and fx.Enabled then fx.Enabled = false ; hiddenGuis[fx] = true end
+	holdGuis(pg)   -- [Fixes139] toutes les autres interfaces éteintes pendant l'AFK
+	rememberAfk(true)]=],
+			},
+			{ -- U7
+				find = [=[
+	for g in pairs(hiddenGuis) do if g.Parent then g.Enabled = true end end
+	hiddenGuis = {}]=],
+				replace = [=[
+	for g in pairs(hiddenGuis) do if g.Parent then g.Enabled = true end end
+	hiddenGuis = {}
+	releaseGuis()   -- [Fixes139] interfaces remises exactement comme avant]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

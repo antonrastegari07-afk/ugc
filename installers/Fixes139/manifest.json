@@ -1,0 +1,84 @@
+{
+ "id": "Fixes139",
+ "title": "👤 v139 (à installer APRÈS la v138) : 1re personne sans arme / avec la faux sans tête visible, Settings mobile pleine hauteur + liste plus grande, mode AFK qui économise vraiment",
+ "version": 1,
+ "marker": "[Fixes139]",
+ "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted22",
+ "bundle": "v139",
+ "baseline": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "SettingsUI"
+   ],
+   "folder": "Fixes132",
+   "edits": [
+    "H2"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "SettingsUI"
+   ],
+   "folder": "Fixes136",
+   "edits": [
+    "YE"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "SettingsUI"
+   ],
+   "folder": "Fixes137",
+   "edits": [
+    "ZF",
+    "ZG"
+   ]
+  }
+ ],
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ArenaViewKeeper"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "U1"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "SettingsUI"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "U2",
+    "U3",
+    "U4"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "AFKPowerSaver"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "U5",
+    "U6",
+    "U7"
+   ]
+  }
+ ],
+ "creates": []
+}
