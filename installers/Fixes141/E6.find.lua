@@ -1,0 +1,1 @@
+		autoEquip(char, hum)

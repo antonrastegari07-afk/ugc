@@ -1,0 +1,43 @@
+{
+ "id": "Fixes141",
+ "title": "🔫 v141 (à installer APRÈS la v140) : en arrivant en PvP, ta dernière arme est en main (sinon la 1re de l'inventaire)",
+ "version": 1,
+ "marker": "[Fixes141]",
+ "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted22",
+ "bundle": "v141",
+ "baseline": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "PvPRespawnHelper"
+   ],
+   "folder": "Fixes137",
+   "edits": [
+    "ZE",
+    "ZH"
+   ]
+  }
+ ],
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "PvPRespawnHelper"
+   ],
+   "class": "LocalScript",
+   "testsource": "Fixes136/PvPRespawnHelper.client.lua",
+   "edits": [
+    "E1",
+    "E2",
+    "E3",
+    "E4",
+    "E5",
+    "E6",
+    "E7"
+   ]
+  }
+ ],
+ "creates": []
+}
