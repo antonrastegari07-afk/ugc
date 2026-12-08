@@ -1,0 +1,103 @@
+{
+ "id": "Fixes144",
+ "title": "🔭 v144 (à installer APRÈS la v143) : la lunette s'affiche enfin + glisser le doigt sur le bouton de visée pour viser",
+ "version": 1,
+ "marker": "[Fixes144]",
+ "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted22",
+ "bundle": "v144",
+ "baseline": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes128",
+   "edits": [
+    "A1"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes129",
+   "edits": [
+    "R1"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes135",
+   "edits": [
+    "Q8"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes137",
+   "edits": [
+    "ZC"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes138",
+   "edits": [
+    "V1"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes143",
+   "edits": [
+    "S1",
+    "S2",
+    "S3",
+    "S4",
+    "S5",
+    "S6",
+    "S7",
+    "S8",
+    "S9"
+   ]
+  }
+ ],
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L5",
+    "L6"
+   ]
+  }
+ ],
+ "creates": []
+}
