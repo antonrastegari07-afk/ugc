@@ -1,0 +1,126 @@
+{
+ "id": "Fixes145",
+ "title": "🔭 v145 (à installer APRÈS la v144) : lunette propre (seulement les boutons), cercle fixe, tir exact sur la croix, marche en 1re / 3e personne lock / 3e personne libre",
+ "version": 1,
+ "marker": "[Fixes145]",
+ "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted22",
+ "bundle": "v145",
+ "baseline": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes128",
+   "edits": [
+    "A1"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes129",
+   "edits": [
+    "R1"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes135",
+   "edits": [
+    "Q8"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes137",
+   "edits": [
+    "ZC"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes138",
+   "edits": [
+    "V1"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes143",
+   "edits": [
+    "S1",
+    "S2",
+    "S3",
+    "S4",
+    "S5",
+    "S6",
+    "S7",
+    "S8",
+    "S9"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "folder": "Fixes144",
+   "edits": [
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L5",
+    "L6"
+   ]
+  }
+ ],
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "P1",
+    "P2",
+    "P3",
+    "P4",
+    "P5",
+    "P6",
+    "P7",
+    "P8",
+    "P9",
+    "P10",
+    "P11",
+    "P12",
+    "P13"
+   ]
+  }
+ ],
+ "creates": []
+}
