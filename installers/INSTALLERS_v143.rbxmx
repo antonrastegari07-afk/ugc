@@ -1,0 +1,692 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v143</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">Fixes143</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🔭 v143 (à installer APRÈS la v142) : lunette du sniper refaite (plein écran, nette sur mobile, plus belle, aussi en visée épaule) + mobile : maintenir = viser, relâcher = tir (sniper / Barrett)  —  installeur v143
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v143.Fixes143)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v143.Fixes143)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v143.Fixes143)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Fixes143", title = "🔭 v143 (à installer APRÈS la v142) : lunette du sniper refaite (plein écran, nette sur mobile, plus belle, aussi en visée épaule) + mobile : maintenir = viser, relâcher = tir (sniper / Barrett)",
+	version = 1, marker = "[Fixes143]",
+	targets = {
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- S1
+				find = [=[
+	local function CreateScope()
+		if not cfg.ADS.Scope or not MyPlayer then return end
+		local pg = MyPlayer:FindFirstChild("PlayerGui"); if not pg then return end
+		if ScopeGui then ScopeGui:Destroy() end
+		local sg = Instance.new("ScreenGui"); sg.Name="ScopeGui"; sg.ResetOnSpawn=false
+		sg.IgnoreGuiInset=true; sg.DisplayOrder=7; sg.Enabled=false
+		sg.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+		sg.SafeAreaCompatibility = Enum.SafeAreaCompatibility.None; sg.Parent=pg
+		local cg = Instance.new("CanvasGroup"); cg.Name="Canvas"; cg.Size=UDim2.new(1,0,1,0)
+		cg.BackgroundTransparency=1; cg.GroupTransparency=1; cg.Parent=sg
+		ScopeScale = Instance.new("UIScale"); ScopeScale.Scale = 1.12; ScopeScale.Parent = cg
+		-- bandes noires (letterbox) → fenêtre carrée centrée
+		local function bar(name) local f=Instance.new("Frame"); f.Name=name
+			f.BackgroundColor3=cfg.ADS.ScopeTint; f.BorderSizePixel=0; f.Parent=cg; return f end
+		bar("Top"); bar("Bottom"); bar("Left"); bar("Right")
+		-- lentille : cercle transparent + gros contour noir (= bord de lunette,
+		-- recouvre les coins de la fenêtre carrée → rendu rond propre, sans asset)
+		local lens=Instance.new("Frame"); lens.Name="Lens"; lens.AnchorPoint=Vector2.new(0.5,0.5)
+		lens.Position=UDim2.new(0.5,0,0.5,0); lens.BackgroundTransparency=1; lens.Parent=cg
+		local lc=Instance.new("UICorner"); lc.CornerRadius=UDim.new(1,0); lc.Parent=lens
+		local ring=Instance.new("UIStroke"); ring.Name="Ring"; ring.Color=cfg.ADS.ScopeTint
+		ring.ApplyStrokeMode=Enum.ApplyStrokeMode.Border; ring.Parent=lens
+		local rim=Instance.new("Frame"); rim.Name="Rim"; rim.AnchorPoint=Vector2.new(0.5,0.5)
+		rim.Position=UDim2.new(0.5,0,0.5,0); rim.BackgroundTransparency=1; rim.Parent=cg
+		local rimc=Instance.new("UICorner"); rimc.CornerRadius=UDim.new(1,0); rimc.Parent=rim
+		local rims=Instance.new("UIStroke"); rims.Color=Color3.fromRGB(15,15,15); rims.Thickness=3; rims.Parent=rim
+		-- réticule
+		local function xhair(name,sx,sy) local f=Instance.new("Frame"); f.Name=name
+			f.AnchorPoint=Vector2.new(0.5,0.5); f.Position=UDim2.new(0.5,0,0.5,0)
+			f.Size=UDim2.new(0,sx,0,sy); f.BackgroundColor3=Color3.fromRGB(10,10,10)
+			f.BorderSizePixel=0; f.Parent=cg; return f end
+		xhair("XV",2,4000); xhair("XH",4000,2)
+		local dot=xhair("XDot",6,6); local dc=Instance.new("UICorner"); dc.CornerRadius=UDim.new(1,0); dc.Parent=dot
+		ScopeGui, ScopeCanvas = sg, cg
+	end
+	local function LayoutScope()
+		if not ScopeGui then return end
+		local vp = camera.ViewportSize
+		local D = math.min(vp.X, vp.Y) * 0.86
+		local centre = CursorPosLocal()
+		local cx, cy = centre.X, centre.Y
+		local left, top = cx - D/2, cy - D/2
+		local right, bottom = cx + D/2, cy + D/2
+		local cg = ScopeCanvas
+		local function set(n, sx, sy, px, py)
+			local f=cg:FindFirstChild(n); if f then f.Size=UDim2.fromOffset(sx,sy); f.Position=UDim2.fromOffset(px,py) end
+		end
+		set("Top", vp.X, math.max(0, math.ceil(top)), 0, 0)
+		set("Bottom", vp.X, math.max(0, math.ceil(vp.Y - bottom)), 0, math.floor(bottom))
+		set("Left", math.max(0, math.ceil(left)), math.ceil(D), 0, math.floor(top))
+		set("Right", math.max(0, math.ceil(vp.X - right)), math.ceil(D), math.floor(right), math.floor(top))
+		for _, name in ipairs({"Lens", "Rim", "XV", "XH", "XDot"}) do
+			local part = cg:FindFirstChild(name)
+			if part then part.Position = UDim2.fromOffset(cx, cy) end
+		end
+		local lens=cg:FindFirstChild("Lens")
+		if lens then lens.Size=UDim2.fromOffset(D, D)
+			local ring=lens:FindFirstChild("Ring"); if ring then ring.Thickness = D * 0.25 end
+		end
+		local rim=cg:FindFirstChild("Rim"); if rim then rim.Size=UDim2.fromOffset(D, D) end
+	end]=],
+				replace = [=[
+	-- [Fixes143] 🔭 LUNETTE REFAITE, look de VRAIE lunette de sniper (toutes les armes à lunette) :
+	--   • le NOIR couvre TOUT l'écran, encoches et bords compris (avant : seulement la zone « sûre » de
+	--     l'appareil → bords de jeu visibles, et la lentille un peu décalée) ;
+	--   • plus de CanvasGroup (dessiné dans une texture : flou ou raté sur beaucoup de téléphones) ;
+	--   • réticule DUPLEX comme une vraie lunette de chasse / tactique : poteaux épais aux bords, fils très
+	--     fins au centre, petits repères de chute sous le centre et sur l'horizontale. Pas de point lumineux ;
+	--   • bord du tube : vignettage doux et progressif (pas de cercle « dessiné ») ;
+	--   • OMBRE DU TUBE : quand tu tournes vite, le cercle traîne un tout petit peu puis se recentre (comme
+	--     l'œil derrière une vraie lunette). Le réticule, lui, reste TOUJOURS sur l'axe du tir ;
+	--   • entrée : le noir arrive tout de suite et le cercle s'ouvre (l'œil arrive sur la lunette).
+	--   Perf : de simples cadres, réécrits seulement quand quelque chose change (rien à l'arrêt).
+	local SCOPE = {
+		Size   = 0.94,                       -- diamètre du cercle (part du petit côté de l'écran)
+		Lines  = Color3.fromRGB(4, 4, 4),    -- réticule
+		Glass  = Color3.fromRGB(150, 175, 190),
+		GlassT = 0.965,                      -- teinte du verre presque invisible (1 = aucune)
+		Shadow = 4.0,                        -- ombre du tube : force (0 = désactivée)
+		ShadowMax = 0.05,                    -- décalage max (part du diamètre)
+	}
+	local scopeEls, scopeKey, scopeMaskKey = nil, nil, nil
+	local function CreateScope()
+		if not cfg.ADS.Scope or not MyPlayer then return end
+		local pg = MyPlayer:FindFirstChild("PlayerGui"); if not pg then return end
+		if ScopeGui then ScopeGui:Destroy() end
+		local sg = Instance.new("ScreenGui"); sg.Name = "ScopeGui"; sg.ResetOnSpawn = false
+		sg.IgnoreGuiInset = true; sg.DisplayOrder = 7; sg.Enabled = false
+		sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+		pcall(function() sg.ScreenInsets = Enum.ScreenInsets.None end)   -- TOUT l'écran (encoches comprises)
+		local root = Instance.new("Frame"); root.Name = "Canvas"; root.BackgroundTransparency = 1
+		root.Size = UDim2.fromScale(1, 1); root.Parent = sg
+		local black = cfg.ADS.ScopeTint or Color3.new(0, 0, 0)
+		local e = { mask = {}, ret = {}, off = Vector2.zero }
+		local function frame(name, color, z)
+			local f = Instance.new("Frame"); f.Name = name; f.BorderSizePixel = 0
+			f.BackgroundColor3 = color; f.BackgroundTransparency = 1; f.ZIndex = z
+			f.AnchorPoint = Vector2.new(0.5, 0.5); f.Parent = root
+			return f
+		end
+		local function round(f) local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = f; return f end
+		local function stroke(f, base)
+			local s = Instance.new("UIStroke"); s.Color = black; s.Transparency = 1
+			s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border; s.Parent = f
+			return s
+		end
+		-- masque (suit l'ombre du tube)
+		e.bars = {}
+		for _, n in ipairs({ "Top", "Bottom", "Left", "Right" }) do
+			local b = frame(n, black, 1); b.AnchorPoint = Vector2.zero; e.bars[n] = b
+		end
+		e.glass = round(frame("Glass", SCOPE.Glass, 1))
+		e.lens = round(frame("Lens", black, 2)); e.lensS = stroke(e.lens)
+		-- vignettage : 9 anneaux, du plus sombre (bord) au plus léger (vers le centre)
+		e.vig = {}
+		for i = 1, 9 do
+			local r = round(frame("Vignette" .. i, black, 3))
+			e.vig[i] = { r, stroke(r), 0.18 + (i - 1) / 8 * 0.80 }   -- opacité : 0.82 au bord → 0.02
+		end
+		-- réticule (fixe, sur l'axe du tir)
+		e.thin = { H = frame("ThinH", SCOPE.Lines, 5), V = frame("ThinV", SCOPE.Lines, 5) }
+		e.post = {}
+		for _, n in ipairs({ "L", "R", "U", "D" }) do e.post[n] = frame("Post" .. n, SCOPE.Lines, 5) end
+		e.ticks = {}
+		for i = 1, 4 do e.ticks[#e.ticks + 1] = { frame("Drop" .. i, SCOPE.Lines, 5), "drop", i } end
+		for i = 1, 3 do
+			e.ticks[#e.ticks + 1] = { frame("WindL" .. i, SCOPE.Lines, 5), "wind", -i }
+			e.ticks[#e.ticks + 1] = { frame("WindR" .. i, SCOPE.Lines, 5), "wind", i }
+		end
+		scopeEls, scopeKey, scopeMaskKey = e, nil, nil
+		ScopeGui, ScopeCanvas, ScopeScale = sg, root, nil
+	end
+	local function LayoutScope(dt)
+		local e = scopeEls
+		if not ScopeGui or not e then return end
+		local vp = ScopeGui.AbsoluteSize
+		if vp.X < 2 or vp.Y < 2 then vp = camera.ViewportSize end
+		local c = CursorPosLocal()          -- en visée : le vrai axe du tir
+		local a = math.clamp(ScopeAlpha, 0, 1)
+		local cx, cy = math.floor(c.X + 0.5), math.floor(c.Y + 0.5)
+		local Dfull = math.floor(math.min(vp.X, vp.Y) * SCOPE.Size / 2) * 2
+		-- ombre du tube : le cercle traîne derrière la rotation de la caméra, puis se recentre
+		local cf = camera.CFrame
+		if SCOPE.Shadow > 0 and e.prevLook and a > 0.5 then
+			local d = cf:VectorToObjectSpace(e.prevLook)          -- où regardait la caméra à l'image d'avant
+			local lim = Dfull * SCOPE.ShadowMax
+			local want = Vector2.new(math.clamp(d.X * Dfull * SCOPE.Shadow, -lim, lim),
+				math.clamp(-d.Y * Dfull * SCOPE.Shadow, -lim, lim))
+			e.off = e.off:Lerp(want, math.clamp((dt or 1 / 60) * 10, 0, 1))
+			if e.off.Magnitude < 0.5 then e.off = Vector2.zero end
+		else
+			e.off = Vector2.zero
+		end
+		e.prevLook = cf.LookVector
+		-- entrée : le noir arrive vite, le cercle s'ouvre
+		local open = 1 - (1 - a) ^ 3
+		local D = math.floor(Dfull * (0.45 + 0.55 * open) / 2) * 2
+		local R = D / 2
+		local blackT = 1 - math.clamp(a * 2.5, 0, 1)
+		local mx, my = cx + math.floor(e.off.X + 0.5), cy + math.floor(e.off.Y + 0.5)
+		local mk = string.format("%d|%d|%d|%d|%d|%.3f", vp.X, vp.Y, mx, my, D, blackT)
+		if mk ~= scopeMaskKey then
+			scopeMaskKey = mk
+			local left, top = mx - R, my - R
+			local P = 4   -- les bandes débordent de 4 px : jamais de fente sur les bords
+			local function put(f, w, h, x, y) f.Size = UDim2.fromOffset(w, h); f.Position = UDim2.fromOffset(x, y) end
+			local function sq(f, s) f.Size = UDim2.fromOffset(s, s); f.Position = UDim2.fromOffset(mx, my) end
+			put(e.bars.Top, vp.X + 2 * P, math.max(0, top) + P, -P, -P)
+			put(e.bars.Bottom, vp.X + 2 * P, math.max(0, vp.Y - (top + D)) + P, -P, top + D)
+			put(e.bars.Left, math.max(0, left) + P, D, -P, top)
+			put(e.bars.Right, math.max(0, vp.X - (left + D)) + P, D, left + D, top)
+			for _, b in pairs(e.bars) do b.BackgroundTransparency = blackT end
+			sq(e.glass, D); e.glass.BackgroundTransparency = 1 - (1 - SCOPE.GlassT) * a
+			sq(e.lens, D)
+			e.lensS.Thickness = math.ceil(R * 0.4143) + 6   -- couvre les coins du carré (rayon × (√2 − 1))
+			e.lensS.Transparency = blackT
+			local w = math.max(1, math.floor(D * 0.007))
+			for i, v in ipairs(e.vig) do
+				sq(v[1], D - 2 * (i - 1) * w - 2 * w)
+				v[2].Thickness = w
+				v[2].Transparency = 1 - (1 - v[3]) * a
+			end
+		end
+		-- réticule duplex (toujours sur l'axe du tir)
+		local rk = string.format("%d|%d|%d|%.3f", cx, cy, Dfull, a)
+		if rk ~= scopeKey then
+			scopeKey = rk
+			local RR = Dfull / 2
+			local tw = math.max(1, math.floor(Dfull * 0.0016 + 0.5))   -- fils fins
+			local pw = math.max(3, math.floor(Dfull * 0.010 + 0.5))    -- poteaux
+			local inner = math.floor(RR * 0.40)
+			local rt = 1 - a
+			e.thin.H.Size = UDim2.fromOffset(inner * 2, tw); e.thin.H.Position = UDim2.fromOffset(cx, cy)
+			e.thin.V.Size = UDim2.fromOffset(tw, inner * 2); e.thin.V.Position = UDim2.fromOffset(cx, cy)
+			e.thin.H.BackgroundTransparency = rt; e.thin.V.BackgroundTransparency = rt
+			local pl = math.ceil(RR - inner) + 8
+			for n, f in pairs(e.post) do
+				local dx = (n == "L" and -1) or (n == "R" and 1) or 0
+				local dy = (n == "U" and -1) or (n == "D" and 1) or 0
+				f.Size = dx ~= 0 and UDim2.fromOffset(pl, pw) or UDim2.fromOffset(pw, pl)
+				f.Position = UDim2.fromOffset(cx + dx * (inner + pl / 2), cy + dy * (inner + pl / 2))
+				f.BackgroundTransparency = rt
+			end
+			for _, t in ipairs(e.ticks) do
+				local f, kind, i = t[1], t[2], t[3]
+				if kind == "drop" then   -- repères de chute : traits horizontaux sous le centre, de plus en plus courts
+					local len = math.max(4, math.floor(RR * (0.075 - i * 0.008)))
+					f.Size = UDim2.fromOffset(len, tw)
+					f.Position = UDim2.fromOffset(cx, cy + math.floor(RR * 0.085 * i))
+				else                     -- repères de vent : petits traits verticaux sur l'horizontale
+					local len = math.max(4, math.floor(RR * 0.035))
+					f.Size = UDim2.fromOffset(tw, len)
+					f.Position = UDim2.fromOffset(cx + math.floor(RR * 0.10 * i), cy)
+				end
+				f.BackgroundTransparency = rt
+			end
+		end
+	end]=],
+			},
+			{ -- S2
+				find = [=[
+				local target = Aiming and 1 or 0
+				ScopeAlpha += (target - ScopeAlpha) * math.clamp(dt * cfg.ADS.ScopeSpeed, 0, 1)
+				if math.abs(ScopeAlpha - target) < 0.01 then ScopeAlpha = target end
+				if ScopeGui then
+					ScopeGui.Enabled = (ScopeAlpha > 0.001)
+					if ScopeCanvas then ScopeCanvas.GroupTransparency = 1 - ScopeAlpha end
+					if ScopeScale then ScopeScale.Scale = 1 + (1 - ScopeAlpha) * 0.12 end  -- "pose à l'œil"
+				end]=],
+				replace = [=[
+				-- [Fixes143] la lunette s'affiche aussi en visée épaule (mode lock), pas seulement en 1re personne
+				local target = (Aiming or (Extra.lockAimOn and Extra.lockAimCfg().ScopeOverlay ~= false)) and 1 or 0
+				ScopeAlpha += (target - ScopeAlpha) * math.clamp(dt * cfg.ADS.ScopeSpeed, 0, 1)
+				if math.abs(ScopeAlpha - target) < 0.01 then ScopeAlpha = target end
+				if ScopeAlpha > 0.001 and not ScopeGui then CreateScope() end
+				if ScopeGui then
+					local on = ScopeAlpha > 0.001
+					if ScopeGui.Enabled ~= on then ScopeGui.Enabled = on end
+					if on then LayoutScope(dt) elseif scopeEls then scopeEls.prevLook = nil end   -- n'écrit que si quelque chose a changé
+				end]=],
+			},
+			{ -- S3
+				find = [=[
+		ScopeFOV = 40,     -- armes à lunette (sniper)]=],
+				replace = [=[
+		ScopeFOV = 40,     -- armes à lunette (sniper) — utilisé seulement si ScopeOverlay = false
+		ScopeOverlay = true,   -- [Fixes143] armes à lunette : vraie lunette + zoom de la lunette en visée épaule]=],
+			},
+			{ -- S4
+				find = [=[
+					targetFOV = tool:GetAttribute("LockAimFOV") or (scope and LA.ScopeFOV) or LA.FOV or targetFOV]=],
+				replace = [=[
+					targetFOV = tool:GetAttribute("LockAimFOV")
+						or (scope and (LA.ScopeOverlay ~= false and cfg.ADS.ScopeFOV or LA.ScopeFOV))   -- [Fixes143]
+						or LA.FOV or targetFOV]=],
+			},
+			{ -- S5
+				find = [=[
+		if cfg.ADS.Scope and ScopeAlpha > 0.02 then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		end]=],
+				replace = [=[
+		-- [Fixes143] pas en mode lock (lunette de la visée épaule) : la caméra lock garde la souris
+		if cfg.ADS.Scope and ScopeAlpha > 0.02 and not WeaponSharedState.IsThirdPersonLock() then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		end]=],
+			},
+			{ -- S6
+				find = [=[
+		if ScopeGui then ScopeGui:Destroy(); ScopeGui=nil; ScopeCanvas=nil; ScopeScale=nil; ScopeAlpha=0 end]=],
+				replace = [==[
+		if ScopeGui then ScopeGui:Destroy(); ScopeGui=nil; ScopeCanvas=nil; ScopeScale=nil; ScopeAlpha=0 end
+		scopeEls, scopeKey, scopeMaskKey = nil, nil, nil   -- [Fixes143]]==],
+			},
+			{ -- S7
+				find = [=[
+	Extra.createMobileAim = function()
+		Extra.destroyMobileAim()]=],
+				replace = [=[
+	-- [Fixes143] 📱 LUNETTE DE SNIPER sur MOBILE : maintenir le bouton de visée = on vise dans la lunette,
+	-- relâcher = UN tir puis on sort de la lunette. Seulement les vraies lunettes de sniper (le Sniper et
+	-- les armes au viseur « Sniper » comme le Barrett) ; toutes les autres armes gardent le toucher = on/off.
+	--   Réglage par arme (facultatif) : ADS.HoldFire = true (forcer) / false (désactiver).
+	Extra.holdScope = function()
+		local A = cfg.ADS
+		if not IsMobile or not A or not A.Scope then return false end
+		if A.HoldFire ~= nil then return A.HoldFire == true end
+		return (tonumber(A.ScopeFOV) or 99) <= 28   -- Sniper (28) et viseur Sniper (22) ; pas le X4 (30)
+	end
+	Extra.createMobileAim = function()
+		Extra.destroyMobileAim()]=],
+			},
+			{ -- S8
+				find = [=[
+			active[input] = Vector2.new(input.Position.X, input.Position.Y)
+		end)]=],
+				replace = [=[
+			active[input] = Vector2.new(input.Position.X, input.Position.Y)
+			-- [Fixes143] lunette de sniper : on entre dans la lunette dès que le doigt se pose
+			if Extra.holdScope() and not Extra.aimInput.mobile then Extra.toggleMobileAim() end
+		end)]=],
+			},
+			{ -- S9
+				find = [=[
+			if input.UserInputState == Enum.UserInputState.Cancel then return end
+			local pos = Vector2.new(input.Position.X, input.Position.Y)
+			local origin, bounds = b.AbsolutePosition, b.AbsoluteSize]=],
+				replace = [=[
+			-- [Fixes143] lunette de sniper : relâcher = un tir (si on est bien dans la lunette) puis on en sort
+			if Extra.holdScope() then
+				local scoped = Aiming or Extra.lockAimOn
+				if input.UserInputState ~= Enum.UserInputState.Cancel and scoped and not LeftButtonDown
+					and MyHumanoid and MyHumanoid.Health > 0 and tool.Parent == MyCharacter then
+					task.spawn(OnFire)   -- tire AVANT de sortir de la lunette (précision de la visée)
+				end
+				Extra.requestAim("mobile", false)
+				return
+			end
+			if input.UserInputState == Enum.UserInputState.Cancel then return end
+			local pos = Vector2.new(input.Position.X, input.Position.Y)
+			local origin, bounds = b.AbsolutePosition, b.AbsoluteSize]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>
