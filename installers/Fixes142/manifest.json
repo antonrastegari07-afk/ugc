@@ -1,0 +1,37 @@
+{
+ "id": "Fixes142",
+ "title": "🟢 v142 (à installer APRÈS la v141) : « Active Players » sous le bouton PvP réparé et fiable (zone 1v1 ne tournait plus)",
+ "version": 1,
+ "marker": "[Fixes142]",
+ "testroot": "/tmp/claude-0/-home-user-ugc/895c1461-12bd-5683-921a-dd049589f009/scratchpad/extracted23",
+ "bundle": "v142",
+ "baseline": [],
+ "targets": [
+  {
+   "path": [
+    "Workspace",
+    "SpeedZone",
+    "zone 1v1"
+   ],
+   "class": "Script",
+   "edits": [
+    "G1",
+    "G2",
+    "G3",
+    "G4"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "1v1 notif player joined and left"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "G5"
+   ]
+  }
+ ],
+ "creates": []
+}
