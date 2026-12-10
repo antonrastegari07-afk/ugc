@@ -1,0 +1,69 @@
+{
+ "id": "Perf152",
+ "title": "Perf152 — pics CPU / lag mobile : scans de la map et recalculs inutiles supprimés",
+ "version": 1,
+ "marker": "[Perf152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "NpcDialog_Client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_scan_set",
+    "02_nearest",
+    "03_loop",
+    "04_markers"
+   ]
+  },
+  {
+   "path": [
+    "StarterGui",
+    "UIFocusSystem",
+    "FocusEngine"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "05_focus_dirty"
+   ]
+  },
+  {
+   "path": [
+    "StarterGui",
+    "UIFocusSystem",
+    "UI_FOCUS_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "06_focus_interval"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "PVPmapvoting"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "07_pill"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "WeaponDeathWatchdog"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "08_wdw"
+   ]
+  }
+ ],
+ "creates": []
+}

@@ -1,0 +1,1 @@
+	if isAreaLoaded(targetCF.Position, strictFloor) then return end -- cas normal : zéro attente  [ReloadSafe152]

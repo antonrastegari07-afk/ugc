@@ -1,0 +1,22 @@
+{
+ "id": "FirstPerson152",
+ "title": "FirstPerson152 — vue PvP en 1re personne par défaut (aussi sur mobile)",
+ "version": 1,
+ "marker": "[FirstPerson152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponSharedState"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_default"
+   ]
+  }
+ ],
+ "creates": []
+}

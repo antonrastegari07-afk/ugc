@@ -1,0 +1,22 @@
+{
+ "id": "ArmFix152",
+ "title": "ArmFix152 — bras gauche des nouvelles armes en 3e personne",
+ "version": 1,
+ "marker": "[ArmFix152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_recoil"
+   ]
+  }
+ ],
+ "creates": []
+}

@@ -1,0 +1,1 @@
+		if cfg.UseRecoilAnim and recoilAnim and MyHumanoid then RecoilTrack = MyHumanoid:LoadAnimation(recoilAnim) end

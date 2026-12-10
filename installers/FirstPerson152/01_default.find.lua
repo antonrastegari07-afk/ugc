@@ -1,0 +1,1 @@
+local mode = (IS_MOBILE or IS_CONSOLE) and "ThirdPersonLock" or "FirstPersonAim"

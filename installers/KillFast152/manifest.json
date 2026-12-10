@@ -1,0 +1,34 @@
+{
+ "id": "KillFast152",
+ "title": "KillFast152 — effet de kill instantané sur le curseur (seulement si sûr)",
+ "version": 1,
+ "marker": "[KillFast152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_predict",
+    "02_consume"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponServer"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "03_victim"
+   ]
+  }
+ ],
+ "creates": []
+}

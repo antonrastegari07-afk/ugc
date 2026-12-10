@@ -1,0 +1,60 @@
+{
+ "id": "ServerPanel152",
+ "title": "🌐 v152 (à installer APRÈS la v151) : « FIND MATCH » ouvre toujours le panel des serveurs + boutons Join avec son, appui et texte d'état",
+ "version": 1,
+ "marker": "[ServerPanel152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [
+  {
+   "path": [
+    "StarterGui",
+    "UIFocusSystem",
+    "UI_FOCUS_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "F1",
+    "F2",
+    "F3"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "EmptyArenaPrompt"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "E1"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "1v1 cross server local"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "J0",
+    "J1",
+    "J2",
+    "J3"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "cross-server 1v1"
+   ],
+   "class": "Script",
+   "edits": [
+    "S1",
+    "S2"
+   ]
+  }
+ ],
+ "creates": []
+}

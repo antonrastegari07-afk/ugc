@@ -1,0 +1,3 @@
+	slotTools = slots
+	rebuildSlotOf()
+end

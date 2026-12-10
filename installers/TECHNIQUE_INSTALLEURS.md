@@ -32,11 +32,17 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
   - installer `PointsSafety` ;
   - tout texte en jeu qui renvoie hors de Roblox ;
   - réactiver les animations d'équipement des anciennes armes ;
-  - le contour blanc sur les boutons d'arme pendant la visée ;
-  - la vue mobile en 1re personne par défaut.
+  - le contour blanc sur les boutons d'arme pendant la visée.
+- **Vue PvP mobile en 1re personne par défaut :** demandée par l'utilisateur en v152 (`FirstPerson152`).
+  Pour revenir à l'ancien système : `MOBILE_FIRST_PERSON_DEFAULT = false` dans `WeaponSharedState`.
+- **Pubs (v152, `HowToPlay152`) :** AdGui image seulement, panneaux de taille valide (8 × 4,5 à 32 × 18 studs)
+  posés dans Studio, jamais derrière un mur ni sous l'interface, jamais aux joueurs inactifs (> 60 s)
+  ni à ceux arrivés par reload AFK, `PolicyService.AreAdsAllowed` respecté, pas de pub en image de secours.
 - **À garder :** le `SnapRadius` du tir automatique reste réduit (0.70).
 - **Confidentialité :** l'email de l'utilisateur est privé.
-- **Questions :** les poser en texte normal dans la réponse. Les fenêtres de question ne s'affichent pas chez l'utilisateur.
+- **Questions :** l'utilisateur préfère des **questions à choix multiples** (fenêtres de question), qu'il peut cocher pendant le travail.
+- **Docs Roblox :** create.roblox.com et le DevForum sont bloqués par le réseau, mais la doc officielle se lit sur
+  `raw.githubusercontent.com/Roblox/creator-docs/main/content/en-us/<chemin>.md`.
 
 ---
 

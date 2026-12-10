@@ -1,0 +1,3089 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v152</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">AimClose152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🎯 v152 (à installer APRÈS la v151) : aide à la visée MOBILE un peu plus forte de près (de loin inchangé)  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.AimClose152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.AimClose152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.AimClose152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "AimClose152", title = "🎯 v152 (à installer APRÈS la v151) : aide à la visée MOBILE un peu plus forte de près (de loin inchangé)",
+	version = 1, marker = "[AimClose152]",
+	targets = {
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponFeelConfig" }, class = "ModuleScript", edits = {
+			{ -- C1
+				find = [=[
+		PreserveDirectHits = true, -- une cible déjà sous le rayon n'est pas redirigée]=],
+				replace = [=[
+		PreserveDirectHits = true, -- une cible déjà sous le rayon n'est pas redirigée
+		-- [AimClose152] 📱 MOBILE SEULEMENT : aide un PEU plus forte de PRÈS. De loin = exactement comme avant.
+		--   De près, le corps est énorme à l'écran : le petit cercle en pixels (mesuré depuis le CENTRE
+		--   des pièces) ne l'attrapait presque plus → aide inutile. Maintenant, de près, on mesure depuis
+		--   le BORD de la pièce, et la force / le rayon montent progressivement jusqu'à +CloseBoost.
+		CloseBoost = 0.25, -- +25 % maximum de près ; 0 = coupe complètement ce bonus
+		CloseNear  = 8,    -- STUDS : bonus complet à cette distance ou moins
+		CloseFar   = 25,   -- STUDS : aucun bonus au-delà (de loin = inchangé)]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- A1
+				find = [=[
+	function Snap.CursorPos()
+		return CursorPosLocal()
+	end]=],
+				replace = [=[
+	function Snap.CursorPos()
+		return CursorPosLocal()
+	end
+	-- [AimClose152] 📱 proximité 0..1 (MOBILE seulement) : 0 au-delà de CloseFar → de loin RIEN ne change.
+	function Snap.Close(dist)
+		local AC = cfg.LiveFeel.Assist
+		if not IsMobile or not dist or (AC.CloseBoost or 0.25) <= 0 then return 0 end
+		local far, near = AC.CloseFar or 25, AC.CloseNear or 8
+		if far <= near then return 0 end
+		return math.clamp((far - dist) / (far - near), 0, 1)
+	end
+	-- [AimClose152] demi-taille PRUDENTE d'une pièce à l'écran, en pixels (sa plus petite dimension)
+	function Snap.HalfPx(part, depth)
+		if not part or not depth or depth <= 0.5 then return 0 end
+		local s = part.Size
+		local pxPerStud = camera.ViewportSize.Y / (2 * math.tan(math.rad(camera.FieldOfView) / 2) * depth)
+		return math.min(s.X, s.Y, s.Z) * 0.5 * pxPerStud
+	end]=],
+			},
+			{ -- A2
+				find = [=[
+						local d = (Vector2.new(sp.X, sp.Y) - cursor).Magnitude
+						local score = byNear and dist or d
+						if d < allowed and score < bestScore then]=],
+				replace = [=[
+						local d = (Vector2.new(sp.X, sp.Y) - cursor).Magnitude
+						-- [AimClose152] de près (mobile) : distance mesurée depuis le BORD de la pièce et rayon
+						--   un peu plus large (max +25 %). La correction reste la même (pas plus forte).
+						local cl = Snap.Close(dist)
+						if cl > 0 then
+							d = math.max(0, d - cl * Snap.HalfPx(part, sp.Z))
+							allowed *= 1 + (cfg.LiveFeel.Assist.CloseBoost or 0.25) * cl
+						end
+						local score = byNear and dist or d
+						if d < allowed and score < bestScore then]=],
+			},
+			{ -- A3
+				find = [=[
+		local bestDist, bestPos = radius, nil
+		local assistTargets = {}]=],
+				replace = [=[
+		local bestDist, bestPos = math.huge, nil
+		local bestLim, bestCenter, bestCl = radius, math.huge, 0   -- [AimClose152]
+		local assistTargets = {}]=],
+			},
+			{ -- A4
+				find = [=[
+			local sp2 = Vector2.new(sp.X, sp.Y)
+			local d = (sp2 - center).Magnitude
+			if d >= bestDist then continue end]=],
+				replace = [=[
+			local sp2 = Vector2.new(sp.X, sp.Y)
+			local d = (sp2 - center).Magnitude
+			-- [AimClose152] 📱 de près : mesuré depuis le BORD du torse + rayon un peu plus large (max +25 %).
+			--   De loin (cl = 0) : exactement le même calcul qu'avant.
+			local dc = d
+			local cl = Snap.Close((wp - camera.CFrame.Position).Magnitude)
+			local lim = radius
+			if cl > 0 then
+				d = math.max(0, d - cl * Snap.HalfPx(torso, sp.Z))
+				lim = radius * (1 + (cfg.LiveFeel.Assist.CloseBoost or 0.25) * cl)
+			end
+			if d >= lim or d >= bestDist then continue end]=],
+			},
+			{ -- A5
+				find = [=[
+			bestDist, bestPos = d, sp2
+		end
+		if not bestPos or bestDist < A.Deadzone then return end
+		local delta = bestPos - center
+		local radPerPixel = math.rad(camera.FieldOfView) / vp.Y
+		local pull = math.min(1, A.Strength * cfg.LiveFeel.Assist.TrackingStrength * (1 - bestDist/radius) * dt * 60)]=],
+				replace = [=[
+			bestDist, bestPos = d, sp2
+			bestLim, bestCenter, bestCl = lim, dc, cl   -- [AimClose152]
+		end
+		if not bestPos or bestCenter < A.Deadzone then return end
+		local delta = bestPos - center
+		local radPerPixel = math.rad(camera.FieldOfView) / vp.Y
+		-- [AimClose152] force ×(1 + 0.25 × proximité) de près seulement (de loin : ×1, inchangé)
+		local pull = math.min(1, A.Strength * cfg.LiveFeel.Assist.TrackingStrength * (1 - bestDist/bestLim)
+			* (1 + (cfg.LiveFeel.Assist.CloseBoost or 0.25) * bestCl) * dt * 60)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX3">
+			<Properties>
+				<string name="Name">ArmFix152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	ArmFix152 — bras gauche des nouvelles armes en 3e personne  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.ArmFix152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.ArmFix152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.ArmFix152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "ArmFix152", title = "ArmFix152 — bras gauche des nouvelles armes en 3e personne",
+	version = 1, marker = "[ArmFix152]",
+	targets = {
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- 01_recoil
+				find = [=[
+		if cfg.UseRecoilAnim and recoilAnim and MyHumanoid then RecoilTrack = MyHumanoid:LoadAnimation(recoilAnim) end]=],
+				replace = [=[
+		-- [ArmFix152] les armes animées (Barrett M82A1, Mk47 mutant, Honeybadger : attribut GunAnimSet /
+		--   GunAnimOn) ont leurs épaules en Motor6D et leurs propres animations de tir 3e personne.
+		--   L'ancienne animation « Recoil » du kit prenait les épaules à chaque tir → le bras gauche
+		--   lâchait l'arme (chez toi en 3e personne ET chez les autres, car l'animation est répliquée).
+		--   On ne la charge donc plus pour ces armes ; les anciennes armes ne changent pas.
+		local animatedGun = tool:GetAttribute("GunAnimSet") ~= nil or tool:GetAttribute("GunAnimOn") == true
+		if cfg.UseRecoilAnim and recoilAnim and MyHumanoid and not animatedGun then RecoilTrack = MyHumanoid:LoadAnimation(recoilAnim) end]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX4">
+			<Properties>
+				<string name="Name">FirstPerson152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	FirstPerson152 — vue PvP en 1re personne par défaut (aussi sur mobile)  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.FirstPerson152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.FirstPerson152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.FirstPerson152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "FirstPerson152", title = "FirstPerson152 — vue PvP en 1re personne par défaut (aussi sur mobile)",
+	version = 1, marker = "[FirstPerson152]",
+	targets = {
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponSharedState" }, class = "ModuleScript", edits = {
+			{ -- 01_default
+				find = [=[
+local mode = (IS_MOBILE or IS_CONSOLE) and "ThirdPersonLock" or "FirstPersonAim"]=],
+				replace = [=[
+-- [FirstPerson152] 👁️ VUE PvP PAR DÉFAUT = 1re PERSONNE, aussi sur MOBILE (demande v152).
+--   ↩️ Pour revenir à l'ancien système (mobile en 3e personne lock par défaut) : mets false ci-dessous.
+--   Les joueurs qui ont déjà CHOISI une vue (réglage sauvegardé 1 ou 2) gardent leur choix :
+--   ça ne change que pour ceux qui n'ont jamais choisi (réglage 0 = « défaut de l'appareil »).
+--   Console (manette) : inchangée (3e personne lock).
+local MOBILE_FIRST_PERSON_DEFAULT = true
+local mode = (IS_CONSOLE or (IS_MOBILE and not MOBILE_FIRST_PERSON_DEFAULT)) and "ThirdPersonLock" or "FirstPersonAim"]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX5">
+			<Properties>
+				<string name="Name">HowToPlay152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	HowToPlay152 — How to Play refait (texte, boutons style Settings) + 2 panneaux pub à côté  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.HowToPlay152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.HowToPlay152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.HowToPlay152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "HowToPlay152", title = "HowToPlay152 — How to Play refait (texte, boutons style Settings) + 2 panneaux pub à côté",
+	version = 1, marker = "[HowToPlay152]",
+	targets = {
+		{ path = { "StarterGui", "UIFocusSystem", "UI_FOCUS_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- 01_noblur
+				find = [=[
+{ Id = "HowToPlay", ScreenGui = "How to Play", Trigger = "Visible", Path = { "HtpButton2" } },]=],
+				replace = [=[
+{ Id = "HowToPlay", ScreenGui = "How to Play", Trigger = "Visible", Path = { "HtpButton2" },
+		CameraEffects = false }, -- [HowToPlay152] pas de flou/zoom : les panneaux pub à côté doivent rester nets]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "HowToPlay152", class = "LocalScript",
+			source = [=[
+-- 📘 [HowToPlay152] How to Play refait : même look (panneau bleu, titre vert, icônes)
+--    + texte corrigé et rangé + boutons au style des Settings + 2 panneaux pub à côté.
+--
+--  Ce script NE MODIFIE PAS les scripts du How to Play. Il travaille sur la copie de
+--  l'interface dans PlayerGui, pendant la partie :
+--    • il cache les 3 anciennes cartes (Frame, Frame2, Frame3) et le ScrollingFrame vide,
+--      puis met à leur place des cartes neuves (copiées des anciennes : même couleur,
+--      même coin arrondi, même contour, mêmes icônes) ;
+--    • il habille les boutons « Play » et « Tutorial » au style 3D des Settings
+--      (socle + dessus en dégradé + enfoncement au clic). Leurs scripts restent les mêmes :
+--      le clic fait toujours exactement la même chose qu'avant.
+--  Désinstaller = supprimer ce script → au prochain test, l'ancien How to Play revient tel quel.
+--
+--  📺 PANNEAUX PUB (le « compromis » choisi) :
+--    • 2 vrais panneaux Roblox (AdGui, IMAGE seulement, pas de vidéo, 9 × 6,2 studs = taille
+--      valide) posés par l'installeur dans Studio. À l'ouverture, ils sont placés UNE fois dans
+--      le monde 3D, à gauche et à droite de la fenêtre (ils ne suivent PAS la caméra).
+--    • Seulement si : la fenêtre est ouverte, le joueur a touché à son clavier/souris/écran
+--      dans la dernière minute, il n'est PAS arrivé par un reload AFK, et Roblox autorise
+--      les pubs pour lui (PolicyService).
+--    • Retirés dès que la fenêtre se ferme ou après 60 s sans rien toucher.
+--    • Déplacement local (que pour ce joueur), panneaux sans collision, invisibles aux raycasts,
+--      jamais derrière un mur ni sous l'interface (règle Roblox : rien ne doit cacher la pub).
+--  Couper les pubs sans désinstaller : ADS.Enabled = false ci-dessous,
+--  ou en direct : workspace:SetAttribute("HowToPlayAds", false).
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local SoundService = game:GetService("SoundService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- [HowToPlay152] réglages des panneaux pub
+local ADS = {
+	Enabled = true,
+	IdleLimit = 60,        -- secondes sans rien toucher → panneaux retirés
+	MinDistance = 6,       -- jamais plus près que ça de la caméra (studs)
+	MaxDistance = 60,      -- jamais plus loin
+	MinWidthPx = 110,      -- trop petit à l'écran (petit téléphone) → pas de panneau de ce côté
+	MinScreenShare = 0.03, -- au moins 3 % de l'écran (Roblox exige 1,5 % pour compter une vue)
+	MaxHeight = 0.55,      -- au plus 55 % de la hauteur d'écran
+	CenterY = 0.45,        -- un peu au-dessus du centre (laisse le joystick mobile libre)
+	Ratio = 9 / 6.2084,    -- format des panneaux (même que tes panneaux pub de la map)
+	OpenDelay = 1.6,       -- attend la fin du rebond d'entrée de la fenêtre
+}
+
+local CLICK_SOUND_ID = "rbxassetid://8816939097" -- même son de clic que tes autres boutons
+local GOLD = "rgb(255, 215, 0)"
+local TITLE_GREEN = Color3.fromRGB(86, 237, 118)
+local WHITE = Color3.new(1, 1, 1)
+local COL = {   -- dessus, dessous, socle (même recette que les Settings)
+	green  = { Color3.fromRGB(40, 185, 80),  Color3.fromRGB(12, 115, 42), Color3.fromRGB(8, 65, 25) },
+	orange = { Color3.fromRGB(255, 196, 60), Color3.fromRGB(245, 140, 20), Color3.fromRGB(150, 72, 8) },
+}
+
+local function g(s) return '<font color="' .. GOLD .. '">' .. s .. "</font>" end
+
+-- ═══════════════════════════════ 1) LES CARTES ═══════════════════════════════
+local CARDS = {
+	{ from = "Frame", name = "HTP152_Earn", pos = UDim2.fromScale(0.0136, 0.035), size = UDim2.fromScale(0.97, 0.31),
+		title = "1. Earn Points", lines = {
+			g("+1 point") .. " every second, even " .. g("AFK"),
+			g("+100 points") .. " per checkpoint & PvP kill",
+			"Bonus from " .. g("quests") .. ", daily rewards & spins",
+			g("Rebirth") .. " to earn checkpoints again",
+		} },
+	{ from = "Frame2", name = "HTP152_UGC", pos = UDim2.fromScale(0.0232, 0.365), size = UDim2.fromScale(0.9582, 0.2),
+		title = "2. Get Free UGC", lines = {
+			"Spend your points in the " .. g("UGC Shop"),
+			"Redeem real " .. g("Free UGC") .. " items!",
+		} },
+	{ from = "Frame3", name = "HTP152_Help", pos = UDim2.fromScale(0.0232, 0.5851), size = UDim2.fromScale(0.9531, 0.1531),
+		title = "Need Help?", textWidth = 0.5, lines = {
+			"Learn to earn " .. g("faster"),
+		} },
+}
+
+local function findLabel(frame, prefix)
+	for _, d in ipairs(frame:GetChildren()) do
+		if d:IsA("TextLabel") and string.sub(d.Text, 1, #prefix) == prefix then return d end
+	end
+	return nil
+end
+
+local function buildCard(inner, spec, titleTpl, lineTpl)
+	local old = inner:FindFirstChild(spec.from)
+	if not (old and old:IsA("GuiObject")) then return end
+	local card = old:Clone()               -- même fond, coin, contour et icône que l'original
+	card.Name = spec.name
+	for _, c in ipairs(card:GetChildren()) do
+		if c:IsA("TextLabel") or c:IsA("LuaSourceContainer") then c:Destroy() end
+	end
+	card.Position, card.Size, card.Visible = spec.pos, spec.size, true
+
+	local icon = card:FindFirstChildOfClass("ImageLabel")
+	if icon then
+		icon.AnchorPoint = Vector2.new(0, 0.5)
+		icon.Position = UDim2.fromScale(0.02, 0.5)
+		icon.Size = UDim2.fromScale(0.18, 0.8)
+	end
+
+	local box = Instance.new("Frame")
+	box.Name = "Text"
+	box.BackgroundTransparency = 1
+	box.Position = UDim2.fromScale(0.22, 0.06)
+	box.Size = UDim2.fromScale(spec.textWidth or 0.76, 0.88)
+	box.ZIndex = card.ZIndex
+	box.Parent = card
+	local list = Instance.new("UIListLayout")
+	list.SortOrder = Enum.SortOrder.LayoutOrder
+	list.VerticalAlignment = Enum.VerticalAlignment.Center
+	list.Padding = UDim.new(0.02, 0)
+	list.Parent = box
+
+	local n = #spec.lines
+	local titleH = (n >= 3) and 0.24 or (n == 2 and 0.36 or 0.5)
+	local lineH = (0.96 - titleH - 0.02 * n) / n
+
+	local t = titleTpl:Clone()
+	t.Name = "Title"
+	t.RichText = false
+	t.Text = spec.title
+	t.TextColor3 = TITLE_GREEN
+	t.TextScaled = true
+	t.TextXAlignment = Enum.TextXAlignment.Left
+	t.Position, t.Size, t.LayoutOrder = UDim2.new(), UDim2.fromScale(1, titleH), 0
+	t.Parent = box
+	local tc = Instance.new("UITextSizeConstraint"); tc.MaxTextSize = 34; tc.Parent = t
+
+	for i, text in ipairs(spec.lines) do
+		local l = lineTpl:Clone()
+		l.Name = "Line" .. i
+		l.RichText = true
+		l.Text = "•  " .. text
+		l.TextColor3 = WHITE
+		l.TextScaled = true
+		l.TextWrapped = true
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		l.Position, l.Size, l.LayoutOrder = UDim2.new(), UDim2.fromScale(1, lineH), i
+		l.Parent = box
+		local c = Instance.new("UITextSizeConstraint"); c.MaxTextSize = 24; c.Parent = l
+	end
+
+	old.Visible = false
+	card.Parent = inner
+end
+
+-- ═══════════════════════ 2) BOUTONS AU STYLE DES SETTINGS ═══════════════════════
+local clickSound
+local function playClick()
+	if not clickSound then
+		clickSound = Instance.new("Sound")
+		clickSound.Name = "HTP152_Click"
+		clickSound.SoundId = CLICK_SOUND_ID
+		clickSound.Volume = 0.5
+		clickSound.Parent = SoundService
+	end
+	SoundService:PlayLocalSound(clickSound)
+end
+
+local function style3D(btn, col)
+	if not (btn and btn:IsA("GuiButton")) or btn:FindFirstChild("HTP152_Face") then return end
+	local depth, radius = 4, UDim.new(0, 10)
+	local label = btn:FindFirstChildOfClass("TextLabel")
+	-- l'ancien fond reste là (ses scripts « hover effect »/« scale hover » le pilotent),
+	-- mais devient invisible : le nouveau dessus le remplace
+	btn.BackgroundTransparency = 1
+	btn.AutoButtonColor = false
+	local grad = btn:FindFirstChildOfClass("UIGradient"); if grad then grad.Enabled = false end
+	local stroke = btn:FindFirstChildOfClass("UIStroke"); if stroke then stroke.Enabled = false end
+
+	local edge = Instance.new("Frame")
+	edge.Name = "HTP152_Edge"
+	edge.BackgroundColor3 = col[3]
+	edge.BorderSizePixel = 0
+	edge.Position = UDim2.fromOffset(0, depth)
+	edge.Size = UDim2.new(1, 0, 1, -depth)
+	edge.ZIndex = btn.ZIndex
+	edge.Active = false
+	local ec = Instance.new("UICorner"); ec.CornerRadius = radius; ec.Parent = edge
+	edge.Parent = btn
+
+	local face = Instance.new("Frame")
+	face.Name = "HTP152_Face"
+	face.BackgroundColor3 = WHITE
+	face.BorderSizePixel = 0
+	face.Size = UDim2.new(1, 0, 1, -depth)
+	face.ZIndex = btn.ZIndex + 1
+	face.Active = false
+	local fc = Instance.new("UICorner"); fc.CornerRadius = radius; fc.Parent = face
+	local fg = Instance.new("UIGradient"); fg.Rotation = 90; fg.Color = ColorSequence.new(col[1], col[2]); fg.Parent = face
+	face.Parent = btn
+
+	if label then
+		label.Parent = face
+		label.AnchorPoint = Vector2.new(0.5, 0.5)
+		label.Position = UDim2.fromScale(0.5, 0.5)
+		label.Size = UDim2.fromScale(0.9, 0.8)
+		label.TextColor3 = WHITE
+		label.ZIndex = btn.ZIndex + 2
+		local ls = label:FindFirstChildOfClass("UIStroke")
+		if ls then ls.Color = col[3]; ls.Thickness = 1.6; ls.Enabled = true end
+	end
+
+	-- enfoncement visible : le dessus descend sur le socle
+	local function press(down) face.Position = UDim2.fromOffset(0, down and depth or 0) end
+	btn.MouseButton1Down:Connect(function() press(true) end)
+	btn.MouseButton1Up:Connect(function() press(false) end)
+	btn.MouseLeave:Connect(function() press(false) end)
+	btn.Activated:Connect(function()
+		playClick()
+		task.delay(0.08, function() press(false) end)
+	end)
+end
+
+-- ═══════════════════════════════ 3) PANNEAUX PUB ═══════════════════════════════
+-- Les 2 panneaux sont de VRAIS panneaux posés dans Studio par l'installeur
+-- (Workspace ▸ HowToPlayAds152 ▸ AdBoardL / AdBoardR, 9 × 6,2 studs = taille valide Roblox),
+-- rangés très loin dans le ciel. Ce script les déplace CHEZ CE JOUEUR SEULEMENT
+-- (changement local, rien n'est envoyé au serveur), puis les range à nouveau.
+local htp, inner              -- HtpButton2 (la fenêtre) et HtpButton (le panneau)
+local placed = false          -- panneaux actuellement à côté de la fenêtre ?
+local lastInput = nil         -- jamais touché → pas de pub (protège les arrivées AFK)
+local gen = 0                 -- annule les minuteries périmées
+local adsAllowed = nil        -- PolicyService (nil = pas encore su)
+local noRoomUntil = 0         -- pas la place : on ne recalcule pas à chaque mouvement de souris
+local parkCF = {}             -- position de rangement d'origine de chaque panneau
+
+local function adsOn()
+	return ADS.Enabled and workspace:GetAttribute("HowToPlayAds") ~= false
+end
+local function menuOpen()
+	return htp ~= nil and htp.Parent ~= nil and htp.Visible and inner ~= nil and inner.Visible
+end
+local function playerActive()
+	return lastInput ~= nil and (os.clock() - lastInput) < ADS.IdleLimit
+end
+local function cameFromAfkReload()
+	return player:GetAttribute("AfkReloadAt") ~= nil
+end
+
+local function boards()
+	local m = workspace:FindFirstChild("HowToPlayAds152")
+	local l = m and m:FindFirstChild("AdBoardL")
+	local r = m and m:FindFirstChild("AdBoardR")
+	if l and r and l:IsA("BasePart") and r:IsA("BasePart") then return l, r end
+	return nil
+end
+
+local function clearBoards()
+	gen += 1
+	if not placed then return end
+	placed = false
+	local l, r = boards()
+	for _, b in ipairs({ l, r }) do
+		if b and parkCF[b] then b.CFrame = parkCF[b] end -- retour au rangement
+	end
+end
+
+local function canShow()
+	return adsOn() and adsAllowed == true and menuOpen() and playerActive()
+		and not cameFromAfkReload() and boards() ~= nil
+end
+
+local scheduleIdleCheck -- (déclaré plus bas)
+
+local function placeBoards()
+	if placed or os.clock() < noRoomUntil or not canShow() then return end
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	local l, r = boards()
+	local vp = cam.ViewportSize
+	local left, right = htp.AbsolutePosition.X, htp.AbsolutePosition.X + htp.AbsoluteSize.X
+	local midY = (vp.Y - 36) * ADS.CenterY  -- (coordonnées d'interface)
+	local camCF = cam.CFrame
+	local pxToStud = 2 * math.tan(math.rad(cam.FieldOfView) / 2) / vp.Y -- studs par pixel, à 1 stud
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { player.Character, workspace:FindFirstChild("HowToPlayAds152") }
+
+	local count = 0
+	for i, gap in ipairs({ { 0, left }, { right, vp.X } }) do
+		local b = (i == 1) and l or r
+		parkCF[b] = parkCF[b] or b.CFrame
+		local wPx = math.min((gap[2] - gap[1]) * 0.82, vp.Y * ADS.MaxHeight * ADS.Ratio)
+		-- règle Roblox : au moins 1,5 % de l'écran (on vise bien plus : ADS.MinScreenShare)
+		local share = (wPx * wPx / ADS.Ratio) / (vp.X * vp.Y)
+		if wPx >= ADS.MinWidthPx and share >= ADS.MinScreenShare then
+			-- le panneau garde sa taille Studio (valide) : on choisit la DISTANCE pour qu'il remplisse le trou
+			local dist = b.Size.X / (wPx * pxToStud)
+			local cx = (gap[1] + gap[2]) / 2
+			local ray = cam:ScreenPointToRay(cx, midY)
+			local pos = ray.Origin + ray.Direction * dist
+			-- règle Roblox : rien ne doit cacher la pub → centre + 2 coins vérifiés jusqu'au panneau
+			local free = dist >= ADS.MinDistance and dist <= ADS.MaxDistance
+			if free then
+				local hw, hh = wPx * 0.45, wPx / ADS.Ratio * 0.45
+				for _, pt in ipairs({ { cx, midY }, { cx - hw, midY - hh }, { cx + hw, midY + hh } }) do
+					local rr = cam:ScreenPointToRay(pt[1], pt[2])
+					if workspace:Raycast(rr.Origin, rr.Direction * (dist + 1), params) then free = false; break end
+				end
+			end
+			if free then
+				-- face avant tournée vers la caméra, droite à l'écran ; posé UNE fois (ne suit pas la caméra)
+				b.CFrame = CFrame.lookAt(pos, camCF.Position, camCF.UpVector)
+				count += 1
+			end
+		end
+	end
+	if count == 0 then noRoomUntil = os.clock() + 5; return end
+	placed = true
+	scheduleIdleCheck()
+end
+
+-- minuterie unique (relancée, pas de boucle) : range les panneaux après 60 s sans rien toucher
+function scheduleIdleCheck()
+	gen += 1
+	local my = gen
+	local left = ADS.IdleLimit - (os.clock() - (lastInput or 0))
+	task.delay(math.max(0.5, left), function()
+		if my ~= gen or not placed then return end
+		if playerActive() and menuOpen() and not cameFromAfkReload() and adsOn() then
+			scheduleIdleCheck()
+		else
+			clearBoards()
+		end
+	end)
+end
+
+local function onMenuChanged()
+	if not menuOpen() then clearBoards(); return end
+	local my = gen
+	task.delay(ADS.OpenDelay, function()
+		if my == gen and menuOpen() then placeBoards() end
+	end)
+end
+
+local function onInput()
+	lastInput = os.clock()
+	-- le joueur revient après une pause, fenêtre toujours ouverte : on remet les panneaux
+	if not placed and menuOpen() and canShow() then placeBoards() end
+end
+
+-- ═══════════════════════════════ DÉMARRAGE ═══════════════════════════════
+local function setup()
+	local gui = playerGui:WaitForChild("How to Play", 60)
+	htp = gui and gui:WaitForChild("HtpButton2", 30)
+	inner = htp and htp:WaitForChild("HtpButton", 30)
+	if not inner then return end
+	if inner:FindFirstChild("HTP152_Earn") then return end -- déjà fait (script relancé)
+
+	-- modèles de texte : on recopie le style exact des anciens textes (police, contour)
+	local f1 = inner:WaitForChild("Frame", 10)
+	local titleTpl = f1 and findLabel(f1, "1. Earn")
+	local lineTpl = f1 and findLabel(f1, "• Earn")
+	if titleTpl and lineTpl then
+		for _, spec in ipairs(CARDS) do buildCard(inner, spec, titleTpl, lineTpl) end
+		local sf = inner:FindFirstChild("ScrollingFrame")
+		if sf and sf:IsA("GuiObject") and #sf:GetChildren() == 0 then sf.Visible = false end
+	else
+		warn("[HowToPlay152] textes d'origine introuvables : cartes laissées comme avant")
+	end
+
+	style3D(inner:FindFirstChild("ShopToggle"), COL.green)
+	style3D(inner:FindFirstChild("TUTORIAL"), COL.orange)
+
+	-- 📺 panneaux pub
+	htp:GetPropertyChangedSignal("Visible"):Connect(onMenuChanged)
+	inner:GetPropertyChangedSignal("Visible"):Connect(onMenuChanged)
+	task.spawn(function() -- modèle « Persistent » : il arrive tout seul au join, même avec le streaming
+		if not workspace:WaitForChild("HowToPlayAds152", 60) then
+			warn("[HowToPlay152] Workspace ▸ HowToPlayAds152 introuvable : pas de panneaux pub")
+		end
+	end)
+	player:GetAttributeChangedSignal("AfkReloadAt"):Connect(function()
+		if cameFromAfkReload() then clearBoards() end
+	end)
+	workspace:GetAttributeChangedSignal("HowToPlayAds"):Connect(function()
+		if not adsOn() then clearBoards() else onMenuChanged() end
+	end)
+	onMenuChanged()
+end
+
+UserInputService.InputBegan:Connect(onInput)
+UserInputService.InputChanged:Connect(function(input)
+	local t = input.UserInputType
+	if t == Enum.UserInputType.MouseMovement or t == Enum.UserInputType.Touch
+		or t == Enum.UserInputType.MouseWheel or t == Enum.UserInputType.Gamepad1 then
+		onInput()
+	end
+end)
+
+-- Roblox décide qui peut voir des pubs (âge, pays…) : sinon, aucun panneau
+task.spawn(function()
+	local ok, info = pcall(function()
+		return game:GetService("PolicyService"):GetPolicyInfoForPlayerAsync(player)
+	end)
+	adsAllowed = ok and type(info) == "table" and info.AreAdsAllowed ~= false
+	if adsAllowed then onMenuChanged() end
+end)
+
+task.spawn(setup)]=] },
+	},
+	hook = (function()
+-- 📺 [HowToPlay152] pose dans Studio les 2 VRAIS panneaux pub (comme on le ferait à la main) :
+--   Workspace ▸ HowToPlayAds152 (Model, streaming « Persistent ») ▸ AdBoardL / AdBoardR
+--   Chaque panneau = Part 9 × 6,2 studs (taille valide Roblox : entre 8 × 4,5 et 32 × 18)
+--   + AdGui sur la face avant, IMAGE seulement (EnableVideoAds = false).
+-- Ils sont rangés très haut dans le ciel, loin de tout : personne ne les voit là.
+-- Le LocalScript « HowToPlay152 » les déplace chez le joueur (local) à côté du How to Play.
+local ID = "HowToPlay152"
+local NAME = "HowToPlayAds152"
+local PARK = Vector3.new(0, 4000, 3000) -- rangement (loin de toutes les maps)
+
+local H = {}
+function H.prepare(reverse)
+	local m = workspace:FindFirstChild(NAME)
+	local mine = m ~= nil and m:GetAttribute("InstalledBy") == ID
+	if reverse then return { installed = mine, lines = {} } end
+	if m and not mine then
+		return { err = "Workspace ▸ " .. NAME .. " existe déjà et n'a pas été créé par cet installeur. Renomme-le, puis relance." }
+	end
+	if mine then return { installed = true, lines = { "📺 panneaux pub déjà posés (Workspace ▸ " .. NAME .. ")" } } end
+	return { lines = { "📺 posera 2 panneaux pub (image) → Workspace ▸ " .. NAME .. " ▸ AdBoardL / AdBoardR" } }
+end
+
+local function board(name, offset)
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Shape = Enum.PartType.Block
+	part.Size = Vector3.new(9, 6.2084, 0.3) -- même format que tes panneaux pub de la map
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Material = Enum.Material.SmoothPlastic
+	part.Color = Color3.fromRGB(26, 107, 255) -- bleu du How to Play (côtés du panneau)
+	part.CFrame = CFrame.new(PARK + offset)
+	local ad = Instance.new("AdGui")
+	ad.Name = "AdGui"
+	pcall(function() ad.AdShape = Enum.AdShape.HorizontalRectangle end)
+	pcall(function() ad.EnableVideoAds = false end) -- image seulement (pas de son, pas de vidéo)
+	pcall(function() ad.Face = Enum.NormalId.Front end)
+	ad.Parent = part
+	return part
+end
+
+function H.apply()
+	local model = Instance.new("Model")
+	model.Name = NAME
+	model:SetAttribute("InstalledBy", ID)
+	pcall(function() model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent end)
+	board("AdBoardL", Vector3.new(-12, 0, 0)).Parent = model
+	board("AdBoardR", Vector3.new(12, 0, 0)).Parent = model
+	model.Parent = workspace
+	return { "📺 2 panneaux pub posés : Workspace ▸ " .. NAME .. " ▸ AdBoardL / AdBoardR (image, rangés dans le ciel)" }
+end
+
+function H.revert()
+	local m = workspace:FindFirstChild(NAME)
+	if m and m:GetAttribute("InstalledBy") == ID then
+		m.Parent = nil
+		return { "🗑️ retiré : Workspace ▸ " .. NAME }
+	end
+	return {}
+end
+
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX6">
+			<Properties>
+				<string name="Name">InvFix152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	InvFix152 — plus de trous dans la barre d'inventaire (armes temporaires, aller-retour PvP / obby)  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.InvFix152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.InvFix152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.InvFix152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "InvFix152", title = "InvFix152 — plus de trous dans la barre d'inventaire (armes temporaires, aller-retour PvP / obby)",
+	version = 1, marker = "[InvFix152]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "CustomBackpack" }, class = "LocalScript", edits = {
+			{ -- 01_compact
+				find = [=[
+	slotTools = slots
+	rebuildSlotOf()
+end]=],
+				replace = [=[
+	-- [InvFix152] 🧹 BARRE SANS TROUS : les cases 1 à 10 sont tassées vers la gauche en gardant l'ordre choisi.
+	--   Avant : une arme temporaire absente (roue, série, arme d'event…) ou un aller-retour PvP / obby
+	--   gardait sa case réservée → trous dans la barre (et sur mobile, des outils cachés hors de l'écran).
+	--   L'ordre sauvegardé du joueur sert toujours : seuls les vides sont enlevés. L'inventaire (cases > 10)
+	--   ne bouge pas (ce que le joueur y a rangé y reste).
+	do
+		local FULL = CONFIG.HOTBAR_SLOTS_FULL
+		local n = 0
+		local packed = {}
+		for s = 1, FULL do
+			if slots[s] then n = n + 1; packed[n] = slots[s] end
+		end
+		for s = 1, FULL do slots[s] = packed[s] end
+	end
+	slotTools = slots
+	rebuildSlotOf()
+end]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX7">
+			<Properties>
+				<string name="Name">KillFast152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	KillFast152 — effet de kill instantané sur le curseur (seulement si sûr)  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.KillFast152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.KillFast152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.KillFast152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "KillFast152", title = "KillFast152 — effet de kill instantané sur le curseur (seulement si sûr)",
+	version = 1, marker = "[KillFast152]",
+	targets = {
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- 01_predict
+				find = [=[
+						if bullet then bullet:Destroy(); bullet=nil end
+						local HVs = CS.HitValidation]=],
+				replace = [=[
+						if bullet then bullet:Destroy(); bullet=nil end
+						-- [KillFast152] effet de kill TOUT DE SUITE, mais seulement quand c'est SÛR :
+						--   le tir enlève toute la vie visible (+1 de marge pour la régénération), pas de bulle
+						--   de spawn, pas de ForceField, cible pas déjà tuée par nous. Le serveur décide toujours
+						--   du vrai kill et des points ; ici c'est seulement l'effet visuel. Quand le « Killed »
+						--   du serveur arrive ensuite, il est « consommé » → jamais d'effet en double.
+						--   Si ce n'est pas sûr → on attend le serveur comme avant.
+						do
+							local tc = hum.Parent
+							local KP = Extra.killPred
+							if not KP then KP = setmetatable({}, { __mode = "k" }); Extra.killPred = KP end
+							local now = os.clock()
+							if hum.Health > 0 and dmg >= hum.Health + 1 and tc and not tc:GetAttribute("SpawnShielded")
+								and not tc:FindFirstChildOfClass("ForceField") and (KP[hum] or 0) < now
+								and ShowKillEffect then
+								KP[hum] = now + 3     -- prédit pour CETTE cible ; attend le « Killed » serveur 3 s max
+								task.spawn(ShowKillEffect)
+							end
+						end
+						local HVs = CS.HitValidation]=],
+			},
+			{ -- 02_consume
+				find = [=[
+			elseif action == "Killed" then
+				ShowKillEffect()]=],
+				replace = [=[
+			elseif action == "Killed" then
+				-- [KillFast152] si l'effet a déjà été montré en avance pour ce kill → on ne le rejoue pas
+				--   (le serveur envoie maintenant la cible tuée → on compare la bonne cible)
+				local KP, victim = Extra.killPred, d[1]
+				if KP and victim and (KP[victim] or 0) >= os.clock() then
+					KP[victim] = nil
+				else
+					ShowKillEffect()
+				end]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponServer" }, class = "ModuleScript", edits = {
+			{ -- 03_victim
+				find = [=[
+			if wasAlive and hum.Health <= 0 then
+				Receiver:FireClient(attacker, "Killed")]=],
+				replace = [=[
+			if wasAlive and hum.Health <= 0 then
+				-- [KillFast152] on envoie aussi la cible tuée : le client sait si l'effet a déjà été montré
+				Receiver:FireClient(attacker, "Killed", hum)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX8">
+			<Properties>
+				<string name="Name">MapVote152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🗳️ v152 (à installer APRÈS ServerPanel152) : vote de map = toutes les UI cachées + bouton Exit Arena à droite du panneau  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.MapVote152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.MapVote152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.MapVote152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "MapVote152", title = "🗳️ v152 (à installer APRÈS ServerPanel152) : vote de map = toutes les UI cachées + bouton Exit Arena à droite du panneau",
+	version = 1, marker = "[MapVote152]",
+	targets = {
+		{ path = { "StarterGui", "UIFocusSystem", "UI_FOCUS_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- F1
+				find = [=[
+	{ Id = "Settings", ScreenGui = "SettingsUI", Trigger = "Enabled", KeepWholeGui = true },]=],
+				replace = [=[
+	{ Id = "Settings", ScreenGui = "SettingsUI", Trigger = "Enabled", KeepWholeGui = true },
+	-- [MapVote152] 🗳️ VOTE DE MAP : pendant le vote, TOUTES les autres interfaces sont cachées (HUD, boutons,
+	--   offres…), puis remises exactement comme avant. Le bouton Exit Arena est DANS le panneau de vote
+	--   (à sa droite), donc on n'a pas besoin de garder le vrai. Pas de flou ni de zoom (le vote a son fond noir).
+	--   Priorité 90 : une fenêtre ouverte pendant le vote ne passe pas devant (sauf le Rookie Guide).
+	{ Id = "MapVote", ScreenGui = "MapVoteGui", Trigger = "Enabled", KeepWholeGui = true, Priority = 90,
+		CameraEffects = false, ReplaceKeepScreenGuis = true, KeepScreenGuis = {} },]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "PVPmapvoting" }, class = "LocalScript", edits = {
+			{ -- V1
+				find = [=[
+local menuScale = Instance.new("UIScale", panel)]=],
+				replace = [=[
+local menuScale = Instance.new("UIScale", panel)
+
+-- [MapVote152] 🚪 bouton EXIT ARENA collé à DROITE du panneau de vote (même look que le vrai bouton Exit).
+--   Pourquoi un bouton à part ? Le vrai (ExitArenaGui) est placé par d'autres scripts (bouton enter 1v1,
+--   MobilePvPButtons, ArenaHUD, CombatHUD) : le déplacer ici les ferait se battre. Celui-ci vit DANS le
+--   panneau : il suit sa taille et sa place sur tous les écrans, et envoie le même ExitArena au serveur.
+local VoteExit = { W = 150, H = 70, GAP = 16, DEPTH = 5, last = 0 }
+do
+	local EX_HI, EX_LO = Color3.fromRGB(255, 108, 100), Color3.fromRGB(212, 36, 44)
+	local EX_EDGE, EX_OUT = Color3.fromRGB(128, 16, 26), Color3.fromRGB(58, 8, 14)
+	local holder = Instance.new("Frame")
+	holder.Name = "VoteExit"; holder.BackgroundTransparency = 1; holder.AnchorPoint = Vector2.new(0, 0.5)
+	holder.Position = UDim2.new(1, VoteExit.GAP, 0.5, 0); holder.Size = UDim2.fromOffset(VoteExit.W, VoteExit.H)
+	holder.ZIndex = 5; holder.Parent = panel
+	local edge = Instance.new("Frame")
+	edge.Name = "Edge"; edge.Size = UDim2.new(1, 0, 1, -VoteExit.DEPTH); edge.Position = UDim2.fromOffset(0, VoteExit.DEPTH)
+	edge.BackgroundColor3 = EX_EDGE; edge.BorderSizePixel = 0; edge.ZIndex = 5; edge.Parent = holder
+	Instance.new("UICorner", edge).CornerRadius = UDim.new(0, 12)
+	local es = Instance.new("UIStroke", edge); es.Color = EX_OUT; es.Thickness = 2; es.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	local btn = Instance.new("TextButton")
+	btn.Name = "ExitButton"; btn.Text = ""; btn.AutoButtonColor = false; btn.BackgroundColor3 = WHITE
+	btn.BorderSizePixel = 0; btn.Size = UDim2.new(1, 0, 1, -VoteExit.DEPTH); btn.ZIndex = 6; btn.Parent = holder
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 12)
+	local bs = Instance.new("UIStroke", btn); bs.Color = EX_OUT; bs.Thickness = 2; bs.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	local gr = Instance.new("UIGradient", btn); gr.Color = ColorSequence.new(EX_HI, EX_LO); gr.Rotation = 90
+	local function txt(t, y, size)
+		local l = Instance.new("TextLabel")
+		l.BackgroundTransparency = 1; l.Text = t; l.FontFace = FREDOKA; l.TextColor3 = WHITE; l.TextSize = size
+		l.Size = UDim2.new(1, -40, 0.5, 0); l.Position = UDim2.new(0, 36, y, 0); l.ZIndex = 7
+		l.TextYAlignment = y == 0 and Enum.TextYAlignment.Bottom or Enum.TextYAlignment.Top
+		local st = Instance.new("UIStroke", l); st.Color = EX_OUT; st.Thickness = 2.2
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual; st.LineJoinMode = Enum.LineJoinMode.Round
+		l.Parent = btn
+		return l
+	end
+	txt("Exit", 0, 24); txt("Arena", 0.5, 20)
+	local icon = txt("✖", 0, 20)
+	icon.Size = UDim2.fromOffset(24, 24); icon.AnchorPoint = Vector2.new(0, 0.5); icon.Position = UDim2.new(0, 10, 0.5, 0)
+	icon.TextYAlignment = Enum.TextYAlignment.Center
+	-- il s'ENFONCE quand on appuie, comme le vrai
+	local function press(down) btn.Position = down and UDim2.fromOffset(0, VoteExit.DEPTH) or UDim2.new() end
+	btn.MouseButton1Down:Connect(function() press(true) end)
+	btn.MouseButton1Up:Connect(function() press(false) end)
+	btn.MouseLeave:Connect(function() press(false) end)
+	btn.Activated:Connect(function()
+		task.delay(0.08, press, false)
+		if not inArena or os.clock() - VoteExit.last < 1 then return end   -- même anti double-clic (1 s)
+		VoteExit.last = os.clock()
+		local ev = ReplicatedStorage:FindFirstChild("ExitArena")
+		if ev and ev:IsA("RemoteEvent") then ev:FireServer() end
+	end)
+	VoteExit.holder = holder
+end]=],
+			},
+			{ -- V2
+				find = [=[
+	return math.clamp(math.min(vp.X / REF_W, vp.Y / REF_H), MIN_SCALE, MAX_SCALE)
+end
+local function applyScale() menuScale.Scale = computeFactor() end]=],
+				replace = [=[
+	local f = math.clamp(math.min(vp.X / REF_W, vp.Y / REF_H), MIN_SCALE, MAX_SCALE)
+	-- [MapVote152] le bouton Exit (à droite) doit rester à l'écran : on compte sa place des DEUX côtés
+	--   (panneau toujours centré). Ne réduit QUE si l'écran est trop étroit ; sinon taille identique à avant.
+	return math.min(f, vp.X / (REF_W + 2 * (VoteExit.W + VoteExit.GAP)))
+end
+local function applyScale() menuScale.Scale = computeFactor() end]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX9">
+			<Properties>
+				<string name="Name">Perf152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	Perf152 — pics CPU / lag mobile : scans de la map et recalculs inutiles supprimés  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.Perf152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.Perf152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.Perf152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Perf152", title = "Perf152 — pics CPU / lag mobile : scans de la map et recalculs inutiles supprimés",
+	version = 1, marker = "[Perf152]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "NpcDialog_Client" }, class = "LocalScript", edits = {
+			{ -- 01_scan_set
+				find = [=[
+local DS = D.Settings or {}]=],
+				replace = [=[
+local DS = D.Settings or {}
+
+-- [Perf152] 🔎 PNJ REPÉRÉS PAR ÉVÉNEMENTS (plus de scan de toute la map toutes les 3 s)
+--   AVANT : 2 boucles faisaient workspace:GetDescendants() toutes les 3 secondes (repérage des PNJ +
+--   marqueurs « ! » du Noob) → des dizaines de milliers d'objets parcourus d'un coup, chez CHAQUE joueur :
+--   un pic CPU régulier, très visible sur mobile. MAINTENANT : la map est lue UNE fois au démarrage, puis
+--   chaque PNJ est noté quand il apparaît (streaming / clone) et oublié quand il disparaît.
+--   Les boucles de 3 s restent, mais ne regardent plus que la petite liste des PNJ.
+local NpcScan = { set = {} }
+do
+	local names, attrs = { NoobNPC = true }, { "NoobNPC" }
+	for _, p in pairs(D.Profiles or {}) do
+		local mt = p.Match or {}
+		if mt.Name then names[mt.Name] = true end
+		if mt.Attribute then table.insert(attrs, mt.Attribute) end
+	end
+	local function isNpc(m)
+		if names[m.Name] then return true end
+		for _, a in ipairs(attrs) do if m:GetAttribute(a) then return true end end
+		return false
+	end
+	local function add(d)
+		if d:IsA("Model") and isNpc(d) then NpcScan.set[d] = true end
+	end
+	for _, d in ipairs(workspace:GetDescendants()) do add(d) end   -- une seule fois
+	workspace.DescendantAdded:Connect(add)
+	workspace.DescendantRemoving:Connect(function(d) if NpcScan.set[d] then NpcScan.set[d] = nil end end)
+	-- copie de la liste (on peut créer des objets pendant le parcours sans risque)
+	function NpcScan.list()
+		local out = {}
+		for m in pairs(NpcScan.set) do
+			if m.Parent then table.insert(out, m) else NpcScan.set[m] = nil end
+		end
+		return out
+	end
+end]=],
+			},
+			{ -- 02_nearest
+				find = [=[
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("Model") then
+			local key = nil]=],
+				replace = [=[
+	for _, d in ipairs(NpcScan.list()) do   -- [Perf152] seulement les PNJ (avant : toute la map)
+		if d:IsA("Model") then
+			local key = nil]=],
+			},
+			{ -- 03_loop
+				find = [=[
+			for _, d in ipairs(workspace:GetDescendants()) do
+				if d:IsA("Model") and not npcFx[d] then]=],
+				replace = [=[
+			for _, d in ipairs(NpcScan.list()) do   -- [Perf152] seulement les PNJ (avant : toute la map / 3 s)
+				if d:IsA("Model") and not npcFx[d] then]=],
+			},
+			{ -- 04_markers
+				find = [=[
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("Model") and (d:GetAttribute("NoobNPC") or d.Name == "NoobNPC") then]=],
+				replace = [=[
+	for _, d in ipairs(NpcScan.list()) do   -- [Perf152] seulement les PNJ (avant : toute la map / 3 s)
+		if d:IsA("Model") and (d:GetAttribute("NoobNPC") or d.Name == "NoobNPC") then]=],
+			},
+		} },
+		{ path = { "StarterGui", "UIFocusSystem", "FocusEngine" }, class = "ModuleScript", edits = {
+			{ -- 05_focus_dirty
+				find = [=[
+	local function dirty() self.structureDirty = true end
+	table.insert(self.connections, playerGui.DescendantAdded:Connect(function(object)
+		self:_trackScreen(object)
+		dirty()
+	end))
+	table.insert(self.connections, playerGui.DescendantRemoving:Connect(dirty))]=],
+				replace = [=[
+	-- [Perf152] ⚡ AVANT : CHAQUE objet d'interface créé ou retiré (popup de dégâts, hit marker, ligne de chat,
+	--   effet de pièce…) relançait le recalcul COMPLET de toutes les fenêtres à l'image suivante → en PvP,
+	--   presque à chaque image. MAINTENANT, quand aucune fenêtre n'est ouverte, on ne recalcule que si
+	--   l'objet compte vraiment : une ScreenGui, un maillon du chemin d'une fenêtre (Path), ou un objet suivi.
+	--   Fenêtre ouverte → comportement exact d'avant (tout ajout recalcule, pour cacher tout de suite).
+	local relevant = {}
+	for _, def in ipairs(config.Menus or {}) do
+		for _, name in ipairs(def.Path or {}) do relevant[name] = true end
+	end
+	local function dirty(object)
+		if self.active or not object or object:IsA("LayerCollector") or relevant[object.Name] or self.fields[object] then
+			self.structureDirty = true
+		end
+	end
+	table.insert(self.connections, playerGui.DescendantAdded:Connect(function(object)
+		self:_trackScreen(object)
+		dirty(object)
+	end))
+	table.insert(self.connections, playerGui.DescendantRemoving:Connect(dirty))]=],
+			},
+		} },
+		{ path = { "StarterGui", "UIFocusSystem", "UI_FOCUS_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- 06_focus_interval
+				find = [=[
+C.RefreshInterval = 0.25 -- contrôle léger des chemins dans les ScreenGui connus]=],
+				replace = [=[
+C.RefreshInterval = 0.5 -- contrôle léger des chemins dans les ScreenGui connus  [Perf152] 0.25 → 0.5 (filet de
+	-- sécurité seulement : les ouvertures / fermetures sont vues tout de suite par les signaux)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "PVPmapvoting" }, class = "LocalScript", edits = {
+			{ -- 07_pill
+				find = [=[
+		pillLabel.Text = "Next Map in : " .. fmt(remain)
+		-- les 10 dernières secondes : la pastille passe au rouge
+		local hot = remain <= 10
+		pillFill.Color = hot and ColorSequence.new(Color3.fromRGB(255, 110, 100), Color3.fromRGB(212, 36, 44))
+			or ColorSequence.new(BLUE_HI, BLUE_LO)]=],
+				replace = [=[
+		-- [Perf152] texte et dégradé changés SEULEMENT quand ils changent (avant : à chaque image,
+		--   pour tous les joueurs, même dans l'obby → un nouveau dégradé recréé 60 fois par seconde)
+		local pillText = "Next Map in : " .. fmt(remain)
+		if pillLabel.Text ~= pillText then pillLabel.Text = pillText end
+		-- les 10 dernières secondes : la pastille passe au rouge
+		local hot = remain <= 10
+		if pillFill:GetAttribute("PerfHot") ~= hot then
+			pillFill:SetAttribute("PerfHot", hot)
+			pillFill.Color = hot and ColorSequence.new(Color3.fromRGB(255, 110, 100), Color3.fromRGB(212, 36, 44))
+				or ColorSequence.new(BLUE_HI, BLUE_LO)
+		end]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "WeaponDeathWatchdog" }, class = "LocalScript", edits = {
+			{ -- 08_wdw
+				find = [=[
+	-- mort → purge des GUIs d'arme restés à l'écran (boutons, curseur, HUD)
+	if not alive then purgeWeaponGuis() end]=],
+				replace = [=[
+	-- mort → purge des GUIs d'arme restés à l'écran (boutons, curseur, HUD)
+	-- [Perf152] 5 fois par seconde suffit (avant : toute la PlayerGui parcourue à CHAQUE image pendant la mort)
+	if not alive and os.clock() - (cam:GetAttribute("WDWPurgeAt") or 0) > 0.2 then
+		cam:SetAttribute("WDWPurgeAt", os.clock())
+		purgeWeaponGuis()
+	end]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX10">
+			<Properties>
+				<string name="Name">PlayerCount152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	PlayerCount152 — compteur de joueurs (total / PvP / obby / AFK) + historique (admin panel)  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.PlayerCount152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.PlayerCount152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.PlayerCount152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "PlayerCount152", title = "PlayerCount152 — compteur de joueurs (total / PvP / obby / AFK) + historique (admin panel)",
+	version = 1, marker = "[PlayerCount152]",
+	targets = {
+		{ path = { "ServerStorage", "AdminClientScripts.", "Admin client" }, class = "LocalScript", edits = {
+			{ -- 01_tab_fn
+				find = [=[
+	--════════════════════════════════════════════════════════
+	-- 🖥️ L'ÉCRAN
+	--════════════════════════════════════════════════════════
+	local screenStats]=],
+				replace = [=[
+	--════════════════════════════════════════════════════════
+	-- [PlayerCount152] 👥 ONGLET EN LIGNE : joueurs de TOUS les serveurs (total · PvP · obby · AFK)
+	--   + évolution dans le temps. Tout est calculé par le script serveur PlayerCount152.
+	--════════════════════════════════════════════════════════
+	local ON_RED, ON_GREEN, ON_GREY = Color3.fromRGB(255, 95, 95), Color3.fromRGB(90, 220, 140), Color3.fromRGB(150, 150, 165)
+	local function onlineChart(parent, order, cols, title)
+		local H = IS_MOBILE and 130 or 170
+		local f = Instance.new("Frame")
+		f.Size = UDim2.new(1, 0, 0, H)
+		f.BackgroundColor3 = C.BG_DARK
+		f.BorderSizePixel = 0
+		f.LayoutOrder = order
+		f.ZIndex = 11
+		f.Parent = parent
+		corner(f, 12) ; stroke(f, C.BORDER_SUBTLE, 1)
+		label(f, { text = title, size = UDim2.new(1, -24, 0, 16), position = UDim2.new(0, 12, 0, 6),
+			xAlign = Enum.TextXAlignment.Left, color = C.TEXT_GREY, textSize = SM, truncate = true, zIndex = 12 })
+		local max = 0
+		for _, c in ipairs(cols) do max = math.max(max, tonumber(c.t) or 0) end
+		if max <= 0 then
+			label(f, { text = "Pas encore de données (1 point toutes les 5 min)", size = UDim2.fromScale(1, 1),
+				color = C.TEXT_DIM, textSize = IS_MOBILE and 12 or 15, zIndex = 12 })
+			return
+		end
+		local plot = Instance.new("Frame")
+		plot.BackgroundTransparency = 1
+		plot.Position = UDim2.new(0, 8, 0, 26)
+		plot.Size = UDim2.new(1, -16, 1, -44)
+		plot.ZIndex = 12
+		plot.Parent = f
+		local n = #cols
+		local every = math.max(1, math.ceil(n / (IS_MOBILE and 7 or 12)))
+		for i, c in ipairs(cols) do
+			local col = Instance.new("Frame")
+			col.BackgroundTransparency = 1
+			col.Size = UDim2.new(1 / n, 0, 1, 0)
+			col.Position = UDim2.new((i - 1) / n, 0, 0, 0)
+			col.ZIndex = 12
+			col.Parent = plot
+			-- barre empilée : ⚔️ PvP (bas) · 🧗 obby actif · 💤 AFK (haut)
+			local parts = {
+				{ v = tonumber(c.p) or 0, color = ON_RED },
+				{ v = math.max(0, (tonumber(c.o) or 0) - (tonumber(c.a) or 0)), color = ON_GREEN },
+				{ v = tonumber(c.a) or 0, color = ON_GREY },
+			}
+			local y = 0
+			for _, pt in ipairs(parts) do
+				if pt.v > 0 then
+					local h = pt.v / max
+					local bar = Instance.new("Frame")
+					bar.AnchorPoint = Vector2.new(0.5, 1)
+					bar.Position = UDim2.new(0.5, 0, 1 - y, 0)
+					bar.Size = UDim2.new(0.66, 0, h, 0)
+					bar.BackgroundColor3 = pt.color
+					bar.BorderSizePixel = 0
+					bar.ZIndex = 13
+					bar.Parent = col
+					y += h
+				end
+			end
+			if i % every == 0 or i == 1 or i == n then
+				label(col, { text = c.l or "", size = UDim2.new(1, 16, 0, 12), position = UDim2.new(0.5, 0, 1, 3),
+					anchor = Vector2.new(0.5, 0), color = C.TEXT_DIM, textSize = IS_MOBILE and 8 or 9, zIndex = 15 })
+			end
+		end
+	end
+
+	local function renderOnline(body, order0)
+		local order = order0
+		local function nextO() order += 1 return order end
+		ST.op = ST.op or 1
+		chips(body, nextO(), PERIODS, ST.op, BLUE_D, function(id) ST.op = id ; ST.redraw() end)
+		if not ReplicatedStorage:FindFirstChild("AdminPlayerCount_Get") then
+			statusNote(body, nextO(), "⚠️ Le script serveur PlayerCount152 n'est pas installé.", C.RED)
+			return
+		end
+		local loading = statusNote(body, nextO(), "⏳ Chargement…")
+		fetchFrom("AdminPlayerCount_Get", ST.op, "online" .. ST.op, 30, function(res, err)
+			if not loading.Parent then return end
+			loading:Destroy()
+			if not res then statusNote(body, nextO(), "⚠️ " .. tostring(err), C.RED) return end
+			local L = res.live or {}
+			local c1 = card(body, nextO(), "👥 En ce moment (tous les serveurs)", BLUE)
+			tiles(c1, 1, {
+				{ value = sep(L.t), label = "joueurs en ligne", color = C.TEXT_WHITE },
+				{ value = sep(L.p), label = "⚔️ en PvP · " .. pct(L.p, L.t), color = ON_RED },
+				{ value = sep(L.o), label = "🧗 dans l'obby · " .. pct(L.o, L.t), color = ON_GREEN },
+				{ value = sep(L.a), label = "💤 AFK · " .. pct(L.a, L.t), color = ON_GREY },
+			})
+			label(c1, { text = sep(L.s) .. " serveur(s) actif(s) · mis à jour chaque minute", size = UDim2.new(1, 0, 0, 14),
+				xAlign = Enum.TextXAlignment.Left, color = C.TEXT_DIM, textSize = SM, zIndex = 12 }).LayoutOrder = 2
+
+			local P = res.period or {}
+			local c2 = card(body, nextO(), ST.op == 1 and "📈 Aujourd'hui (moyenne)" or ("📈 Sur " .. ST.op .. " jours (moyenne)"), GREEN)
+			tiles(c2, 1, {
+				{ value = sep(P.t), label = "joueurs en moyenne", color = C.TEXT_WHITE },
+				{ value = sep(P.pk), label = "pic de joueurs", color = GOLD },
+				{ value = pct(P.p, P.t), label = "⚔️ part du PvP", color = ON_RED },
+				{ value = pct(P.a, P.t), label = "💤 part d'AFK", color = ON_GREY },
+			})
+			onlineChart(body, nextO(), res.cols or {}, ST.op == 1 and "Joueurs par heure (moyenne)" or "Joueurs par jour (moyenne)")
+			legend(body, nextO(), {
+				{ color = ON_RED, label = "⚔️ PvP" }, { color = ON_GREEN, label = "🧗 Obby" }, { color = ON_GREY, label = "💤 AFK (dans l'obby)" },
+			})
+			help(body, nextO(), "online", "Chaque serveur envoie son compte chaque minute ; toutes les 5 min un point d'historique "
+				.. "est enregistré pour tout le jeu. AFK = dans l'obby et rien touché depuis 2 min. "
+				.. "Les jours suivent l'heure de Montréal (comme 💸 REVENUS). L'historique commence à l'installation.")
+			if res.studio then statusNote(body, nextO(), "🧪 Studio : seulement ce serveur, rien n'est enregistré.", C.TEXT_DIM) end
+		end)
+	end
+
+	--════════════════════════════════════════════════════════
+	-- 🖥️ L'ÉCRAN
+	--════════════════════════════════════════════════════════
+	local screenStats]=],
+			},
+			{ -- 02_tab_btn
+				find = [=[
+			{ id = "ugc", label = "🎽 Joueurs & UGC" }, { id = "buy", label = "💸 Achats & pubs" },
+		}, ST.tab, BLUE, function(id) ST.tab = id ; screenStats(false) end)
+		if ST.tab == "ugc" then renderUGC(body, 10) else renderBuy(body, 10) end]=],
+				replace = [=[
+			{ id = "ugc", label = "🎽 Joueurs & UGC" }, { id = "buy", label = "💸 Achats & pubs" },
+			{ id = "online", label = "👥 En ligne" },   -- [PlayerCount152]
+		}, ST.tab, BLUE, function(id) ST.tab = id ; screenStats(false) end)
+		if ST.tab == "online" then renderOnline(body, 10)   -- [PlayerCount152]
+		elseif ST.tab == "ugc" then renderUGC(body, 10) else renderBuy(body, 10) end]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "ServerScriptService" }, name = "PlayerCount152", class = "Script",
+			source = [=[
+--[[ [PlayerCount152] 👥 COMPTEUR DE JOUEURS (tous les serveurs) + HISTORIQUE pour l'admin panel
+	Compte : 👥 total · ⚔️ en PvP (arène) · 🧗 dans l'obby · 💤 AFK (dans l'obby, rien touché depuis 2 min).
+	Visible SEULEMENT dans l'admin panel : 📊 STATS ▸ onglet « 👥 En ligne ».
+
+	⚡ Coût (pensé pour ne rien coûter en performance) :
+	  • chaque serveur écrit 1 petite ligne en MemoryStore par minute (rien d'autre) ;
+	  • toutes les 5 min, UN SEUL serveur (le premier qui « prend le tour ») additionne les serveurs
+	    et écrit 1 point d'historique dans le DataStore (1 écriture / 5 min pour tout le jeu) ;
+	  • les clients envoient seulement « je deviens AFK / je reviens » (2 messages max par AFK) ;
+	  • aucune boucle par frame ; lecture admin mise en cache 30 s.
+	🧪 Studio : rien n'est écrit (lecture seule).
+]]
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local MemoryStoreService = game:GetService("MemoryStoreService")
+local DataStoreService = game:GetService("DataStoreService")
+local RunService = game:GetService("RunService")
+
+local Cat = require(ReplicatedStorage:WaitForChild("ProductCatalog"))   -- jours à l'heure de Montréal (comme REVENUS)
+
+local ADMIN = {
+	[3203521470] = true, [11017023724] = true, [8456613930] = true,
+	[8142402169] = true, [10420404767] = true,
+}
+local READ_ONLY = RunService:IsStudio()
+local PUBLISH_EVERY = 60          -- s : ligne de ce serveur
+local SAMPLE_EVERY  = 300         -- s : point d'historique (5 min)
+local LIVE_TTL      = 150         -- s : un serveur muet depuis 2,5 min n'est plus compté
+local HISTORY_DAYS  = 120         -- jours gardés
+
+local liveMap  = MemoryStoreService:GetSortedMap("PlayerCount152_live")
+local turnMap  = MemoryStoreService:GetSortedMap("PlayerCount152_turn")
+local history  = DataStoreService:GetDataStore("PlayerCount152_v1")
+local JOB = game.JobId ~= "" and game.JobId or ("studio_" .. tostring(math.random(1, 1e6)))
+
+-- 💤 état AFK envoyé par le client (seulement les changements, avec anti-spam)
+local idleEvent = ReplicatedStorage:FindFirstChild("PresenceIdle")
+if not idleEvent then
+	idleEvent = Instance.new("RemoteEvent")
+	idleEvent.Name = "PresenceIdle"
+	idleEvent.Parent = ReplicatedStorage
+end
+local lastIdleMsg = {}
+idleEvent.OnServerEvent:Connect(function(player, idle)
+	if type(idle) ~= "boolean" then return end
+	local now = os.clock()
+	if lastIdleMsg[player] and now - lastIdleMsg[player] < 2 then return end
+	lastIdleMsg[player] = now
+	player:SetAttribute("IdleAFK", idle or nil)
+end)
+Players.PlayerRemoving:Connect(function(p) lastIdleMsg[p] = nil end)
+
+local function countHere()
+	local t, p, a = 0, 0, 0
+	local arena = _G.PlayersInArena or {}
+	for _, pl in ipairs(Players:GetPlayers()) do
+		t += 1
+		if arena[pl.UserId] then
+			p += 1
+		elseif pl:GetAttribute("IdleAFK") == true then
+			a += 1
+		end
+	end
+	return t, p, a
+end
+
+-- toutes les lignes des serveurs vivants (pages de 200)
+local function readAll()
+	local T, P, A, S = 0, 0, 0, 0
+	local nowT = os.time()
+	local exclusiveLower = nil
+	for _ = 1, 25 do
+		local ok, page = pcall(function()
+			return liveMap:GetRangeAsync(Enum.SortDirection.Ascending, 200, exclusiveLower)
+		end)
+		if not ok or type(page) ~= "table" then return nil end
+		for _, item in ipairs(page) do
+			local v = item.value
+			if type(v) == "table" and nowT - (tonumber(v.ts) or 0) <= LIVE_TTL then
+				T += tonumber(v.t) or 0 ; P += tonumber(v.p) or 0 ; A += tonumber(v.a) or 0 ; S += 1
+			end
+		end
+		if #page < 200 then break end
+		exclusiveLower = { key = page[#page].key }
+	end
+	return { t = T, p = P, a = A, s = S, o = math.max(0, T - P) }
+end
+
+local function publish()
+	if READ_ONLY then return end
+	local t, p, a = countHere()
+	pcall(function()
+		liveMap:SetAsync(JOB, { t = t, p = p, a = a, ts = os.time() }, LIVE_TTL)
+	end)
+end
+
+-- 🗳️ toutes les 5 min : un seul serveur additionne et écrit le point d'historique
+local function trySample()
+	if READ_ONLY then return end
+	local bucket = math.floor(os.time() / SAMPLE_EVERY)
+	local won = false
+	pcall(function()
+		turnMap:UpdateAsync("b" .. bucket, function(old)
+			won = (old == nil)                  -- (peut être rappelé : on garde la DERNIÈRE réponse)
+			if not won then return nil end      -- déjà pris par un autre serveur
+			return JOB
+		end, SAMPLE_EVERY * 3)
+	end)
+	if not won then return end
+	local agg = readAll()
+	if not agg or agg.s == 0 then return end
+	local stamp = bucket * SAMPLE_EVERY
+	local lt = Cat.LocalT(stamp)
+	local dk = Cat.DayKey(stamp)
+	local m = lt.hour * 60 + lt.min
+	pcall(function()
+		history:UpdateAsync("d_" .. dk, function(old)
+			old = type(old) == "table" and old or { s = {} }
+			old.s = type(old.s) == "table" and old.s or {}
+			for _, e in ipairs(old.s) do if e[1] == m then return nil end end   -- déjà écrit
+			table.insert(old.s, { m, agg.t, agg.p, agg.a, agg.s })
+			return old
+		end)
+	end)
+	-- ménage : le jour trop ancien est retiré (une fois par jour, au 1er point de la journée)
+	if m < 5 then
+		pcall(function() history:RemoveAsync("d_" .. Cat.AddDays(dk, -HISTORY_DAYS)) end)
+	end
+end
+
+-- ⏱️ minuteur léger (pas de boucle par frame) : 1 envoi / min, 1 tentative de point / 5 min
+local function tick()
+	publish()
+	local now = os.time()
+	if now % SAMPLE_EVERY < PUBLISH_EVERY then
+		task.delay(math.random(5, 20), trySample)   -- laisse les autres serveurs publier d'abord
+	end
+	task.delay(PUBLISH_EVERY - (now % PUBLISH_EVERY) + math.random(0, 3), tick)
+end
+task.delay(math.random(2, 8), tick)
+
+game:BindToClose(function()
+	if READ_ONLY then return end
+	pcall(function() liveMap:RemoveAsync(JOB) end)
+end)
+
+--════════════════════════════════════════════════════════
+-- 📊 LECTURE POUR L'ADMIN PANEL
+--════════════════════════════════════════════════════════
+local fn = ReplicatedStorage:FindFirstChild("AdminPlayerCount_Get")
+if not fn then
+	fn = Instance.new("RemoteFunction")
+	fn.Name = "AdminPlayerCount_Get"
+	fn.Parent = ReplicatedStorage
+end
+
+local liveCache, dayCache = nil, {}
+local function liveNow()
+	if liveCache and os.clock() - liveCache.at < 30 then return liveCache.v end
+	local v
+	if READ_ONLY then
+		local t, p, a = countHere()
+		v = { t = t, p = p, a = a, s = 1, o = t - p }
+	else
+		v = readAll()
+	end
+	if v then liveCache = { v = v, at = os.clock() } end
+	return v or (liveCache and liveCache.v)
+end
+local function readDay(dk, isToday)
+	local c = dayCache[dk]
+	if c and os.clock() - c.at < (isToday and 60 or 1800) then return c.s end
+	local ok, d = pcall(function() return history:GetAsync("d_" .. dk) end)
+	if not ok then return c and c.s or {} end
+	local s = (type(d) == "table" and type(d.s) == "table") and d.s or {}
+	dayCache[dk] = { s = s, at = os.clock() }
+	return s
+end
+
+-- moyenne + pic d'une liste de points { m, t, p, a, s }
+local function summarize(list)
+	local n, T, P, A, peak = #list, 0, 0, 0, 0
+	for _, e in ipairs(list) do
+		T += tonumber(e[2]) or 0 ; P += tonumber(e[3]) or 0 ; A += tonumber(e[4]) or 0
+		peak = math.max(peak, tonumber(e[2]) or 0)
+	end
+	if n == 0 then return { t = 0, p = 0, a = 0, o = 0, pk = 0, n = 0 } end
+	return { t = T / n, p = P / n, a = A / n, o = (T - P) / n, pk = peak, n = n }
+end
+
+local busy = {}
+fn.OnServerInvoke = function(player, days)
+	if not ADMIN[player.UserId] then return { ok = false, err = "non admin" } end
+	days = math.clamp(math.floor(tonumber(days) or 1), 1, 60)
+	if busy[player] then return { ok = false, err = "déjà en cours" } end
+	busy[player] = true
+	local ok, res = pcall(function()
+		local today = Cat.DayKey(os.time())
+		local cols, all = {}, {}
+		if days == 1 then
+			-- aujourd'hui : 1 colonne par heure (moyenne des points de 5 min)
+			local byHour = {}
+			for _, e in ipairs(readDay(today, true)) do
+				local h = math.floor((tonumber(e[1]) or 0) / 60)
+				byHour[h] = byHour[h] or {}
+				table.insert(byHour[h], e)
+				table.insert(all, e)
+			end
+			local nowH = Cat.LocalT(os.time()).hour
+			for h = 0, nowH do
+				local s = summarize(byHour[h] or {})
+				s.l = h .. "h"
+				table.insert(cols, s)
+			end
+		else
+			-- 7 / 30 jours : 1 colonne par jour (moyenne du jour + son pic)
+			for i = days - 1, 0, -1 do
+				local dk = Cat.AddDays(today, -i)
+				local list = readDay(dk, i == 0)
+				for _, e in ipairs(list) do table.insert(all, e) end
+				local s = summarize(list)
+				s.l = dk:sub(7, 8) .. "/" .. dk:sub(5, 6)
+				table.insert(cols, s)
+			end
+		end
+		return { ok = true, live = liveNow(), cols = cols, period = summarize(all), studio = READ_ONLY }
+	end)
+	busy[player] = nil
+	if not ok then return { ok = false, err = tostring(res) } end
+	return res
+end
+Players.PlayerRemoving:Connect(function(p) busy[p] = nil end)
+
+print("✅ [PlayerCount152] compteur de joueurs chargé (admin panel ▸ 📊 STATS ▸ 👥 En ligne)")]=] },
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "PresenceIdle152", class = "LocalScript",
+			source = [=[
+-- [PlayerCount152] 💤 « AFK » pour le compteur de joueurs de l'admin panel.
+--   Le client dit seulement au serveur quand il DEVIENT AFK (2 min sans rien toucher) et quand il
+--   REVIENT (premier toucher / touche / mouvement de souris). Aucun autre envoi, aucune boucle par frame :
+--   un seul minuteur, reprogrammé à l'heure exacte où le joueur deviendrait AFK.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local IDLE_AFTER = 120
+local event = ReplicatedStorage:WaitForChild("PresenceIdle", 30)
+if not event then return end
+
+local lastInput = os.clock()
+local idle = false
+local armed = false
+
+local check
+check = function()
+	armed = false
+	local left = IDLE_AFTER - (os.clock() - lastInput)
+	if left > 0.5 then
+		armed = true
+		task.delay(left, check)
+		return
+	end
+	if not idle then
+		idle = true
+		event:FireServer(true)
+	end
+end
+
+local function onInput()
+	lastInput = os.clock()
+	if idle then
+		idle = false
+		event:FireServer(false)
+	end
+	if not armed then
+		armed = true
+		task.delay(IDLE_AFTER, check)
+	end
+end
+
+UserInputService.InputBegan:Connect(onInput)
+UserInputService.InputChanged:Connect(function(input)
+	-- mouvement de souris / stick / molette = le joueur est là (pas les petits capteurs du téléphone)
+	local t = input.UserInputType
+	if t == Enum.UserInputType.MouseMovement or t == Enum.UserInputType.MouseWheel
+		or t == Enum.UserInputType.Gamepad1 or t == Enum.UserInputType.Touch then
+		lastInput = os.clock()
+		if idle then onInput() end
+	end
+end)
+armed = true
+task.delay(IDLE_AFTER, check)]=] },
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX11">
+			<Properties>
+				<string name="Name">PvPButtonsGuard152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	PvPButtonsGuard152 — plus jamais de boutons PvP restés à l’écran (mobile)  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.PvPButtonsGuard152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.PvPButtonsGuard152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.PvPButtonsGuard152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "PvPButtonsGuard152", title = "PvPButtonsGuard152 — plus jamais de boutons PvP restés à l’écran (mobile)",
+	version = 1, marker = "[PvPButtonsGuard152]",
+	targets = {
+	},
+	creates = {
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "PvPButtonsGuard152", class = "LocalScript",
+			source = [=[
+-- [PvPButtonsGuard152] 🧹 GARDE-FOU : plus jamais de boutons PvP / d'arme qui restent à l'écran
+--   Cause : quand on sort du PvP, le serveur range puis détruit les armes. Selon l'ordre d'arrivée
+--   (arme rangée pendant qu'une autre s'équipait, sortie pendant la mort, connexion lente…), le
+--   nettoyage du script de l'arme pouvait ne pas passer → boutons de tir / visée / recharge restés.
+--   Ici : quelques vérifications APRÈS chaque événement utile (sortie d'arène, arme rangée, nouvel
+--   écran d'arme créé, respawn). Si AUCUNE arme n'est tenue en main, les écrans d'arme sont retirés.
+--   Une arme tenue en main → on ne touche à rien. Aucune boucle permanente.
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+local PG = player:WaitForChild("PlayerGui")
+
+-- écrans qui n'existent QUE pendant qu'une arme est en main (créés par le script des armes)
+local WEAPON_GUIS = {
+	MobileFireGui = true, MobileReloadGui = true, MobileViewGui = true, MobileCursorGui = true,
+	ChargeBarGui = true, MobileAimGui = true, MobileInspectGui = true,
+}
+
+local function holdingWeapon()
+	local char = player.Character
+	if not char then return false end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return false end
+	for _, t in ipairs(char:GetChildren()) do
+		if t:IsA("Tool") and t:FindFirstChild("Receiver") then return true end
+	end
+	return false
+end
+
+local function purge()
+	if holdingWeapon() then return end
+	for _, g in ipairs(PG:GetChildren()) do
+		if WEAPON_GUIS[g.Name] or (g:IsA("ScreenGui") and g:GetAttribute("WeaponHud") == true) then
+			g:Destroy()
+		end
+	end
+end
+
+-- plusieurs passages espacés : couvre les arrivées tardives (réseau lent)
+local token = 0
+local function schedule()
+	token += 1
+	local my = token
+	for _, d in ipairs({ 0.4, 1.5, 4 }) do
+		task.delay(d, function() if my == token or d == 4 then purge() end end)
+	end
+end
+
+player:GetAttributeChangedSignal("InArena"):Connect(function()
+	if player:GetAttribute("InArena") ~= true then schedule() end
+end)
+
+local function hookChar(char)
+	char.ChildRemoved:Connect(function(ch)
+		if ch:IsA("Tool") then schedule() end
+	end)
+	schedule()
+end
+if player.Character then hookChar(player.Character) end
+player.CharacterAdded:Connect(hookChar)
+
+-- un écran d'arme qui apparaît alors qu'aucune arme n'est en main (création en retard)
+PG.ChildAdded:Connect(function(g)
+	if WEAPON_GUIS[g.Name] then task.delay(0.6, purge) end
+end)]=] },
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX12">
+			<Properties>
+				<string name="Name">PvPRestrict152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	PvPRestrict152 — restriction PvP temporaire des tricheurs (fly / tp / speed)  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.PvPRestrict152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.PvPRestrict152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.PvPRestrict152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "PvPRestrict152", title = "PvPRestrict152 — restriction PvP temporaire des tricheurs (fly / tp / speed)",
+	version = 1, marker = "[PvPRestrict152]",
+	targets = {
+		{ path = { "ServerScriptService", "anti fly/tp server" }, class = "Script", edits = {
+			{ -- 01_report
+				find = [=[
+	st.lastCountedT = now
+	st.lastStrikeT  = now]=],
+				replace = [=[
+	st.lastCountedT = now
+	st.lastStrikeT  = now
+
+	-- [PvPRestrict152] détection retenue EN ARÈNE → transmise au système de restriction PvP
+	--   (lui ne garde que les détections ≥ 80 % et demande 3 détections en 10 min).
+	--   Jamais en mode TEST (shadow) : rien n'est puni.
+	if not shadow and _G.PvPRestrict and _G.PlayersInArena and _G.PlayersInArena[player.UserId] then
+		pcall(_G.PvPRestrict.Report, player, vType, conf)
+	end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "tp1v1 new gestion" }, class = "Script", edits = {
+			{ -- 02_enter
+				find = [=[
+	if playerStates[uid] then
+		print("⚠️ " .. player.Name .. " est déjà en arène")
+		return
+	end]=],
+				replace = [=[
+	if playerStates[uid] then
+		print("⚠️ " .. player.Name .. " est déjà en arène")
+		return
+	end
+	-- [PvPRestrict152] joueur restreint / banni du PvP → refusé (le message lui est envoyé)
+	if _G.PvPRestrict and _G.PvPRestrict.Blocked(player) then return end]=],
+			},
+			{ -- 03_force
+				find = [=[
+_G.ForceEnterArena = function(player)
+	local uid = player.UserId
+	if playerStates[uid] then return false end]=],
+				replace = [=[
+_G.ForceEnterArena = function(player)
+	local uid = player.UserId
+	if playerStates[uid] then return false end
+	-- [PvPRestrict152] arrivé par le navigateur de serveurs alors qu'il est restreint → pas d'arène :
+	--   on retire le marquage « en arène » posé à l'arrivée et on le refait apparaître → son checkpoint
+	if _G.PvPRestrict and _G.PvPRestrict.Blocked(player, 6) then
+		_G.PlayersInArena[uid] = nil
+		player:SetAttribute("InArena", false)
+		task.defer(function() if player.Parent then player:LoadCharacter() end end)
+		return false
+	end]=],
+			},
+			{ -- 04_exit_fn
+				find = [=[
+exitArenaEvent.OnServerEvent:Connect(function(player)
+	print("🔴 Requête de sortie d'arène reçue de " .. player.Name)]=],
+				replace = [=[
+-- [PvPRestrict152] la sortie d'arène devient une fonction nommée → utilisable par le serveur (_G.ForceExitArena)
+local function pvpExitHandler(player)
+	print("🔴 Requête de sortie d'arène reçue de " .. player.Name)]=],
+			},
+			{ -- 05_exit_end
+				find = [=[
+	print("✅ " .. player.Name .. " a quitté l'arène")
+end)]=],
+				replace = [=[
+	print("✅ " .. player.Name .. " a quitté l'arène")
+end
+exitArenaEvent.OnServerEvent:Connect(pvpExitHandler)
+-- [PvPRestrict152] sortie forcée par le serveur (restriction PvP) : même chemin qu'un clic sur « Exit »
+_G.ForceExitArena = function(player)
+	if not player or not player.Parent then return end
+	debounce[player.UserId] = nil
+	pvpExitHandler(player)
+end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "cross-server 1v1" }, class = "Script", edits = {
+			{ -- 06_join
+				find = [=[
+	if targetJobId == JOB_ID then return end]=],
+				replace = [=[
+	if targetJobId == JOB_ID then return end
+	-- [PvPRestrict152] restreint du PvP → pas de téléport vers une arène (message + bouton remis)
+	if _G.PvPRestrict and _G.PvPRestrict.Blocked(player) then
+		joinFailedEvent:FireClient(player, "restricted")
+		return
+	end]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "ServerScriptService" }, name = "PvPRestrict152", class = "Script",
+			source = [=[
+--[[ [PvPRestrict152] ⛔ RESTRICTION PvP TEMPORAIRE DES TRICHEURS
+	Basée UNIQUEMENT sur l'anti fly / tp / speed existant (« anti fly/tp server »), qui appelle
+	_G.PvPRestrict.Report() pour chaque détection RETENUE pendant que le joueur est EN ARÈNE.
+
+	🔒 Pour être sûr que ce n'est pas une erreur :
+	  • seules les détections à ≥ 80 % de certitude comptent (le score de l'anti-triche enlève déjà
+	    les grâces, téléports serveur, tapis, tyroliennes, ragdolls, lancers…) ;
+	  • une même glissade ne compte qu'une fois (anti-cascade de l'anti-triche, 4 s) ;
+	  • il en faut 3 en 10 minutes ;
+	  • en mode TEST (shadow) de l'anti-triche : rien n'est appliqué.
+
+	⚖️ Sanctions : 1re fois 15 min, 2e 1 h, 3e 24 h, 4e 24 h ; après 4 restrictions → BAN PvP.
+	   Le compteur repart à zéro après 30 jours sans restriction.
+	   Aucun point, aucune arme, aucun achat n'est touché : seulement l'accès au PvP.
+
+	💬 Message au joueur : TOUJOURS la même phrase (on ne dit jamais ce qui a déclenché la restriction),
+	   avec le temps restant, et « contacte le support si tu penses que c'est une erreur ».
+
+	🛠️ Admin (console serveur) : _G.PvPRestrict.Clear(userId)  → retire restriction + ban PvP
+	                             _G.PvPRestrict.Info(userId)   → affiche l'état
+	⚡ Coût : 1 lecture DataStore à l'arrivée du joueur, 1 écriture seulement quand une restriction tombe.
+	   Aucune boucle permanente.
+]]
+local Players = game:GetService("Players")
+local DataStoreService = game:GetService("DataStoreService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local CONFIG = {
+	SureConfidence   = 80,                      -- certitude minimale (%) d'une détection pour compter
+	DetectionsNeeded = 3,                       -- détections sûres…
+	WindowSeconds    = 600,                     -- …en 10 minutes → restriction
+	Durations        = { 15 * 60, 3600, 24 * 3600, 24 * 3600 },   -- 1re, 2e, 3e, 4e restriction
+	BanAfterRestrictions = 4,                   -- après 4 restrictions, la suivante = ban PvP
+	ForgetAfterDays  = 30,                      -- compteur remis à zéro après 30 jours sans restriction
+	Store            = "PvPRestrict_v1",
+}
+
+-- 💬 TOUJOURS la même phrase (seul le temps restant change)
+local MSG_RESTRICTED = "Suspicious activity was detected on your account, so you are temporarily restricted from PvP.\n\n"
+	.. "Time left: %s\n\nIf you think this is a mistake, please contact our support team."
+local MSG_BANNED = "Suspicious activity was detected on your account several times, so you are banned from PvP.\n\n"
+	.. "If you think this is a mistake, please contact our support team."
+
+local notice = ReplicatedStorage:FindFirstChild("PvPRestrictNotice")
+if not notice then
+	notice = Instance.new("RemoteEvent")
+	notice.Name = "PvPRestrictNotice"
+	notice.Parent = ReplicatedStorage
+end
+
+local store
+do
+	local ok, s = pcall(function() return DataStoreService:GetDataStore(CONFIG.Store) end)
+	if ok then store = s end
+end
+
+local cache, loaded, recent, applying, lastNotice = {}, {}, {}, {}, {}
+
+local function fmtLeft(sec)
+	sec = math.max(0, math.floor(sec))
+	if sec < 60 then return "less than 1 minute" end
+	local h, m = math.floor(sec / 3600), math.ceil((sec % 3600) / 60)
+	if m == 60 then h, m = h + 1, 0 end
+	if h > 0 then return string.format("%d h %02d min", h, m) end
+	return string.format("%d min", m)
+end
+
+local function state(userId)
+	local d = cache[userId]
+	if not d then return nil end
+	if d.ban then return "ban" end
+	if (d.untilT or 0) > os.time() then return "restricted", d.untilT - os.time() end
+	return nil
+end
+
+local function notify(player)
+	local st, left = state(player.UserId)
+	if not st then return end
+	local now = os.clock()
+	if lastNotice[player] and now - lastNotice[player] < 1 then return end   -- anti double-clic
+	lastNotice[player] = now
+	local text = (st == "ban") and MSG_BANNED or string.format(MSG_RESTRICTED, fmtLeft(left))
+	notice:FireClient(player, st, text)
+end
+
+local function load(player)
+	local uid = player.UserId
+	local data
+	if store then
+		for attempt = 1, 3 do
+			local ok, r = pcall(function() return store:GetAsync(tostring(uid)) end)
+			if ok then data = r break end
+			task.wait(attempt)
+		end
+	end
+	if not player.Parent then return end
+	cache[uid] = type(data) == "table" and data or {}
+	loaded[uid] = true
+end
+
+Players.PlayerAdded:Connect(load)
+for _, p in ipairs(Players:GetPlayers()) do task.spawn(load, p) end
+Players.PlayerRemoving:Connect(function(p)
+	local uid = p.UserId
+	cache[uid], loaded[uid], recent[uid], applying[uid], lastNotice[p] = nil, nil, nil, nil, nil
+end)
+
+local function applyRestriction(player, reasons)
+	local uid = player.UserId
+	if applying[uid] then return end
+	applying[uid] = true
+	local now = os.time()
+	local function transform(old)
+		old = type(old) == "table" and old or {}
+		local n = tonumber(old.n) or 0
+		if old.last and now - old.last > CONFIG.ForgetAfterDays * 86400 then n = 0 end
+		if old.ban then return old end
+		n += 1
+		local new = { n = n, last = now }
+		if n > CONFIG.BanAfterRestrictions then
+			new.ban = true
+		else
+			new.untilT = now + CONFIG.Durations[math.min(n, #CONFIG.Durations)]
+		end
+		return new
+	end
+	local result
+	if store then
+		local ok, r = pcall(function() return store:UpdateAsync(tostring(uid), transform) end)
+		if ok then result = r end
+	end
+	-- DataStore indisponible → restriction appliquée pour cette session seulement
+	if not result then result = transform(cache[uid]) end
+	cache[uid] = result
+	applying[uid] = nil
+	warn(string.format("⛔ [PvPRestrict152] %s (%d) %s — détections : %s", player.Name, uid,
+		result.ban and "BANNI DU PvP" or ("restreint " .. fmtLeft((result.untilT or now) - now)
+			.. " (restriction n°" .. tostring(result.n) .. ")"), table.concat(reasons, ", ")))
+	if not player.Parent then return end
+	-- en arène → renvoyé dans l'obby (sortie normale : outils, vie, checkpoint, UI)
+	if _G.PlayersInArena and _G.PlayersInArena[uid] and _G.ForceExitArena then
+		task.spawn(_G.ForceExitArena, player)
+	end
+	lastNotice[player] = nil
+	notify(player)
+end
+
+local API = {}
+
+-- Appelé par l'anti fly/tp pour chaque détection RETENUE pendant que le joueur est en arène
+function API.Report(player, vType, conf)
+	if typeof(player) ~= "Instance" or not player.Parent then return end
+	if (tonumber(conf) or 0) < CONFIG.SureConfidence then return end
+	local uid = player.UserId
+	if state(uid) then return end   -- déjà restreint
+	local now = os.clock()
+	local list = recent[uid] or {}
+	local kept = {}
+	for _, e in ipairs(list) do
+		if now - e.t <= CONFIG.WindowSeconds then table.insert(kept, e) end
+	end
+	table.insert(kept, { t = now, r = string.format("%s %d%%", tostring(vType), math.floor(conf)) })
+	recent[uid] = kept
+	if #kept >= CONFIG.DetectionsNeeded then
+		recent[uid] = nil
+		local reasons = {}
+		for _, e in ipairs(kept) do table.insert(reasons, e.r) end
+		task.spawn(applyRestriction, player, reasons)
+	end
+end
+
+-- true = le joueur ne peut PAS entrer en PvP (le message lui est envoyé)
+-- waitSec : attendre la lecture de ses données (arrivée par téléport), sinon on ne bloque pas
+function API.Blocked(player, waitSec)
+	if typeof(player) ~= "Instance" then return false end
+	local uid = player.UserId
+	if not loaded[uid] and waitSec then
+		local t0 = os.clock()
+		while not loaded[uid] and player.Parent and os.clock() - t0 < waitSec do task.wait(0.2) end
+	end
+	if state(uid) then
+		notify(player)
+		return true
+	end
+	return false
+end
+
+function API.Clear(userId)
+	userId = tonumber(userId)
+	if not userId then return false end
+	cache[userId] = {}
+	recent[userId] = nil
+	if store then
+		pcall(function() store:RemoveAsync(tostring(userId)) end)
+	end
+	print("✅ [PvPRestrict152] restriction / ban PvP retiré pour " .. tostring(userId))
+	return true
+end
+
+function API.Info(userId)
+	userId = tonumber(userId)
+	local d = cache[userId]
+	if not d and store then
+		local ok, r = pcall(function() return store:GetAsync(tostring(userId)) end)
+		if ok then d = r end
+	end
+	d = d or {}
+	print(string.format("ℹ️ [PvPRestrict152] %s : %d restriction(s), %s", tostring(userId), tonumber(d.n) or 0,
+		d.ban and "BANNI DU PvP" or ((d.untilT or 0) > os.time()
+			and ("restreint encore " .. fmtLeft(d.untilT - os.time())) or "pas restreint")))
+	return d
+end
+
+_G.PvPRestrict = API]=] },
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "PvPRestrictNotice152", class = "LocalScript",
+			source = [=[
+-- [PvPRestrict152] 💬 Fenêtre affichée quand un joueur restreint essaie d'entrer en PvP.
+--   Le texte vient du serveur (toujours la même phrase + temps restant). Rien d'autre ici :
+--   aucune décision n'est prise par le client. Le nom contient « Notification » → UIFocus
+--   la laisse visible AU-DESSUS des fenêtres ouvertes.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local player = Players.LocalPlayer
+
+local event = ReplicatedStorage:WaitForChild("PvPRestrictNotice")
+local gui, closeToken = nil, 0
+
+local function build()
+	gui = Instance.new("ScreenGui")
+	gui.Name = "PvPRestrictNotification"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 60
+	gui.Enabled = false
+
+	local frame = Instance.new("Frame")
+	frame.Name = "Panel"
+	frame.AnchorPoint = Vector2.new(0.5, 0.5)
+	frame.Position = UDim2.fromScale(0.5, 0.5)
+	frame.Size = UDim2.fromOffset(440, 250)
+	frame.BackgroundColor3 = Color3.fromRGB(30, 34, 48)
+	frame.Parent = gui
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 14)
+	local stroke = Instance.new("UIStroke", frame)
+	stroke.Color = Color3.fromRGB(220, 60, 60)
+	stroke.Thickness = 3
+	local cons = Instance.new("UISizeConstraint", frame)
+	cons.MaxSize = Vector2.new(440, 250)
+	local scale = Instance.new("UIScale", frame)
+	local function fit()
+		local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(800, 600)
+		scale.Scale = math.clamp(math.min(vp.X / 480, vp.Y / 300), 0.55, 1)
+	end
+	fit()
+	if workspace.CurrentCamera then workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fit) end
+
+	local title = Instance.new("TextLabel")
+	title.Name = "Title"
+	title.BackgroundTransparency = 1
+	title.Position = UDim2.fromOffset(16, 12)
+	title.Size = UDim2.new(1, -32, 0, 34)
+	title.Font = Enum.Font.FredokaOne
+	title.TextScaled = true
+	title.TextColor3 = Color3.fromRGB(255, 90, 90)
+	title.Text = "⛔ PvP RESTRICTED"
+	title.Parent = frame
+
+	local body = Instance.new("TextLabel")
+	body.Name = "Body"
+	body.BackgroundTransparency = 1
+	body.Position = UDim2.fromOffset(20, 52)
+	body.Size = UDim2.new(1, -40, 1, -116)
+	body.Font = Enum.Font.GothamMedium
+	body.TextSize = 16
+	body.TextWrapped = true
+	body.TextYAlignment = Enum.TextYAlignment.Top
+	body.TextColor3 = Color3.fromRGB(235, 235, 245)
+	body.Text = ""
+	body.Parent = frame
+
+	local ok = Instance.new("TextButton")
+	ok.Name = "OkButton"
+	ok.AnchorPoint = Vector2.new(0.5, 1)
+	ok.Position = UDim2.new(0.5, 0, 1, -14)
+	ok.Size = UDim2.fromOffset(140, 42)
+	ok.BackgroundColor3 = Color3.fromRGB(70, 170, 90)
+	ok.Font = Enum.Font.FredokaOne
+	ok.TextScaled = true
+	ok.TextColor3 = Color3.new(1, 1, 1)
+	ok.Text = "OK"
+	ok.AutoButtonColor = true
+	ok.Parent = frame
+	Instance.new("UICorner", ok).CornerRadius = UDim.new(0, 10)
+	local pad = Instance.new("UIPadding", ok)
+	pad.PaddingTop, pad.PaddingBottom = UDim.new(0, 6), UDim.new(0, 6)
+	ok.Activated:Connect(function()
+		closeToken += 1
+		gui.Enabled = false
+	end)
+	gui.Parent = player:WaitForChild("PlayerGui")
+end
+
+event.OnClientEvent:Connect(function(kind, text)
+	if typeof(text) ~= "string" then return end
+	if not gui or not gui.Parent then build() end
+	gui.Panel.Title.Text = (kind == "ban") and "⛔ PvP BANNED" or "⛔ PvP RESTRICTED"
+	gui.Panel.Body.Text = text
+	gui.Enabled = true
+	closeToken += 1
+	local my = closeToken
+	task.delay(12, function()
+		if my == closeToken and gui then gui.Enabled = false end
+	end)
+	-- le bouton PvP avait prévu l'entrée (zone sans shift-lock) : on annule cette prédiction
+	pcall(function()
+		local WSS = require(ReplicatedStorage:WaitForChild("WeaponSystem"):WaitForChild("WeaponSharedState"))
+		if not player:GetAttribute("InArena") then WSS.SetNoShiftLockZone(false) end
+	end)
+end)]=] },
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX13">
+			<Properties>
+				<string name="Name">ReloadSafe152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	ReloadSafe152 — reload AFK : plus jamais remis dans le sol / coincé dans la map  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.ReloadSafe152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.ReloadSafe152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.ReloadSafe152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "ReloadSafe152", title = "ReloadSafe152 — reload AFK : plus jamais remis dans le sol / coincé dans la map",
+	version = 1, marker = "[ReloadSafe152]",
+	targets = {
+		{ path = { "ServerScriptService", "checkpoints system" }, class = "Script", edits = {
+			{ -- 00_cp_floor
+				find = [=[
+		local hit = workspace:Raycast(top.Position + Vector3.new(0, 0.1, 0),
+			Vector3.new(0, -(part.Size.Y + 12), 0), params)
+		local floorY = hit and hit.Position.Y or top.Position.Y
+		local pos = Vector3.new(top.Position.X, floorY + standOffset(character), top.Position.Z)
+		return CFrame.new(pos) * part.CFrame.Rotation
+	end]=],
+				replace = [=[
+		local hit = workspace:Raycast(top.Position + Vector3.new(0, 0.1, 0),
+			Vector3.new(0, -(part.Size.Y + 12), 0), params)
+		local floorY = hit and hit.Position.Y or top.Position.Y
+		-- [ReloadSafe152] 🛬 checkpoint ENFONCÉ dans le décor (un sol/une plateforme plus haut que son dessus) :
+		--   avant, le rayon partait de l'intérieur du sol → il ne le voyait pas → perso posé DANS le sol.
+		--   Si le corps n'a pas la place, on cherche le vrai dessus du sol (2 studs max au-dessus du checkpoint ;
+		--   jamais un plafond de tunnel). Rien trouvé de sûr → comme avant.
+		if not cpBodyFree(top.Position.X, floorY, top.Position.Z, params) then
+			local hi = workspace:Raycast(top.Position + Vector3.new(0, 6, 0),
+				Vector3.new(0, -(6 + part.Size.Y + 12), 0), params)
+			if hi and hi.Normal.Y >= 0.55 and hi.Position.Y <= top.Position.Y + 2
+				and cpBodyFree(top.Position.X, hi.Position.Y, top.Position.Z, params) then
+				floorY = hi.Position.Y
+				hit = hi
+			end
+		end
+		local pos = Vector3.new(top.Position.X, floorY + standOffset(character), top.Position.Z)
+		-- 2e valeur : un VRAI sol a été trouvé → le client attendra de l'avoir chargé avant de lâcher le perso
+		return CFrame.new(pos) * part.CFrame.Rotation, hit ~= nil
+	end]=],
+			},
+			{ -- 00b_cp_helper
+				find = [=[
+	-- Position debout PILE sur le sol réel du checkpoint (plus jamais dans la part)
+	floorTarget = function(character, part)]=],
+				replace = [=[
+	-- [ReloadSafe152] le corps a-t-il la place au-dessus de ce sol ? (rien dans les 5 studs au-dessus des pieds,
+	--   et pas de part dans laquelle les pieds seraient déjà enfoncés)
+	local function cpBodyFree(x, floorY, z, params)
+		local base = Vector3.new(x, floorY + 0.4, z)
+		if workspace:Raycast(base, Vector3.new(0, 5.2, 0), params) then return false end
+		if workspace:Raycast(base + Vector3.new(0, 5.6, 0), Vector3.new(0, -5.4, 0), params) then return false end
+		return true
+	end
+
+	-- Position debout PILE sur le sol réel du checkpoint (plus jamais dans la part)
+	floorTarget = function(character, part)]=],
+			},
+			{ -- 01_strict_sig
+				find = [=[
+	safeTeleport = function(character, targetCF)
+		if not character or typeof(targetCF) ~= "CFrame" then return false end]=],
+				replace = [=[
+	-- [ReloadSafe152] 3e paramètre strictFloor : le client attend d'avoir VRAIMENT le sol sous les pieds
+	--   (utilisé seulement pour le retour d'AFK reload ; les autres téléports ne changent pas)
+	safeTeleport = function(character, targetCF, strictFloor)
+		if not character or typeof(targetCF) ~= "CFrame" then return false end]=],
+			},
+			{ -- 02_strict_fire
+				find = [=[
+			holdEvent:FireClient(plr, character, targetCF)]=],
+				replace = [==[
+			holdEvent:FireClient(plr, character, targetCF, strictFloor == true)   -- [ReloadSafe152]]==],
+			},
+			{ -- 02b_move
+				find = [=[
+	return safeTeleport(character, floorTarget(character, targetPart))]=],
+				replace = [=[
+	-- [ReloadSafe152] sol réel trouvé → téléport « sol obligatoire » (le client attend le sol, 4 s max)
+	local cf, hasFloor = floorTarget(character, targetPart)
+	return safeTeleport(character, cf, hasFloor == true)]=],
+			},
+			{ -- 02c_global
+				find = [=[
+_G.SafeTeleport = safeTeleport]=],
+				replace = [=[
+_G.SafeTeleport = safeTeleport
+-- [ReloadSafe152] téléport « posé sur le sol réel » d'une part (checkpoint…) pour les autres scripts
+_G.SafeTeleportToPart = function(character, part)
+	if not character or typeof(part) ~= "Instance" or not part.Parent then return false end
+	local cf, hasFloor = floorTarget(character, part)
+	return safeTeleport(character, cf, hasFloor == true)
+end]=],
+			},
+			{ -- 03_helpers
+				find = [=[
+local RELOAD_BLOCKED_ATTRS = { "Ziplining", "AdminFly", "Ragdolled", "Ragdoll", "IsRagdoll", "JustRebirthed" }]=],
+				replace = [=[
+local RELOAD_BLOCKED_ATTRS = { "Ziplining", "AdminFly", "Ragdolled", "Ragdoll", "IsRagdoll", "JustRebirthed" }
+
+-- [ReloadSafe152] 🛬 VÉRIFICATION DE L'ENDROIT DU RETOUR D'AFK
+--   Avant : la position était prise au premier sol trouvé jusqu'à 40 studs SOUS le joueur (même s'il sautait),
+--   sans vérifier qu'il y avait la place pour le corps, et le client ne tenait le perso que 0,5 s, même si
+--   le SOL n'était pas encore chargé chez lui (une simple déco autour suffisait) → le perso tombait à travers,
+--   puis le sol apparaissait autour de lui : coincé dans la map, il se débattait et l'anti-triche le punissait.
+--   Maintenant : position gardée seulement si le joueur est POSÉ sur un sol fixe avec la place pour le corps ;
+--   revérifiée sur le nouveau serveur ; zone chargée chez le client AVANT le téléport ; sinon → son checkpoint.
+local ReloadSafe = {}
+function ReloadSafe.params()
+	local ignore = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p.Character then table.insert(ignore, p.Character) end
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = ignore
+	params.RespectCanCollide = true
+	return params
+end
+-- hauteur du HRP au-dessus des pieds (R15 : HipHeight + ½ HRP, R6 : 2 + ½ HRP)
+function ReloadSafe.stand(hum, hrp)
+	if hum and hrp and hum.RigType == Enum.HumanoidRigType.R15 then return hum.HipHeight + hrp.Size.Y / 2 end
+	return 2 + ((hrp and hrp.Size.Y) or 2) / 2
+end
+-- Sol fixe juste sous ces pieds (± 1,5 stud) ET corps libre (rien dans les 5 studs au-dessus) → hauteur du sol
+function ReloadSafe.floorAt(feet, params)
+	local down = workspace:Raycast(feet + Vector3.new(0, 1.5, 0), Vector3.new(0, -3.5, 0), params)
+	if not down or not down.Instance or down.Normal.Y < RELOAD_GROUND_MIN_NORMAL_Y then return nil end
+	local okG, grounded = pcall(function() return down.Instance:IsGrounded() end)
+	if not okG or not grounded then return nil end
+	local floorY = down.Position.Y
+	local base = Vector3.new(feet.X, floorY + 0.4, feet.Z)
+	-- vers le haut depuis les pieds (centre + 4 côtés) : un plafond trop bas / une part = pas la place
+	for _, off in ipairs({ Vector3.zero, Vector3.new(0.8, 0, 0), Vector3.new(-0.8, 0, 0),
+		Vector3.new(0, 0, 0.6), Vector3.new(0, 0, -0.6) }) do
+		if workspace:Raycast(base + off, Vector3.new(0, 5.2, 0), params) then return nil end
+	end
+	-- vers le bas depuis au-dessus de la tête : détecte une part dans laquelle les pieds seraient DÉJÀ enfoncés
+	if workspace:Raycast(base + Vector3.new(0, 5.6, 0), Vector3.new(0, -5.4, 0), params) then return nil end
+	return floorY
+end]=],
+			},
+			{ -- 04_save_check
+				find = [=[
+	local pos = hit.Position + Vector3.new(0, stand, 0)
+	local look = hrp.CFrame.LookVector]=],
+				replace = [=[
+	-- [ReloadSafe152] le joueur doit être POSÉ sur ce sol (pas en plein saut au-dessus d'un vide)
+	--   et il doit y avoir la place pour le corps → sinon rien n'est gardé et il revient sur son checkpoint
+	if hit.Distance > stand + 1.5 then return nil end
+	local floorY = ReloadSafe.floorAt(hit.Position, params)
+	if not floorY then return nil end
+	local pos = Vector3.new(hit.Position.X, floorY + stand, hit.Position.Z)
+	local look = hrp.CFrame.LookVector]=],
+			},
+			{ -- 05_restore
+				find = [=[
+local function teleportAfterReload(player, character, cf)
+	local ac = _G.AntiFlyTP
+	if type(ac) == "table" and type(ac.AddGrace) == "function" then
+		pcall(ac.AddGrace, player, 8, "afk_reload")
+	end
+	safeTeleport(character, cf)
+end]=],
+				replace = [=[
+local function teleportAfterReload(player, character, cf)
+	-- [ReloadSafe152] 1) on revérifie l'endroit SUR CE SERVEUR (sol fixe + place pour le corps)
+	--   → endroit pas sûr : false = le joueur va sur son checkpoint à la place
+	local hrp = character and character:FindFirstChild("HumanoidRootPart")
+	local hum = character and character:FindFirstChildOfClass("Humanoid")
+	if not hrp or not hum then return false end
+	local stand = ReloadSafe.stand(hum, hrp)
+	local floorY = ReloadSafe.floorAt(cf.Position - Vector3.new(0, stand, 0), ReloadSafe.params())
+	if not floorY then
+		warn("💤 [ReloadSafe152] " .. player.Name .. " : position AFK pas sûre → retour au checkpoint")
+		return false
+	end
+	cf = CFrame.new(cf.Position.X, floorY + stand, cf.Position.Z) * cf.Rotation
+	-- 2) on fait charger la zone chez le client AVANT de le déplacer (4 s max)
+	pcall(function() player:RequestStreamAroundAsync(cf.Position, 4) end)
+	if not player.Parent or player.Character ~= character or _G.PlayersInArena[player.UserId] then return false end
+	local ac = _G.AntiFlyTP
+	if type(ac) == "table" and type(ac.AddGrace) == "function" then
+		pcall(ac.AddGrace, player, 8, "afk_reload")
+	end
+	-- 3) téléport sûr en mode « sol obligatoire » : le client attend d'avoir le sol sous les pieds
+	safeTeleport(character, cf, true)
+	return true
+end]=],
+			},
+			{ -- 06_confirm
+				find = [=[
+		if typeof(target) == "CFrame" then
+			teleportAfterReload(player, character, target)
+		else]=],
+				replace = [=[
+		if typeof(target) == "CFrame" then
+			-- [ReloadSafe152] endroit AFK pas sûr → on arrête ici : l'appelant renvoie sur le checkpoint
+			if not teleportAfterReload(player, character, target) then return false end
+		else]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SafeTPClient" }, class = "LocalScript", edits = {
+			{ -- 07_client_const
+				find = [=[
+local MAX_HOLD    = 0.5 -- secondes max figé]=],
+				replace = [=[
+local MAX_HOLD    = 0.5 -- secondes max figé
+local STRICT_HOLD = 4   -- [ReloadSafe152] retour d'AFK : on attend le VRAI sol (4 s max)]=],
+			},
+			{ -- 08_client_area
+				find = [=[
+local function isAreaLoaded(pos)
+	local ignore = charactersList()
+
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	rp.FilterDescendantsInstances = ignore
+	rp.RespectCanCollide = true
+	if workspace:Raycast(pos, Vector3.new(0, -RAY_LEN, 0), rp) then return true end]=],
+				replace = [=[
+local function isAreaLoaded(pos, strictFloor)
+	local ignore = charactersList()
+
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	rp.FilterDescendantsInstances = ignore
+	rp.RespectCanCollide = true
+	if workspace:Raycast(pos, Vector3.new(0, -RAY_LEN, 0), rp) then return true end
+	-- [ReloadSafe152] retour d'AFK : une déco chargée autour ne suffit pas, il faut le SOL
+	if strictFloor then return false end]=],
+			},
+			{ -- 09_client_hold
+				find = [=[
+holdEvent.OnClientEvent:Connect(function(character, targetCF)]=],
+				replace = [=[
+holdEvent.OnClientEvent:Connect(function(character, targetCF, strictFloor)   -- [ReloadSafe152] strictFloor]=],
+			},
+			{ -- 10_client_check
+				find = [=[
+	if isAreaLoaded(targetCF.Position) then return end -- cas normal : zéro attente]=],
+				replace = [==[
+	if isAreaLoaded(targetCF.Position, strictFloor) then return end -- cas normal : zéro attente  [ReloadSafe152]]==],
+			},
+			{ -- 11_client_loop
+				find = [=[
+	while myId == holdId and hrp.Parent and os.clock() - t0 < MAX_HOLD do
+		task.wait(0.05)
+		if isAreaLoaded(targetCF.Position) then break end]=],
+				replace = [=[
+	local maxHold = strictFloor and STRICT_HOLD or MAX_HOLD   -- [ReloadSafe152]
+	while myId == holdId and hrp.Parent and os.clock() - t0 < maxHold do
+		task.wait(0.05)
+		if isAreaLoaded(targetCF.Position, strictFloor) then break end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "tp1v1 new gestion" }, class = "Script", edits = {
+			{ -- 12_exit_cp
+				find = [=[
+				_G.SafeTeleport(char, target.CFrame * CFrame.new(0, 3, 0))]=],
+				replace = [=[
+				-- [ReloadSafe152] posé sur le vrai sol du checkpoint (avant : centre + 3, parfois dans le décor)
+				if _G.SafeTeleportToPart then _G.SafeTeleportToPart(char, target)
+				else _G.SafeTeleport(char, target.CFrame * CFrame.new(0, 3, 0)) end]=],
+			},
+			{ -- 13_exit_spawn
+				find = [=[
+			_G.SafeTeleport(char, originalSpawn.CFrame * CFrame.new(0, 3, 0))]=],
+				replace = [=[
+			-- [ReloadSafe152] posé sur le vrai sol
+			if _G.SafeTeleportToPart then _G.SafeTeleportToPart(char, originalSpawn)
+			else _G.SafeTeleport(char, originalSpawn.CFrame * CFrame.new(0, 3, 0)) end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "skipobby receip dev product" }, class = "Script", edits = {
+			{ -- 14_skip
+				find = [=[
+	return _G.SafeTeleport(character, tpPart.CFrame * CFrame.new(0, 5, 0))]=],
+				replace = [=[
+	-- [ReloadSafe152] posé sur le vrai sol du checkpoint suivant
+	if _G.SafeTeleportToPart and tpPart:IsA("BasePart") then return _G.SafeTeleportToPart(character, tpPart) end
+	return _G.SafeTeleport(character, tpPart.CFrame * CFrame.new(0, 5, 0))]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX14">
+			<Properties>
+				<string name="Name">RevenueFix152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	RevenueFix152 — revenus : prix réellement payés (prix régionaux / réductions) aussi pour les gamepass  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.RevenueFix152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.RevenueFix152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.RevenueFix152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "RevenueFix152", title = "RevenueFix152 — revenus : prix réellement payés (prix régionaux / réductions) aussi pour les gamepass",
+	version = 1, marker = "[RevenueFix152]",
+	targets = {
+		{ path = { "ServerScriptService", "ECONOMY STATS" }, class = "Script", edits = {
+			{ -- 01_ratio
+				find = [=[
+local giftNotes, recentIds = {}, {}]=],
+				replace = [=[
+local giftNotes, recentIds = {}, {}
+
+-- [RevenueFix152] 💱 PRIX RÉELLEMENT PAYÉ
+--   Les produits (dev products) étaient déjà comptés au montant VRAIMENT dépensé (CurrencySpent du reçu
+--   Roblox : prix régional du pays / réduction comprise). Mais les GAMEPASS n'ont pas de reçu : ils étaient
+--   comptés au PLEIN prix du catalogue → revenus trop hauts pour les joueurs qui paient moins cher.
+--   Maintenant : un gamepass est compté avec le rapport « payé / prix catalogue » vu sur les reçus du MÊME
+--   joueur (son pays), sinon la moyenne des derniers reçus du serveur, sinon le prix catalogue (comme avant).
+--   Ces montants restent marqués « estimés » (e = 1), comme avant. Rien n'est réécrit dans l'historique.
+local PriceRatio = { user = {}, ring = {}, pos = 0 }
+function PriceRatio.note(uid, paid, catalog)
+	paid, catalog = tonumber(paid), tonumber(catalog)
+	if not (paid and catalog and catalog > 0 and paid > 0) then return end
+	local r = math.clamp(paid / catalog, 0.05, 1)
+	PriceRatio.user[uid] = r
+	PriceRatio.pos = PriceRatio.pos % 200 + 1
+	PriceRatio.ring[PriceRatio.pos] = r
+end
+function PriceRatio.estimate(uid, catalog)
+	local r = PriceRatio.user[uid]
+	if not r and #PriceRatio.ring >= 5 then
+		local s = 0
+		for _, v in ipairs(PriceRatio.ring) do s += v end
+		r = s / #PriceRatio.ring
+	end
+	return math.max(0, math.floor((tonumber(catalog) or 0) * (r or 1) + 0.5))
+end
+Players.PlayerRemoving:Connect(function(p) PriceRatio.user[p.UserId] = nil end)]=],
+			},
+			{ -- 02_note
+				find = [=[
+	r = math.max(0, math.floor(r))
+	if not isAd and r <= 0 then return end]=],
+				replace = [==[
+	r = math.max(0, math.floor(r))
+	if not isAd and r <= 0 then return end
+	if not est and not isAd and meta then PriceRatio.note(uid, r, meta.p) end   -- [RevenueFix152]]==],
+			},
+			{ -- 03_pass
+				find = [=[
+		local ev = { i = idStr, t = os.time(), u = uid, p = passId, k = "gp", r = meta.p, e = 1 }
+		local isNew, first = claim(uid, idStr, meta.p, passId, nil, passId)
+		if isNew == false then return end
+		if first then ev.f = 1 end
+		if isNew and meta.pts then psAdd(uid, "b", meta.pts, meta.p) end]=],
+				replace = [=[
+		-- [RevenueFix152] prix estimé réellement payé (prix régional), au lieu du plein prix catalogue
+		local paid = PriceRatio.estimate(uid, meta.p)
+		local ev = { i = idStr, t = os.time(), u = uid, p = passId, k = "gp", r = paid, e = 1 }
+		local isNew, first = claim(uid, idStr, paid, passId, nil, passId)
+		if isNew == false then return end
+		if first then ev.f = 1 end
+		if isNew and meta.pts then psAdd(uid, "b", meta.pts, paid) end]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX15">
+			<Properties>
+				<string name="Name">ServerPanel152</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🌐 v152 (à installer APRÈS la v151) : « FIND MATCH » ouvre toujours le panel des serveurs + boutons Join avec son, appui et texte d'état  —  installeur v152
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v152.ServerPanel152)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v152.ServerPanel152)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v152.ServerPanel152)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "ServerPanel152", title = "🌐 v152 (à installer APRÈS la v151) : « FIND MATCH » ouvre toujours le panel des serveurs + boutons Join avec son, appui et texte d'état",
+	version = 1, marker = "[ServerPanel152]",
+	targets = {
+		{ path = { "StarterGui", "UIFocusSystem", "UI_FOCUS_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- F1
+				find = [=[
+	{ Id = "DailyTool", ScreenGui = "Daily tool", Trigger = "Visible", Path = { "DailyTool" } },]=],
+				replace = [=[
+	{ Id = "DailyTool", ScreenGui = "Daily tool", Trigger = "Visible", Path = { "DailyTool" } },
+	-- [ServerPanel152] 🌐 panel des serveurs (Servers ▸ ShopFrame). AVANT : si une autre fenêtre était
+	--   ouverte (How to Play, Quest, Shop…), UIFocus cachait « Servers » dès son ouverture → son script
+	--   croyait qu'on l'avait fermé et le refermait. « FIND MATCH » semblait juste fermer la popup.
+	--   Maintenant c'est une fenêtre comme les autres : elle passe DEVANT, puis l'autre revient à sa fermeture.
+	--   CameraEffects = false : il a déjà son propre flou, et on ne touche pas au FOV des armes en PvP.
+	{ Id = "Servers", ScreenGui = "Servers", Trigger = "Visible", Path = { "ShopFrame" }, KeepWholeGui = true,
+		CameraEffects = false, KeepScreenGuis = { "ServerBrowserOverlay" } },]=],
+			},
+			{ -- F2
+				find = [=[
+	"AntiFlyTPGui", "ServerBrowserOverlay", "DamagePopupContainer",]=],
+				replace = [=[
+	-- [ServerPanel152] « ServerBrowserOverlay » (fond invisible du panel des serveurs) n'est plus une
+	--   notification : sinon il passait AU-DESSUS du panel (devenu une fenêtre) et bloquait ses boutons.
+	--   Il reste visible avec le panel grâce à KeepScreenGuis (fenêtre « Servers ») et va dans ControlScreenGuis.
+	"AntiFlyTPGui", "DamagePopupContainer",]=],
+			},
+			{ -- F3
+				find = [=[
+	"ChargeBarGui",
+}]=],
+				replace = [=[
+	"ChargeBarGui",
+	"ServerBrowserOverlay",   -- [ServerPanel152] jamais remonté au-dessus d'une fenêtre
+}]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "EmptyArenaPrompt" }, class = "LocalScript", edits = {
+			{ -- E1
+				find = [=[
+	goBtn.Activated:Connect(function() close() ; openServerBrowser() end)]=],
+				replace = [=[
+	-- [ServerPanel152] « FIND MATCH » : on ouvre le panel PUIS on vérifie qu'il est vraiment à l'écran.
+	--   Pas encore là (menu en cours de chargement, autre fenêtre devant…) → 2e essai ; la popup ne se
+	--   ferme qu'une fois le panel ouvert. Le bouton affiche « OPENING... » pendant l'attente.
+	local function browserShown()
+		local sg = playerGui:FindFirstChild("Servers")
+		local f = sg and sg:IsA("ScreenGui") and sg.Enabled and sg:FindFirstChild("ShopFrame", true)
+		return f ~= nil and f:IsA("GuiObject") and f.Visible
+	end
+	local opening = false
+	goBtn.Activated:Connect(function()
+		if opening then return end
+		opening = true
+		local lbl = goBtn:FindFirstChildWhichIsA("TextLabel")
+		if lbl then lbl.Text = "OPENING..." end
+		openServerBrowser()
+		task.delay(0.4, function()
+			if my ~= closeToken then return end
+			if browserShown() then close() return end
+			openServerBrowser()   -- 2e essai
+			task.delay(0.8, function()
+				if my ~= closeToken then return end
+				close()
+				if not browserShown() then openServerBrowser() end   -- dernier essai, popup fermée
+			end)
+		end)
+	end)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "1v1 cross server local" }, class = "LocalScript", edits = {
+			{ -- J0
+				find = [=[
+local DEPTH3D = 4]=],
+				replace = [=[
+local DEPTH3D = 4
+-- [ServerPanel152] 🔊 sons + texte d'état des boutons Join (les cartes sont des COPIES du gabarit :
+--   le script global des clics les ignorait, car la copie garde l'attribut « déjà branché »).
+local JoinUI = {
+	CLICK = "Sound4",   -- même son de clic que tous les boutons (clickguibutton sound)
+	-- (le son de SURVOL vient déjà du script global « all boutoon sounds », copies comprises)
+	TEXT = { joining = "Joining...", teleport = "Teleporting...", full = "Server Full", wait = "Wait...",
+		closed = "Server Closed", failed = "Try Again", restricted = "PvP Restricted" },
+	current = nil,      -- { show = function(state) } du bouton en cours
+}
+function JoinUI.play(name)
+	local s = game:GetService("SoundService"):FindFirstChild(name)
+	if s and s:IsA("Sound") then s:Play() end
+end]=],
+			},
+			{ -- J1
+				find = [=[
+		local joining = false
+		local originalText = joinBtn:IsA("TextButton") and joinBtn.Text
+		local joinAttempt = 0
+		local function resetJoin()
+			joining = false
+			joinAttempt += 1
+			if joinBtn.Parent and originalText then joinBtn.Text = originalText end
+		end
+		table.insert(joinResets, resetJoin)
+		joinBtn.Activated:Connect(function()
+			if joining then return end
+			if data.fake then return end   -- carte de démonstration (le bouton s'enfonce déjà en 3D)
+			joinServerEvent = ReplicatedStorage:FindFirstChild("JoinArenaServer")
+			if not joinServerEvent or not joinServerEvent:IsA("RemoteEvent") then
+				warn("[ServerBrowser] JoinArenaServer indisponible (serveur non installé ?)")
+				return
+			end
+			joining = true
+			if joinBtn:IsA("TextButton") then joinBtn.Text = "..." end
+			joinAttempt += 1
+			local attempt = joinAttempt
+			local ok, err = pcall(function() joinServerEvent:FireServer(data.jobId) end)
+			if not ok then resetJoin(); warn("[ServerBrowser] Join : " .. tostring(err)); return end
+			task.delay(15, function()
+				if joining and attempt == joinAttempt then resetJoin() end
+			end)
+		end)]=],
+				replace = [=[
+		local joining = false
+		local originalText = joinBtn:IsA("TextButton") and joinBtn.Text
+		local joinAttempt = 0
+		-- [ServerPanel152] le texte « Join » est dans un TextLabel ENFANT (le « ... » d'avant était invisible)
+		local joinLbl = joinBtn:FindFirstChild("TextLabel")
+		local joinBase = joinLbl and joinLbl:IsA("TextLabel") and joinLbl.Text or nil
+		local isFull = total >= Players.MaxPlayers
+		local function setLbl(t)
+			if joinLbl and joinLbl.Parent and joinBase then joinLbl.Text = t end
+		end
+		if isFull then setLbl("Full") end
+		local function resetJoin()
+			joining = false
+			joinAttempt += 1
+			if joinBtn.Parent and originalText then joinBtn.Text = originalText end
+			setLbl(isFull and "Full" or joinBase)
+			if JoinUI.current and JoinUI.current.btn == joinBtn then JoinUI.current = nil end
+		end
+		table.insert(joinResets, resetJoin)
+		-- échec renvoyé par le serveur : message 2,5 s sur CE bouton, puis retour à « Join »
+		local function showFail(reason)
+			joinAttempt += 1
+			local a = joinAttempt
+			joining = true   -- bloque un double appui pendant le message
+			setLbl(JoinUI.TEXT[reason] or JoinUI.TEXT.failed)
+			task.delay(2.5, function() if a == joinAttempt then resetJoin() end end)
+		end
+		joinBtn.Activated:Connect(function()
+			JoinUI.play(JoinUI.CLICK)   -- [ServerPanel152] le son de clic, même si on attend déjà
+			if joining then return end
+			if data.fake then return end   -- carte de démonstration (le bouton s'enfonce déjà en 3D)
+			joinServerEvent = ReplicatedStorage:FindFirstChild("JoinArenaServer")
+			if not joinServerEvent or not joinServerEvent:IsA("RemoteEvent") then
+				warn("[ServerBrowser] JoinArenaServer indisponible (serveur non installé ?)")
+				return
+			end
+			joining = true
+			if joinBtn:IsA("TextButton") and joinBtn.Text ~= "" then joinBtn.Text = "..." end
+			setLbl(JoinUI.TEXT.joining)
+			joinAttempt += 1
+			local attempt = joinAttempt
+			JoinUI.current = { btn = joinBtn, fail = showFail,
+				teleport = function() if attempt == joinAttempt then setLbl(JoinUI.TEXT.teleport) end end }
+			local ok, err = pcall(function() joinServerEvent:FireServer(data.jobId) end)
+			if not ok then resetJoin(); warn("[ServerBrowser] Join : " .. tostring(err)); return end
+			task.delay(15, function()
+				if joining and attempt == joinAttempt then showFail("failed") end
+			end)
+		end)]=],
+			},
+			{ -- J2
+				find = [=[
+			failureConn = failureRemote.OnClientEvent:Connect(function()
+				resetJoins()
+				if isOpen then refresh(false) end
+			end)]=],
+				replace = [=[
+			failureConn = failureRemote.OnClientEvent:Connect(function(reason)
+				-- [ServerPanel152] le bouton qui attendait affiche POURQUOI (plein, attente, fermé…)
+				local cur = JoinUI.current
+				JoinUI.current = nil
+				resetJoins()
+				if cur and cur.btn.Parent then cur.fail(type(reason) == "string" and reason or "failed") end
+				if isOpen then refresh(false) end
+			end)]=],
+			},
+			{ -- J3
+				find = [=[
+print("✅ ServerBrowserDisplay v5.2 chargé (GUI récupérable + anchors persistants)")]=],
+				replace = [=[
+print("✅ ServerBrowserDisplay v5.2 chargé (GUI récupérable + anchors persistants)")
+-- [ServerPanel152] téléport accepté par Roblox → « Teleporting... » sur le bouton choisi
+localPlayer.OnTeleport:Connect(function(state)
+	if state == Enum.TeleportState.Started or state == Enum.TeleportState.InProgress then
+		local cur = JoinUI.current
+		if cur and cur.btn.Parent then cur.teleport() end
+	end
+end)]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "cross-server 1v1" }, class = "Script", edits = {
+			{ -- S1
+				find = [=[
+	local now = os.clock()
+	if joinDebounce[player.UserId] and now - joinDebounce[player.UserId] < JOIN_COOLDOWN then
+		return
+	end]=],
+				replace = [=[
+	local now = os.clock()
+	if joinDebounce[player.UserId] and now - joinDebounce[player.UserId] < JOIN_COOLDOWN then
+		joinFailedEvent:FireClient(player, "wait")   -- [ServerPanel152] avant : rien → bouton bloqué 15 s
+		return
+	end]=],
+			},
+			{ -- S2
+				find = [=[
+	if not ok then
+		warn("[ServerBrowser] Téléport échoué:", err)
+		joinFailedEvent:FireClient(player)
+	end
+end)
+
+TeleportService.TeleportInitFailed:Connect(function(player, result, message)
+	warn("[ServerBrowser] TeleportInitFailed:", result, message)
+	if player and player.Parent then
+		joinFailedEvent:FireClient(player)
+	end
+end)]=],
+				replace = [=[
+	if not ok then
+		warn("[ServerBrowser] Téléport échoué:", err)
+		joinFailedEvent:FireClient(player, "failed")
+	end
+end)
+
+TeleportService.TeleportInitFailed:Connect(function(player, result, message)
+	warn("[ServerBrowser] TeleportInitFailed:", result, message)
+	if player and player.Parent then
+		-- [ServerPanel152] raison lisible pour le bouton du joueur (texte fixe, rien d'autre n'est envoyé)
+		local reason = "failed"
+		if result == Enum.TeleportResult.GameFull then reason = "full"
+		elseif result == Enum.TeleportResult.GameEnded then reason = "closed"
+		elseif result == Enum.TeleportResult.Flooded or result == Enum.TeleportResult.IsTeleporting then reason = "wait" end
+		joinFailedEvent:FireClient(player, reason)
+	end
+end)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

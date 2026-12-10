@@ -1,0 +1,2 @@
+C.RefreshInterval = 0.5 -- contrôle léger des chemins dans les ScreenGui connus  [Perf152] 0.25 → 0.5 (filet de
+	-- sécurité seulement : les ouvertures / fermetures sont vues tout de suite par les signaux)

@@ -1,0 +1,1 @@
+	return _G.SafeTeleport(character, tpPart.CFrame * CFrame.new(0, 5, 0))

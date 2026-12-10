@@ -1,0 +1,1 @@
+local MAX_HOLD    = 0.5 -- secondes max figé

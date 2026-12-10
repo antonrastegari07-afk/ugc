@@ -1,0 +1,34 @@
+{
+ "id": "MapVote152",
+ "title": "🗳️ v152 (à installer APRÈS ServerPanel152) : vote de map = toutes les UI cachées + bouton Exit Arena à droite du panneau",
+ "version": 1,
+ "marker": "[MapVote152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [
+  {
+   "path": [
+    "StarterGui",
+    "UIFocusSystem",
+    "UI_FOCUS_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "F1"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "PVPmapvoting"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "V1",
+    "V2"
+   ]
+  }
+ ],
+ "creates": []
+}

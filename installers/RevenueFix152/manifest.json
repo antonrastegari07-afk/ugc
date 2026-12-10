@@ -1,0 +1,23 @@
+{
+ "id": "RevenueFix152",
+ "title": "RevenueFix152 — revenus : prix réellement payés (prix régionaux / réductions) aussi pour les gamepass",
+ "version": 1,
+ "marker": "[RevenueFix152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [
+  {
+   "path": [
+    "ServerScriptService",
+    "ECONOMY STATS"
+   ],
+   "class": "Script",
+   "edits": [
+    "01_ratio",
+    "02_note",
+    "03_pass"
+   ]
+  }
+ ],
+ "creates": []
+}

@@ -1,0 +1,62 @@
+{
+ "id": "PvPRestrict152",
+ "title": "PvPRestrict152 — restriction PvP temporaire des tricheurs (fly / tp / speed)",
+ "version": 1,
+ "marker": "[PvPRestrict152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [
+  {
+   "path": [
+    "ServerScriptService",
+    "anti fly/tp server"
+   ],
+   "class": "Script",
+   "edits": [
+    "01_report"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "tp1v1 new gestion"
+   ],
+   "class": "Script",
+   "edits": [
+    "02_enter",
+    "03_force",
+    "04_exit_fn",
+    "05_exit_end"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "cross-server 1v1"
+   ],
+   "class": "Script",
+   "edits": [
+    "06_join"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "ServerScriptService"
+   ],
+   "name": "PvPRestrict152",
+   "class": "Script",
+   "file": "PvPRestrict152.new.lua"
+  },
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "PvPRestrictNotice152",
+   "class": "LocalScript",
+   "file": "PvPRestrictNotice152.new.lua"
+  }
+ ]
+}

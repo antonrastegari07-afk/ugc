@@ -1,0 +1,1 @@
+C.RefreshInterval = 0.25 -- contrôle léger des chemins dans les ScreenGui connus

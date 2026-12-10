@@ -1,0 +1,37 @@
+{
+ "id": "AimClose152",
+ "title": "🎯 v152 (à installer APRÈS la v151) : aide à la visée MOBILE un peu plus forte de près (de loin inchangé)",
+ "version": 1,
+ "marker": "[AimClose152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponFeelConfig"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "C1"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "A1",
+    "A2",
+    "A3",
+    "A4",
+    "A5"
+   ]
+  }
+ ],
+ "creates": []
+}

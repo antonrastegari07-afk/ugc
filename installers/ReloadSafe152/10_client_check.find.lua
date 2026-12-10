@@ -1,0 +1,1 @@
+	if isAreaLoaded(targetCF.Position) then return end -- cas normal : zéro attente

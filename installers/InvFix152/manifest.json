@@ -1,0 +1,22 @@
+{
+ "id": "InvFix152",
+ "title": "InvFix152 — plus de trous dans la barre d'inventaire (armes temporaires, aller-retour PvP / obby)",
+ "version": 1,
+ "marker": "[InvFix152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "CustomBackpack"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_compact"
+   ]
+  }
+ ],
+ "creates": []
+}

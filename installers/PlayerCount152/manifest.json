@@ -1,0 +1,41 @@
+{
+ "id": "PlayerCount152",
+ "title": "PlayerCount152 — compteur de joueurs (total / PvP / obby / AFK) + historique (admin panel)",
+ "version": 1,
+ "marker": "[PlayerCount152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [
+  {
+   "path": [
+    "ServerStorage",
+    "AdminClientScripts.",
+    "Admin client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_tab_fn",
+    "02_tab_btn"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "ServerScriptService"
+   ],
+   "name": "PlayerCount152",
+   "class": "Script",
+   "file": "PlayerCount152.new.lua"
+  },
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "PresenceIdle152",
+   "class": "LocalScript",
+   "file": "PresenceIdle152.new.lua"
+  }
+ ]
+}

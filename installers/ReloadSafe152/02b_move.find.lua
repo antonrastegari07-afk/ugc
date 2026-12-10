@@ -1,0 +1,1 @@
+	return safeTeleport(character, floorTarget(character, targetPart))

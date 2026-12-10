@@ -1,0 +1,33 @@
+{
+ "id": "HowToPlay152",
+ "title": "HowToPlay152 — How to Play refait (texte, boutons style Settings) + 2 panneaux pub à côté",
+ "version": 1,
+ "marker": "[HowToPlay152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [
+  {
+   "path": [
+    "StarterGui",
+    "UIFocusSystem",
+    "UI_FOCUS_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_noblur"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "HowToPlay152",
+   "class": "LocalScript",
+   "file": "HowToPlay152.new.lua"
+  }
+ ],
+ "hook": "htp.hook.lua"
+}

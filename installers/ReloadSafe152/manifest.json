@@ -1,0 +1,66 @@
+{
+ "id": "ReloadSafe152",
+ "title": "ReloadSafe152 — reload AFK : plus jamais remis dans le sol / coincé dans la map",
+ "version": 1,
+ "marker": "[ReloadSafe152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [
+  {
+   "path": [
+    "ServerScriptService",
+    "checkpoints system"
+   ],
+   "class": "Script",
+   "edits": [
+    "00_cp_floor",
+    "00b_cp_helper",
+    "01_strict_sig",
+    "02_strict_fire",
+    "02b_move",
+    "02c_global",
+    "03_helpers",
+    "04_save_check",
+    "05_restore",
+    "06_confirm"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "SafeTPClient"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "07_client_const",
+    "08_client_area",
+    "09_client_hold",
+    "10_client_check",
+    "11_client_loop"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "tp1v1 new gestion"
+   ],
+   "class": "Script",
+   "edits": [
+    "12_exit_cp",
+    "13_exit_spawn"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "skipobby receip dev product"
+   ],
+   "class": "Script",
+   "edits": [
+    "14_skip"
+   ]
+  }
+ ],
+ "creates": []
+}

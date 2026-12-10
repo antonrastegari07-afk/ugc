@@ -1,0 +1,1 @@
+			_G.SafeTeleport(char, originalSpawn.CFrame * CFrame.new(0, 3, 0))

@@ -1,0 +1,20 @@
+{
+ "id": "PvPButtonsGuard152",
+ "title": "PvPButtonsGuard152 — plus jamais de boutons PvP restés à l’écran (mobile)",
+ "version": 1,
+ "marker": "[PvPButtonsGuard152]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v152",
+ "targets": [],
+ "creates": [
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "PvPButtonsGuard152",
+   "class": "LocalScript",
+   "file": "PvPButtonsGuard152.new.lua"
+  }
+ ]
+}
