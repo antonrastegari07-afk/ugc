@@ -1,0 +1,509 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v153</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">RevenueFix153</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	RevenueFix153 — revenus : prix du pays comptés, réduction des membres (Plus/Premium) NON déduite (Roblox la paie)  —  installeur v153
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v153.RevenueFix153)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v153.RevenueFix153)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v153.RevenueFix153)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "RevenueFix153", title = "RevenueFix153 — revenus : prix du pays comptés, réduction des membres (Plus/Premium) NON déduite (Roblox la paie)",
+	version = 1, marker = "[RevenueFix153]",
+	targets = {
+		{ path = { "ServerScriptService", "ECONOMY STATS" }, class = "Script", edits = {
+			{ -- 01_realprice
+				find = [=[
+local giftNotes, recentIds = {}, {}]=],
+				replace = [=[
+local giftNotes, recentIds = {}, {}
+
+-- [RevenueFix153] 💱 REVENU RÉEL DU CRÉATEUR
+--   • PRIX DU PAYS (prix régionaux) : le joueur paie moins ET tu touches moins → on compte le prix payé.
+--   • RÉDUCTION DES MEMBRES (Roblox Plus / Premium, 10 à 20 %) : Roblox la PAIE au créateur → tu touches
+--     comme sans réduction → on NE la déduit PAS.
+--   Dev products : le reçu Roblox (CurrencySpent) donne le prix payé. Pour un membre, s'il montre une
+--     réduction en plus du prix de son pays, on remet le prix d'avant la réduction (10 % ou 20 % : on prend
+--     celui qui colle au « niveau de prix » de son pays ; sans niveau connu : 10 %, le plus prudent).
+--     Jamais plus que le prix catalogue.
+--   Gamepass (pas de reçu) : prix catalogue × niveau de prix du pays du joueur (GetUsersPriceLevelsAsync,
+--     lu à son arrivée, comme Roblox le conseille), sinon le rapport payé/catalogue de ses derniers reçus,
+--     sinon le prix catalogue (comme avant). Toujours marqué « estimé » (e = 1).
+--   Que des statistiques : aucun achat, aucun point, aucune récompense ne change.
+local RealPrice = { level = {} }
+local function loadPriceLevel(p)
+	local ok, res = pcall(function() return MarketReal:GetUsersPriceLevelsAsync({ p.UserId }) end)
+	if not ok or type(res) ~= "table" then return end
+	for _, info in ipairs(res) do
+		local okI, uid, lvl = pcall(function() return tonumber(info.UserId), tonumber(info.PriceLevel) end)
+		if okI and uid == p.UserId and lvl and lvl >= 1 and lvl <= 1000 and p.Parent then
+			RealPrice.level[uid] = lvl
+		end
+	end
+end
+Players.PlayerAdded:Connect(function(p) task.spawn(loadPriceLevel, p) end)
+for _, p in ipairs(Players:GetPlayers()) do task.spawn(loadPriceLevel, p) end
+Players.PlayerRemoving:Connect(function(p) RealPrice.level[p.UserId] = nil end)
+
+-- prix attendu dans le pays du joueur (nil = niveau inconnu). Roblox : jamais moins de 30 % du prix.
+function RealPrice.regional(uid, catalog)
+	local lvl, c = RealPrice.level[uid], tonumber(catalog) or 0
+	if not lvl or c <= 0 then return nil end
+	return math.clamp(math.floor(c * lvl / 1000 + 0.5), math.ceil(c * 0.3), c)
+end
+function RealPrice.isMember(uid)
+	local pl = Players:GetPlayerByUserId(uid)
+	return pl ~= nil and pl.MembershipType ~= Enum.MembershipType.None
+end
+-- dev product : montant à compter (prix payé, sans la réduction membre que Roblox paie)
+function RealPrice.product(uid, paid, catalog)
+	catalog = tonumber(catalog) or 0
+	if catalog <= 0 or paid >= catalog or not RealPrice.isMember(uid) then return paid end
+	local reg = RealPrice.regional(uid, catalog)
+	-- le reçu est déjà au prix de son pays → aucune réduction membre dedans
+	if reg and math.abs(paid - reg) <= math.max(1, catalog * 0.03) then return paid end
+	local best, bestGap = paid, math.huge
+	for _, d in ipairs({ 0.10, 0.20 }) do
+		local before = math.floor(paid / (1 - d) + 0.5)
+		if before <= catalog then
+			local gap = reg and math.abs(before - reg) or d   -- sans niveau connu : 10 % (prudent)
+			if gap < bestGap then best, bestGap = before, gap end
+		end
+	end
+	return math.min(catalog, best)
+end
+
+-- rapport payé / catalogue des derniers reçus (secours pour les gamepass si le niveau est inconnu)
+local PriceRatio = { user = {}, ring = {}, pos = 0 }
+function PriceRatio.note(uid, paid, catalog)
+	paid, catalog = tonumber(paid), tonumber(catalog)
+	if not (paid and catalog and catalog > 0 and paid > 0) then return end
+	local r = math.clamp(paid / catalog, 0.05, 1)
+	PriceRatio.user[uid] = r
+	PriceRatio.pos = PriceRatio.pos % 200 + 1
+	PriceRatio.ring[PriceRatio.pos] = r
+end
+-- gamepass : prix du pays (réduction membre ignorée, Roblox la paie)
+function RealPrice.pass(uid, catalog)
+	local reg = RealPrice.regional(uid, catalog)
+	if reg then return reg end
+	local r = PriceRatio.user[uid]
+	if not r and #PriceRatio.ring >= 5 then
+		local s = 0
+		for _, v in ipairs(PriceRatio.ring) do s += v end
+		r = s / #PriceRatio.ring
+	end
+	return math.max(0, math.floor((tonumber(catalog) or 0) * (r or 1) + 0.5))
+end
+Players.PlayerRemoving:Connect(function(p) PriceRatio.user[p.UserId] = nil end)]=],
+			},
+			{ -- 02_product
+				find = [=[
+	r = math.max(0, math.floor(r))
+	if not isAd and r <= 0 then return end]=],
+				replace = [=[
+	r = math.max(0, math.floor(r))
+	if not isAd and r <= 0 then return end
+	-- [RevenueFix153] membre Plus/Premium : on remet la réduction que Roblox paie au créateur
+	if not est and not isAd and meta then
+		r = RealPrice.product(uid, r, meta.p)
+		PriceRatio.note(uid, r, meta.p)
+	end]=],
+			},
+			{ -- 03_pass
+				find = [=[
+		local ev = { i = idStr, t = os.time(), u = uid, p = passId, k = "gp", r = meta.p, e = 1 }
+		local isNew, first = claim(uid, idStr, meta.p, passId, nil, passId)
+		if isNew == false then return end
+		if first then ev.f = 1 end
+		if isNew and meta.pts then psAdd(uid, "b", meta.pts, meta.p) end]=],
+				replace = [=[
+		-- [RevenueFix153] prix du pays du joueur (avant : plein prix catalogue), réduction membre non déduite
+		local paid = RealPrice.pass(uid, meta.p)
+		local ev = { i = idStr, t = os.time(), u = uid, p = passId, k = "gp", r = paid, e = 1 }
+		local isNew, first = claim(uid, idStr, paid, passId, nil, passId)
+		if isNew == false then return end
+		if first then ev.f = 1 end
+		if isNew and meta.pts then psAdd(uid, "b", meta.pts, paid) end]=],
+			},
+		} },
+	},
+	creates = {
+	},
+	hook = (function()
+-- [RevenueFix153] vérification avant installation : RevenueFix152 (ancienne version de ce correctif)
+-- touche les MÊMES lignes du script ECONOMY STATS → il doit être retiré d'abord.
+local H = {}
+local function src()
+	local s = game:GetService("ServerScriptService"):FindFirstChild("ECONOMY STATS")
+	if not s then return "" end
+	local ok, v = pcall(function() return game:GetService("ScriptEditorService"):GetEditorSource(s) end)
+	if ok and type(v) == "string" then return v end
+	return s.Source
+end
+function H.precheck(reverse)
+	if reverse then return nil end
+	if string.find(src(), "[RevenueFix152]", 1, true) then
+		return "RevenueFix152 (l'ancienne version de ce correctif) est installé.\n"
+			.. "   Retire-le d'abord :  require(game.ServerStorage.INSTALLERS_v152.RevenueFix152)(\"uninstall\")\n"
+			.. "   puis relance cette commande. Rien n'a été modifié."
+	end
+	return nil
+end
+function H.prepare(reverse)
+	return { installed = string.find(src(), "[RevenueFix153]", 1, true) ~= nil, lines = {} }
+end
+function H.apply() return {} end
+function H.revert() return {} end
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

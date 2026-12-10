@@ -1,0 +1,24 @@
+{
+ "id": "RevenueFix153",
+ "title": "RevenueFix153 — revenus : prix du pays comptés, réduction des membres (Plus/Premium) NON déduite (Roblox la paie)",
+ "version": 1,
+ "marker": "[RevenueFix153]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v153",
+ "targets": [
+  {
+   "path": [
+    "ServerScriptService",
+    "ECONOMY STATS"
+   ],
+   "class": "Script",
+   "edits": [
+    "01_realprice",
+    "02_product",
+    "03_pass"
+   ]
+  }
+ ],
+ "creates": [],
+ "hook": "rev153.hook.lua"
+}

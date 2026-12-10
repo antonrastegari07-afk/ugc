@@ -1,5 +1,7 @@
 # 💰 v152 — Revenus réels : réduction Premium et prix par pays
 
+> ⚠️ **Remplacé par RevenueFix153 (v153)** : la réduction des membres Plus/Premium ne doit pas être déduite (Roblox la paie au créateur). Installe RevenueFix153 à la place.
+
 ## Installation
 
 ```lua
