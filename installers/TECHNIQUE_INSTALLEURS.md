@@ -1,0 +1,180 @@
+# Technique des installeurs — guide pour un autre chat Claude
+
+> **À l'utilisateur :** au début d'un nouveau chat, écris simplement :
+> « Lis `installers/TECHNIQUE_INSTALLEURS.md` et suis-le pour toutes mes demandes. »
+> et envoie ton dernier fichier de jeu complet (`.rbxl`).
+
+Ce document explique **exactement** comment les installeurs de ce dépôt sont fabriqués, testés et livrés.
+
+---
+
+## 1. Règles permanentes (demandées par l'utilisateur)
+
+- **Langue :** répondre en **français simple**, avec un récap court à la fin de chaque livraison.
+- **Format :** les installeurs sont des **ModuleScripts** dans un fichier `.rbxmx`, nommé `INSTALLERS_vXXX`. L'utilisateur le glisse dans `ServerStorage`, puis tape dans la barre de commande de Studio :
+  - `require(game.ServerStorage.INSTALLERS_vXXX.<Id>)("check")` vérifie sans rien changer ;
+  - `require(game.ServerStorage.INSTALLERS_vXXX.<Id>)()` installe ;
+  - `require(game.ServerStorage.INSTALLERS_vXXX.<Id>)("uninstall")` retire.
+- **Ce que chaque installeur doit garantir :**
+  - expliquer **quels scripts il modifie et pourquoi** (dans le LISEZMOI et dans les commentaires du code) ;
+  - **0 lag, 0 exploit, 0 gain ou perte de points involontaire, ne rien détruire** ;
+  - **réversible** (`uninstall`) et **relançable sans doublon** ;
+  - un point d'annulation **Ctrl+Z** (ChangeHistoryService), des messages `[OK]` / `[ERREUR]` dans la console ;
+  - les chaînes longues `[=[ ]=]` pour le code injecté.
+- **Une livraison = un nouveau nom + un nouveau numéro de version** : `Fixes152`, bundle `v152`, etc.
+- **Pas de boucle permanente** (`while true`, `Heartbeat` qui tourne toujours) : tout passe par des **événements**.
+- **Livrables :** un dossier `installers/<Id>/` avec `LISEZMOI.md`, le `.rbxmx` copié dans `installers/`, et un récap en français. Les fichiers sont envoyés à l'utilisateur.
+- **Git :**
+  - commit + push uniquement sur la branche de travail de la session ;
+  - pas de pull request sauf si l'utilisateur la demande ;
+  - aucun nom de modèle d'IA dans les commits.
+- **Interdits :**
+  - installer `PointsSafety` ;
+  - tout texte en jeu qui renvoie hors de Roblox ;
+  - réactiver les animations d'équipement des anciennes armes ;
+  - le contour blanc sur les boutons d'arme pendant la visée ;
+  - la vue mobile en 1re personne par défaut.
+- **À garder :** le `SnapRadius` du tir automatique reste réduit (0.70).
+- **Confidentialité :** l'email de l'utilisateur est privé.
+- **Questions :** les poser en texte normal dans la réponse. Les fenêtres de question ne s'affichent pas chez l'utilisateur.
+
+---
+
+## 2. Les outils (dans `installers/tools/`)
+
+| Fichier | Rôle |
+|---|---|
+| `rbxl.py` | Extrait **tous les scripts** d'un `.rbxl` binaire en fichiers `.lua` (+ `_INDEX.tsv`, `_TREE.tsv`) |
+| `texts.py` | Affiche tous les `Text` des objets sous un chemin (pour lire les prix et labels en jeu) |
+| `attrs.py` | Lit les attributs (utilisé par `prices.py`) |
+| `prices.py` | Liste les TextLabels qui ont l'attribut `LivePriceId` (prix affichés en jeu) |
+| `lp/check.js` | Vérifie la **syntaxe Luau** d'un fichier (via luaparse + pré-traitement) |
+| `lp/globals.js` | Signale toute **nouvelle variable globale** ajoutée par un patch (typo = bug) |
+| `../build.py` | Applique, teste, vérifie la désinstallation et **fabrique le `.rbxmx`** |
+| `build.sh` | Lance `build.py` avec les deux vérificateurs |
+| `exemple_mk151.py` | Exemple réel de **générateur** d'installeur (v151) |
+| `../core/_Core.lua` | Le **moteur** qui tourne dans Studio (copié dans chaque `.rbxmx`) |
+
+**Installation, une seule fois :**
+```bash
+pip install lz4 zstandard
+cd installers/tools/lp && npm install
+```
+
+---
+
+## 3. Étape 1 — extraire le jeu actuel
+
+L'utilisateur envoie son `.rbxl`. On l'extrait **dans un dossier à part** (le scratchpad, jamais le dépôt) :
+```bash
+python3 -I installers/tools/rbxl.py <jeu.rbxl> <scratch>/extractedNN
+```
+Ensuite :
+- lire `_INDEX.tsv` pour trouver les scripts (`grep -rn` dans le dossier) ;
+- **comparer** le script réel avec la sortie du dernier installeur. Si ce n'est pas identique, l'utilisateur a modifié le jeu, et on part de **sa** version.
+
+Pour lire des textes ou prix affichés en jeu :
+```bash
+python3 -I installers/tools/texts.py <jeu.rbxl> "StarterGui/PointsShop"
+```
+⚠️ Les prix des boutons peuvent être remplacés en jeu par le vrai prix Roblox (LivePrices). La source fiable est `ReplicatedStorage/ProductCatalog`.
+
+---
+
+## 4. Étape 2 — le principe du patch (find / replace)
+
+Un installeur **ne réécrit jamais un script entier**. Il fait des remplacements précis :
+- chaque modification = un fichier `<Nom>.find.lua` (texte exact à trouver) + `<Nom>.replace.lua` (nouveau texte) ;
+- le texte `find` doit apparaître **exactement 1 fois** dans le script. Sinon tout s'arrête et **rien n'est modifié** (tout ou rien) ;
+- le texte `replace` contient toujours le **marqueur** de l'installeur, par exemple `-- [Fixes152]`. C'est ce qui permet de savoir s'il est déjà installé ;
+- **désinstaller** = appliquer les remplacements à l'envers, dans l'ordre inverse. `build.py` vérifie que ça redonne le script d'origine **octet pour octet**.
+
+Le moteur `_Core.lua`, dans Studio :
+1. trouve chaque script par son chemin (`{"ReplicatedStorage","WeaponSystem","WeaponController"}`) et refuse s'il y a 2 objets du même nom ;
+2. prépare **toutes** les modifications en mémoire. Un seul problème = rien n'est touché ;
+3. copie chaque script d'origine dans `ServerStorage ▸ BACKUP_<Id>_v<version>` ;
+4. écrit les nouveaux scripts (`ScriptEditorService:UpdateSourceAsync`) entre deux points ChangeHistory (Ctrl+Z possible) ;
+5. affiche `[OK]` / `[ERREUR]` avec la liste de ce qui a changé.
+
+Un manifest peut aussi :
+- **créer** de nouveaux scripts (`"creates"`) ;
+- lancer une étape spéciale (`"hook"` : un module Lua avec `precheck` / `prepare` / `apply`), par exemple pour créer des objets ou de l'UI.
+
+---
+
+## 5. Étape 3 — écrire un générateur `mkNNN.py`
+
+On ne tape pas les fichiers find / replace à la main. On écrit un petit script Python (voir `tools/exemple_mk151.py`) :
+
+```python
+import json
+S='<scratch>'; I='<repo>/installers'; OUT=I+'/Fixes152'
+src=open(S+'/installer_test/Fixes151__ReplicatedStorage_WeaponSystem_WeaponController.lua').read()
+def W(i,f,r,s=None):            # i = nom de l'edit, f = find, r = replace, s = autre script
+    t = src if s is None else s
+    assert t.count(f)==1,(i,t.count(f))   # le repère doit être UNIQUE
+    open(f'{OUT}/{i}.find.lua','w').write(f); open(f'{OUT}/{i}.replace.lua','w').write(r)
+
+W('N1', '''texte exact existant\n''', '''texte exact existant\n-- [Fixes152] explication en français\ncode ajouté\n''')
+...
+m={"id":"Fixes152","title":"... (à installer APRÈS la v151) : ...","version":1,"marker":"[Fixes152]",
+   "testroot":S+"/extractedNN","bundle":"v152","baseline":[...],
+   "targets":[{"path":["ReplicatedStorage","WeaponSystem","WeaponController"],"class":"ModuleScript","edits":["N1",...]}],
+   "creates":[]}
+json.dump(m,open(OUT+'/manifest.json','w'),ensure_ascii=False,indent=1)
+```
+
+**Points importants :**
+- **Partir du bon texte.** Si un script a déjà été modifié par des installeurs précédents qui ne sont pas encore dans le `.rbxl`, on part du résultat du build précédent (`installer_test/<IdPrécédent>__<chemin>.lua`). On décrit cette chaîne dans `"baseline"` : la liste des `{path, folder, edits}` déjà appliqués avant, dans l'ordre. `build.py` les rejoue pour retrouver l'état de départ.
+- `"testroot"` = le dossier extrait à utiliser pour ce test.
+- **Choisir des repères courts mais uniques** (1–3 lignes). Ne jamais prendre un repère que l'installeur lui-même modifie à un autre endroit.
+- **Commenter en français** dans le code ajouté : `-- [Fixes152] pourquoi`.
+- **Ne jamais ajouter de variable globale** : toujours `local`, ou un champ d'une table existante. `globals.js` bloque sinon.
+- Le serveur décide de tout ce qui touche aux points, aux achats et aux récompenses. On ne fait jamais confiance au client.
+
+---
+
+## 6. Étape 4 — construire et tester
+
+```bash
+bash installers/tools/build.sh <scratch>/extractedNN Fixes152
+```
+Il faut voir, pour chaque script :
+```
+✅ ReplicatedStorage > WeaponSystem > WeaponController: 15 edits, syntax OK, uninstall OK
+📦 .../installer_test/INSTALLERS_v152.rbxmx
+```
+- `syntax OK` = le Luau du résultat est valide ;
+- `uninstall OK` = la désinstallation redonne l'original exact ;
+- **aucune nouvelle globale** (sinon `NEW GLOBALS: ...` et échec).
+
+Un build partiel (avec un Id) écrit dans le dossier de test. On **copie ensuite** le `.rbxmx` dans `installers/` :
+```bash
+cp $TMPDIR/installer_test/INSTALLERS_v152.rbxmx installers/
+```
+Relire aussi le script final (`installer_test/Fixes152__....lua`) autour de chaque modification, pour vérifier la logique et pas seulement la syntaxe.
+
+---
+
+## 7. Étape 5 — livrer
+
+1. `installers/Fixes152/LISEZMOI.md` en français simple :
+   - quoi installer et dans quel ordre (« à installer APRÈS la v151 ») ;
+   - les 3 commandes (`check`, installer, `uninstall`) ;
+   - **chaque script modifié et pourquoi** ;
+   - ce qui a été vérifié (syntaxe, désinstallation, pas de boucle, pas d'exploit, pas de gain de points) ;
+   - comment tester en jeu.
+2. Commit + push sur la branche de travail (réessayer le push jusqu'à 4 fois si le réseau coupe).
+3. Envoyer à l'utilisateur le `.rbxmx` et le `LISEZMOI.md`.
+4. Récap court en français : ce qui a changé, ce qui a été vérifié, quoi tester.
+
+---
+
+## 8. Pièges déjà rencontrés
+
+- **Utiliser une fonction avant sa définition** dans un script Luau : elle vaut `nil`. Il faut la passer par une table (par exemple `Extra.stopVM = StopViewmodel` au moment de l'équipement).
+- **Personnage mort gardé en mémoire** (`PlayerCharacterDestroyBehavior` = Default) : l'ancienne arme peut continuer à écouter. Il faut la débrancher à `CharacterRemoving`.
+- **`SignalBehavior` = Deferred** : les événements arrivent un peu plus tard. Ne pas supposer un ordre immédiat.
+- **Prix affichés ≠ prix réels** : les labels du fichier sont des valeurs de secours. Lire `ProductCatalog`.
+- **Le jeu de l'utilisateur change entre deux livraisons** : toujours ré-extraire son dernier `.rbxl` et comparer avant de patcher.
+- Le réseau du conteneur bloque les API Roblox (`apis.roblox.com`, `economy.roblox.com`) : ne pas compter dessus.
