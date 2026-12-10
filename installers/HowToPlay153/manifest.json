@@ -1,0 +1,33 @@
+{
+ "id": "HowToPlay153",
+ "title": "HowToPlay153 — How to Play : apparence d’origine + texte corrigé + boutons 3D + vue figée + 2 panneaux pub",
+ "version": 1,
+ "marker": "[HowToPlay153]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v153",
+ "targets": [
+  {
+   "path": [
+    "StarterGui",
+    "UIFocusSystem",
+    "UI_FOCUS_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_blur"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "HowToPlay153",
+   "class": "LocalScript",
+   "file": "HowToPlay153.new.lua"
+  }
+ ],
+ "hook": "htp153.hook.lua"
+}

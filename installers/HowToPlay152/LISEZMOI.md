@@ -1,5 +1,7 @@
 # 📘 v152 — How to Play refait + 2 panneaux pub à côté
 
+> ⚠️ **Remplacé par HowToPlay153 (v153)**. Désinstalle HowToPlay152, puis installe HowToPlay153.
+
 ## Installation
 
 ```lua
