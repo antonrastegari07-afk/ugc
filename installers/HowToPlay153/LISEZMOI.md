@@ -1,5 +1,7 @@
 # 📘 v153 — HowToPlay153 : How to Play (apparence d'origine) + vue figée + 2 panneaux pub
 
+> ⚠️ **Remplacé par HowToPlay154 (v154)**. Désinstalle HowToPlay153, puis installe HowToPlay154.
+
 Remplace **HowToPlay152**.
 
 ## Installation

@@ -1,0 +1,42 @@
+{
+ "id": "PlayerCount154",
+ "title": "PlayerCount154 — compteur de joueurs (total / PvP / obby / AFK) + historique (admin panel) + statut AFK fiable",
+ "version": 1,
+ "marker": "[PlayerCount154]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v154",
+ "targets": [
+  {
+   "path": [
+    "ServerStorage",
+    "AdminClientScripts.",
+    "Admin client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_tab_fn",
+    "02_tab_btn"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "ServerScriptService"
+   ],
+   "name": "PlayerCount154",
+   "class": "Script",
+   "file": "PlayerCount154.new.lua"
+  },
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "PresenceIdle154",
+   "class": "LocalScript",
+   "file": "PresenceIdle154.new.lua"
+  }
+ ],
+ "hook": "pc154.hook.lua"
+}

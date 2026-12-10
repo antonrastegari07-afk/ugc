@@ -1,5 +1,7 @@
 # 👥 v152 — Compteur de joueurs (tous les serveurs) dans le panel admin
 
+> ⚠️ **Remplacé par PlayerCount154 (v154)** (statut AFK fiable, même historique). Désinstalle PlayerCount152, puis installe PlayerCount154.
+
 ## Installation
 
 ```lua

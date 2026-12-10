@@ -38,6 +38,14 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
 - **Pubs (v152, `HowToPlay152`) :** AdGui image seulement, panneaux de taille valide (8 × 4,5 à 32 × 18 studs)
   posés dans Studio, jamais derrière un mur ni sous l'interface, jamais aux joueurs inactifs (> 60 s)
   ni à ceux arrivés par reload AFK, `PolicyService.AreAdsAllowed` respecté, pas de pub en image de secours.
+  Depuis v154 (`HowToPlay154`) : panneaux 16:9 (12 × 6,75), un seul effet de flou allumé à la fois
+  + garde GPU (le flou de profondeur est coupé si les images/s baissent), aucun contour sur les boutons.
+- **Statut AFK (v154, `PlayerCount154`) :** une seule source de vérité = attribut `IdleAFK` du joueur
+  (posé par le SERVEUR). AFK = 2 min sans VRAIE action (touche, clic, doigt, molette, bouton manette,
+  stick > 0,6, souris ≥ 30 px), ou arrivé par un téléport vers ce jeu (reload AFK) tant qu'il n'a rien
+  touché (« AFK jusqu'à preuve du contraire »). Le focus de la fenêtre, les micro-mouvements, un stick
+  qui dérive et les capteurs ne comptent pas. Aucun message client n'est jeté (le dernier est appliqué
+  après l'anti-spam). Tout script qui a besoin de savoir si un joueur est AFK lit `IdleAFK`.
 - **À garder :** le `SnapRadius` du tir automatique reste réduit (0.70).
 - **Confidentialité :** l'email de l'utilisateur est privé.
 - **Questions :** l'utilisateur préfère des **questions à choix multiples** (fenêtres de question), qu'il peut cocher pendant le travail.
