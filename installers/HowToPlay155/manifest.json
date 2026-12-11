@@ -1,0 +1,55 @@
+{
+ "id": "HowToPlay155",
+ "title": "HowToPlay155 — How to Play : ouverture/fermeture comme Settings, panneaux pub qui suivent la fenêtre, vue rendue à l’instant",
+ "version": 1,
+ "marker": "[HowToPlay155]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v155",
+ "targets": [
+  {
+   "path": [
+    "StarterGui",
+    "UIFocusSystem",
+    "UI_FOCUS_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_blur"
+   ]
+  },
+  {
+   "path": [
+    "StarterGui",
+    "How to Play",
+    "HtpButton2",
+    "HtpButton",
+    "animations"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "02_entry",
+    "03_close"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "HowToPlay155",
+   "class": "LocalScript",
+   "file": "HowToPlay155.new.lua"
+  },
+  {
+   "parent": [
+    "ServerScriptService"
+   ],
+   "name": "HowToPlayJoin155",
+   "class": "Script",
+   "file": "HowToPlayJoin155.new.lua"
+  }
+ ],
+ "hook": "htp155.hook.lua"
+}

@@ -1,5 +1,7 @@
 # 📘 v154 — HowToPlay154 : How to Play (GPU allégé, panneaux 16:9 plus grands, boutons sans contour)
 
+> ⚠️ **Remplacé par HowToPlay155 (v155)**. Désinstalle HowToPlay154, puis installe HowToPlay155.
+
 Remplace **HowToPlay153** (et la 152).
 
 ## Installation (une ligne à la fois)

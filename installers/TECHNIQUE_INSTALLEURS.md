@@ -40,6 +40,10 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
   ni à ceux arrivés par reload AFK, `PolicyService.AreAdsAllowed` respecté, pas de pub en image de secours.
   Depuis v154 (`HowToPlay154`) : panneaux 16:9 (12 × 6,75), un seul effet de flou allumé à la fois
   + garde GPU (le flou de profondeur est coupé si les images/s baissent), aucun contour sur les boutons.
+- **How to Play (v155, `HowToPlay155`) :** s'ouvre / se ferme comme Settings et Streak (monte de 6 % en
+  0,3 s Back ; descend de 6 % en 0,22 s Quad In, via une copie sans scripts). Les panneaux pub lisent la
+  position de la fenêtre à chaque image (seulement fenêtre ouverte ou en fermeture) : même mouvement.
+  Vue et mouvements rendus dès le début de la fermeture.
 - **Statut AFK (v154, `PlayerCount154`) :** une seule source de vérité = attribut `IdleAFK` du joueur
   (posé par le SERVEUR). AFK = 2 min sans VRAIE action (touche, clic, doigt, molette, bouton manette,
   stick > 0,6, souris ≥ 30 px), ou arrivé par un téléport vers ce jeu (reload AFK) tant qu'il n'a rien
