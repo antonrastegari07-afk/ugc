@@ -1,5 +1,7 @@
 # 📘 v156 — HowToPlay156 : sortie fluide, panneaux tournés comme la référence, rangés seulement si AFK
 
+> ⚠️ **Remplacé par HowToPlay159 (v159)**. Désinstalle HowToPlay156, puis installe HowToPlay159.
+
 Remplace **HowToPlay155** (et les 152 à 154).
 
 ## Installation (une ligne à la fois)

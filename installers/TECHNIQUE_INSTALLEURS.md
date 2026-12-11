@@ -55,6 +55,12 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
   onglet ⚔️ PvP dans 🚨 A-CHEAT (OrderedDataStores `PvPRestrict_count` / `_last` / `_ban`, écrits seulement
   quand une sanction tombe). Un restreint qui entre dans la zone PvP (`Workspace ▸ SpeedZone`) est renvoyé
   à son checkpoint (`_G.SafeTeleport`). La notif « joined the 1v1 PVP » attend `InArena = true`.
+- **How to Play (v159, `HowToPlay159`, d'après la vidéo de référence) :** SEULEMENT à la 1re ouverture de la
+  partie (au join, < 180 s) : caméra reculée (38 studs, 22° vers le bas, place testée par Spherecast ; sinon
+  autres angles / plus haut ; pas de place → pas de recul), panneaux POSÉS dans le décor devant elle, image
+  nette. Fermeture : fenêtre 0,14 s, puis la caméra normale est rendue et mélangée depuis la place reculée
+  (0,1 s de pause + 0,85 s Quart Out, pas lié juste après la caméra Roblox) ; les panneaux restent, rangés à la
+  fin. Ouvertures suivantes : vue figée + flou, SANS recul et SANS panneaux. FOVOffset = 0 pour ce menu.
 - **Statut AFK (v154, `PlayerCount154`) :** une seule source de vérité = attribut `IdleAFK` du joueur
   (posé par le SERVEUR). AFK = 2 min sans VRAIE action (touche, clic, doigt, molette, bouton manette,
   stick > 0,6, souris ≥ 30 px), ou arrivé par un téléport vers ce jeu (reload AFK) tant qu'il n'a rien
