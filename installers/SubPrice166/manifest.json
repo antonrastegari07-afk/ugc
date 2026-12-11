@@ -1,0 +1,44 @@
+{
+ "id": "SubPrice166",
+ "title": "SubPrice166 — abonnements x5 / x10 (30 jours) au prix « jamais perdant » + ajoutés au ProductCatalog",
+ "version": 1,
+ "marker": "[SubPrice166]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v166",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "ProductCatalog"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_cat",
+    "02_products"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "GIFT_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "03_gift5",
+    "04_gift10"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "SubscriptionPopup"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "05_popup"
+   ]
+  }
+ ],
+ "creates": []
+}

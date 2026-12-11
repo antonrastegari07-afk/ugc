@@ -1,0 +1,1 @@
+local DEFAULT_PRICE = { sub = { [5] = 1999, [10] = 3999 }, perm = { [5] = 3999, [10] = 7999 } }   -- [SubPrice166] prix de secours (le vrai prix est lu chez Roblox)
