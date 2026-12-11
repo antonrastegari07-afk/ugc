@@ -1,0 +1,51 @@
+{
+ "id": "AimAssist164",
+ "title": "AimAssist164 — aide de visée façon Fortnite (mobile + manette), cercle PC proportionnel, tête -30 %, lunette = hors visée",
+ "version": 1,
+ "marker": "[AimAssist164]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v164",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_snap_api",
+    "02_radius_zoom",
+    "03_pc_cap",
+    "04_info",
+    "05_aa_step",
+    "06_scope_snap",
+    "07_auto_far",
+    "08_touch_friction",
+    "09_pad_friction"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponFeelConfig"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "10_cfg"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "ReplicatedStorage",
+    "WeaponSystem"
+   ],
+   "name": "AimAssistFN",
+   "class": "ModuleScript",
+   "file": "AimAssistFN.new.lua"
+  }
+ ]
+}

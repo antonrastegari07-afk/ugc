@@ -81,6 +81,17 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
   (`workspace.DescendantAdded` pour les zones, `zone.ChildAdded`, `model.DescendantAdded` pour les pièces streamées,
   `AncestryChanged` pour oublier un model sorti). Transparence / taille d'origine gardées par pièce (tables faibles)
   → une pièce qui revient après le streaming réapparaît bien. Testé en simulation : 0 scan en 100 s (avant 49).
+- **Lag (v164, `MapSwap164`) :** le changement de map PvP (toutes les ~10 min 23 s) posait jusqu'à 9 816 objets
+  en UNE image puis détruisait l'ancienne map en une image → gros freeze chez tous. `MapStage164.place` pose le décor
+  sûr (profondeur > 1, tout ancré, sans script, sans lien externe, hors model Atomic/Persistent) par paquets de 400
+  via `ServerStorage.MapStage164_Park`, le reste (scripts, portes…) arrive en une fois à la dernière image.
+- **Lag (v164, `LagClient164`) :** `Points` change CHAQUE seconde (time.lua) → ne jamais réagir à
+  `player.AttributeChanged` sans filtrer le nom de l'attribut (CustomBackpack reconstruisait le sac chaque seconde).
+- **Scripts désactivés :** `live_client.txt` (scratchpad) ne tient pas compte de `Disabled`. Pour savoir si un script
+  tourne vraiment, lire `Disabled` / `RunContext` dans le `.rbxl` (RunContext 2 = client, 1 = serveur, 0 = selon le parent).
+  Ex. : le LocalScript « test » (espion caméra) est `Disabled = true` ; « test new chcekpoint effects » est actif.
+- **Tests v164 :** simulations Luau dans `installers/<Id>/test/` (`python3 installers/<Id>/test/run.py <source>`) +
+  un test de combinaison (les 9 installeurs posés et retirés dans 40 ordres au hasard → fichiers identiques à l'origine).
 - **Règle anti-lag :** jamais de `workspace:GetDescendants()` dans une boucle ou un Heartbeat. Une lecture au
   démarrage + `DescendantAdded` / `ChildAdded`, ou `CollectionService:GetTagged`.
 - **Statut AFK (v154, `PlayerCount154`) :** une seule source de vérité = attribut `IdleAFK` du joueur

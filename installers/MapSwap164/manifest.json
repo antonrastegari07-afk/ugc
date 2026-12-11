@@ -1,0 +1,43 @@
+{
+ "id": "MapSwap164",
+ "title": "MapSwap164 — changement de map PvP sans pic de lag (map posée et détruite par petits paquets)",
+ "version": 1,
+ "marker": "[MapSwap164]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v164",
+ "targets": [
+  {
+   "path": [
+    "ServerScriptService",
+    "PVPMapManager "
+   ],
+   "class": "Script",
+   "edits": [
+    "01_place",
+    "02_destroy"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "affichage nb kill sur 100 daily pvp"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "03_find",
+    "04_loop"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "ServerScriptService"
+   ],
+   "name": "MapStage164",
+   "class": "ModuleScript",
+   "file": "MapStage164.new.lua"
+  }
+ ]
+}

@@ -1,0 +1,2 @@
+{ Id = "HowToPlay", ScreenGui = "How to Play", Trigger = "Visible", Path = { "HtpButton2" },
+		BlurSize = 0, FOVOffset = 0 }, -- [HowToPlay164] pas de zoom FOV (la caméra du join avance) ; le flou est fait par HowToPlay164

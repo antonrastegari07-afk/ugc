@@ -1,0 +1,34 @@
+{
+ "id": "SensDevice164",
+ "title": "SensDevice164 — sensibilités séparées par appareil (PC / mobile / console), copiées la 1re fois",
+ "version": 1,
+ "marker": "[SensDevice164]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v164",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "SettingsUI"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_extra",
+    "02_setvalue",
+    "03_load"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "time"
+   ],
+   "class": "Script",
+   "edits": [
+    "04_schema"
+   ]
+  }
+ ],
+ "creates": []
+}

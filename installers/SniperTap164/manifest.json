@@ -1,0 +1,42 @@
+{
+ "id": "SniperTap164",
+ "title": "SniperTap164 — option mobile : le sniper vise comme les autres armes (plus de tir au relâchement)",
+ "version": 1,
+ "marker": "[SniperTap164]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v164",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_holdscope"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "SettingsConfig"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "02_toggle"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "time"
+   ],
+   "class": "Script",
+   "edits": [
+    "03_schema"
+   ]
+  }
+ ],
+ "creates": []
+}

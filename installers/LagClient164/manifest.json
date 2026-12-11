@@ -1,0 +1,33 @@
+{
+ "id": "LagClient164",
+ "title": "LagClient164 — le sac (CustomBackpack) et CursorFreeUI ne se relancent plus chaque seconde quand les points montent",
+ "version": 1,
+ "marker": "[LagClient164]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v164",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "CustomBackpack"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_backpack"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "CursorFreeUI"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "02_cursor"
+   ]
+  }
+ ],
+ "creates": []
+}

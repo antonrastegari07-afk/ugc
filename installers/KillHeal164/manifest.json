@@ -1,0 +1,32 @@
+{
+ "id": "KillHeal164",
+ "title": "KillHeal164 — +75 PV au kill en arène (décidé par le serveur) + contour vert discret + son SoundService.KillHeal",
+ "version": 1,
+ "marker": "[KillHeal164]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v164",
+ "targets": [
+  {
+   "path": [
+    "ServerScriptService",
+    "CombatSystem",
+    "CombatServer"
+   ],
+   "class": "Script",
+   "edits": [
+    "01_heal"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "KillHealFX",
+   "class": "LocalScript",
+   "file": "KillHealFX.new.lua"
+  }
+ ]
+}

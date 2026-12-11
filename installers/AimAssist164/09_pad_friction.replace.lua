@@ -1,0 +1,1 @@
+local slow = Snap.AAGet() and Snap.AAFriction() or CI.AimSlowdownFactor(Aiming or Extra.lockAimOn)   -- [AimAssist164] mesuré en angle

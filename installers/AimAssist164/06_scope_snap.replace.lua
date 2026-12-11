@@ -1,0 +1,2 @@
+		-- [AimAssist164] dans la lunette : même aide que hors visée (demande joueur ; le cercle est mesuré en angle)
+		if not Snap.PreservesHit(detectOrigin, detectDir) then snapPos, snapF = Snap.GetTarget() end

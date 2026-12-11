@@ -1,0 +1,1 @@
+LP.AttributeChanged:Connect(function(a) if a ~= "UICursorFree" and a ~= "Points" then soon() end end)   -- [LagClient164] « Points » change chaque seconde : rien à voir avec la souris

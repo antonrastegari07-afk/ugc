@@ -1,0 +1,22 @@
+{
+ "id": "KillMarker164",
+ "title": "KillMarker164 — effet de kill au curseur plus net (plus de lueur floue, anneaux fins et rapides)",
+ "version": 1,
+ "marker": "[KillMarker164]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v164",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponVFX"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_sharp"
+   ]
+  }
+ ],
+ "creates": []
+}

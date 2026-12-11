@@ -1,0 +1,55 @@
+{
+ "id": "HowToPlay164",
+ "title": "HowToPlay164 — How to Play fiable : panneaux qui ne disparaissent plus, caméra sans saut, plus d'espace au bord ; sinon ouverture normale",
+ "version": 1,
+ "marker": "[HowToPlay164]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2h",
+ "bundle": "v164",
+ "targets": [
+  {
+   "path": [
+    "StarterGui",
+    "UIFocusSystem",
+    "UI_FOCUS_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_blur"
+   ]
+  },
+  {
+   "path": [
+    "StarterGui",
+    "How to Play",
+    "HtpButton2",
+    "HtpButton",
+    "animations"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "02_entry",
+    "03_close"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "HowToPlay164",
+   "class": "LocalScript",
+   "file": "HowToPlay164.new.lua"
+  },
+  {
+   "parent": [
+    "ServerScriptService"
+   ],
+   "name": "HowToPlayJoin164",
+   "class": "Script",
+   "file": "HowToPlayJoin164.new.lua"
+  }
+ ],
+ "hook": "htp164.hook.lua"
+}

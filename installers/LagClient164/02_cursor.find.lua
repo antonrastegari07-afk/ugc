@@ -1,0 +1,1 @@
+LP.AttributeChanged:Connect(function(a) if a ~= "UICursorFree" then soon() end end)

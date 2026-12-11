@@ -1,0 +1,41 @@
+{
+ "id": "PointsSnap164",
+ "title": "PointsSnap164 — photo quotidienne des points (≥ 200 000), gardée 1 mois jour pour jour, visible dans la fiche admin",
+ "version": 1,
+ "marker": "[PointsSnap164]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v164",
+ "targets": [
+  {
+   "path": [
+    "ServerScriptService",
+    "Admin server"
+   ],
+   "class": "Script",
+   "edits": [
+    "01_read"
+   ]
+  },
+  {
+   "path": [
+    "ServerStorage",
+    "AdminClientScripts.",
+    "Admin client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "02_card"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "ServerScriptService"
+   ],
+   "name": "PointsSnap164",
+   "class": "Script",
+   "file": "PointsSnap164.new.lua"
+  }
+ ]
+}
