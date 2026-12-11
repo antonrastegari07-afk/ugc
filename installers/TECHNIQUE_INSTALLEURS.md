@@ -266,3 +266,8 @@ Relire aussi le script final (`installer_test/Fixes152__....lua`) autour de chaq
   - Simulation : `python3 installers/HudTop168/test/run.py`. Pour le mock de `GuiService.TopbarInset`, il faut un `typeof` qui renvoie `"Rect"` : sinon le script prend la largeur de repli (120).
 - **Réglages d'objets du Workspace (StageLag168)** : l'ancienne valeur est gardée dans un attribut au nom de l'installeur, sur chaque objet. `prepare` compte les objets marqués et `revert` remet la valeur.
 - **Positions des pièces** : `props.py` ne lit pas les CFrame. Le petit lecteur `scratchpad/lag168/cf.py` lit le type 0x10 pour trouver ce qu'il y a autour d'un checkpoint.
+
+## Notes v169
+- AdminText169 : le vrai nom du script est « ADMIN ABUSE — CLIENT » (tiret long) ; le fichier extrait s'appelle « ADMIN ABUSE _ CLIENT.lua ».
+- Bannière : la largeur de chaque barre est dans `b.w` ; Ban.layout l'utilise si elle existe.
+- Admin client `textRow` : quand maxLen > 40, la case passe en TextWrapped et ajuste sa hauteur (de 44 à 240 px) quand le texte change.

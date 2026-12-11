@@ -1,0 +1,34 @@
+{
+ "id": "AdminText169",
+ "title": "AdminText169 — bannière Admin Abuse au style « pseudo : message » (photo ronde, pseudo turquoise, FredokaOne) + case Message du panneau admin qui s'agrandit",
+ "version": 1,
+ "marker": "[AdminText169]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v169",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ADMIN ABUSE — CLIENT"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_banner",
+    "02_layout"
+   ]
+  },
+  {
+   "path": [
+    "ServerStorage",
+    "AdminClientScripts.",
+    "Admin client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "03_textrow"
+   ]
+  }
+ ],
+ "creates": []
+}
