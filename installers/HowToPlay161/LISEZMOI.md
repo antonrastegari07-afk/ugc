@@ -1,5 +1,7 @@
 # 📘 v161 — HowToPlay161 : panneaux fiables au début, recul un peu plus haut si besoin, plus de flou, zoom 1,1 s
 
+> ⚠️ **Remplacé par HowToPlay162 (v162)**. Désinstalle HowToPlay161, puis installe HowToPlay162.
+
 Remplace **HowToPlay160** (et les versions 152 à 159).
 
 ## Installation (dans l'ordre)

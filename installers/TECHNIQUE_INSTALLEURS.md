@@ -72,6 +72,10 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
   Pièces invisibles (Transparency ≥ 0,9) ignorées pour la visibilité des pubs ; panneau caché → essai 25 % plus
   grand. Recul : même axe, 22° → 30° → 38° (limite, diagonale). Flou de profondeur aussi en recul, 0,8 stud net.
   Vol 1,1 s. Essais de vue : 40 × 0,3 s puis 1,5 s tant que la fenêtre est ouverte.
+- **How to Play (v162, `HowToPlay162`) :** vue restreinte → panneau caché par des murs : comme « Invisicam »,
+  les pièces qui le cachent passent à `LocalTransparencyModifier = 1` (client seulement, collisions intactes)
+  tant qu'il est là, remises à `park()`. Jamais un sol (touché par le dessus) ; terrain, sol devant le centre
+  ou > 40 pièces → pas de panneau.
 - **Statut AFK (v154, `PlayerCount154`) :** une seule source de vérité = attribut `IdleAFK` du joueur
   (posé par le SERVEUR). AFK = 2 min sans VRAIE action (touche, clic, doigt, molette, bouton manette,
   stick > 0,6, souris ≥ 30 px), ou arrivé par un téléport vers ce jeu (reload AFK) tant qu'il n'a rien
