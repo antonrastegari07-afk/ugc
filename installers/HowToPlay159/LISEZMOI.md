@@ -1,5 +1,7 @@
 # 📘 v159 — HowToPlay159 : caméra reculée au join, panneaux posés dans le décor, la caméra avance à la fermeture
 
+> ⚠️ **Remplacé par HowToPlay160 (v160)**. Désinstalle HowToPlay159, puis installe HowToPlay160.
+
 Remplace **HowToPlay156** (et les versions 152 à 155). Fait d'après la vidéo de référence, analysée image par image.
 
 ## Installation (dans l'ordre)

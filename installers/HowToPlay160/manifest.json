@@ -1,0 +1,55 @@
+{
+ "id": "HowToPlay160",
+ "title": "HowToPlay160 — How to Play : caméra reculée au join + panneaux posés dans le décor, la caméra avance à la fermeture (comme la référence) ; ensuite ouverture normale sans pubs",
+ "version": 1,
+ "marker": "[HowToPlay160]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v160",
+ "targets": [
+  {
+   "path": [
+    "StarterGui",
+    "UIFocusSystem",
+    "UI_FOCUS_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_blur"
+   ]
+  },
+  {
+   "path": [
+    "StarterGui",
+    "How to Play",
+    "HtpButton2",
+    "HtpButton",
+    "animations"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "02_entry",
+    "03_close"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "HowToPlay160",
+   "class": "LocalScript",
+   "file": "HowToPlay160.new.lua"
+  },
+  {
+   "parent": [
+    "ServerScriptService"
+   ],
+   "name": "HowToPlayJoin160",
+   "class": "Script",
+   "file": "HowToPlayJoin160.new.lua"
+  }
+ ],
+ "hook": "htp160.hook.lua"
+}

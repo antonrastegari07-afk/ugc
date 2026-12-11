@@ -61,6 +61,12 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
   nette. Fermeture : fenêtre 0,14 s, puis la caméra normale est rendue et mélangée depuis la place reculée
   (0,1 s de pause + 0,85 s Quart Out, pas lié juste après la caméra Roblox) ; les panneaux restent, rangés à la
   fin. Ouvertures suivantes : vue figée + flou, SANS recul et SANS panneaux. FOVOffset = 0 pour ce menu.
+- **How to Play (v160, `HowToPlay160`) :** comme la 159, mais : une SEULE direction testée (derrière le joueur,
+  axe de sa caméra) ; pas de place → comportement 156 (pas de recul, panneaux qui glissent). La caméra n'est
+  JAMAIS mise en `Scriptable` : elle reste `Custom` et la vue est posée par-dessus (RenderStep Last+90) → rien à
+  rendre à la fermeture, aucune caméra figée possible. Filet à chaque image (fenêtre plus à l'écran → fermeture).
+  Vol : 0,1 s + 1,4 s, vitesse 20·t·(1−t)³ (position 1 − (1−t)⁴·(1+4t)). Flou de profondeur : 1 stud net
+  autour des panneaux (avant 3), intensité 1.
 - **Statut AFK (v154, `PlayerCount154`) :** une seule source de vérité = attribut `IdleAFK` du joueur
   (posé par le SERVEUR). AFK = 2 min sans VRAIE action (touche, clic, doigt, molette, bouton manette,
   stick > 0,6, souris ≥ 30 px), ou arrivé par un téléport vers ce jeu (reload AFK) tant qu'il n'a rien
