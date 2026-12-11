@@ -76,6 +76,13 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
   les pièces qui le cachent passent à `LocalTransparencyModifier = 1` (client seulement, collisions intactes)
   tant qu'il est là, remises à `park()`. Jamais un sol (touché par le dessus) ; terrain, sol devant le centre
   ou > 40 pièces → pas de panneau.
+- **Lag (v163, `Perf163`) :** « apparition part obby » relisait TOUTE la map toutes les 2 s chez chaque joueur
+  (même défaut que NpcDialog_Client en v152). Maintenant : une lecture au départ, puis événements
+  (`workspace.DescendantAdded` pour les zones, `zone.ChildAdded`, `model.DescendantAdded` pour les pièces streamées,
+  `AncestryChanged` pour oublier un model sorti). Transparence / taille d'origine gardées par pièce (tables faibles)
+  → une pièce qui revient après le streaming réapparaît bien. Testé en simulation : 0 scan en 100 s (avant 49).
+- **Règle anti-lag :** jamais de `workspace:GetDescendants()` dans une boucle ou un Heartbeat. Une lecture au
+  démarrage + `DescendantAdded` / `ChildAdded`, ou `CollectionService:GetTagged`.
 - **Statut AFK (v154, `PlayerCount154`) :** une seule source de vérité = attribut `IdleAFK` du joueur
   (posé par le SERVEUR). AFK = 2 min sans VRAIE action (touche, clic, doigt, molette, bouton manette,
   stick > 0,6, souris ≥ 30 px), ou arrivé par un téléport vers ce jeu (reload AFK) tant qu'il n'a rien
@@ -98,7 +105,10 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
 | `texts.py` | Affiche tous les `Text` des objets sous un chemin (pour lire les prix et labels en jeu) |
 | `attrs.py` | Lit les attributs (utilisé par `prices.py`) |
 | `prices.py` | Liste les TextLabels qui ont l'attribut `LivePriceId` (prix affichés en jeu) |
-| `lp/check.js` | Vérifie la **syntaxe Luau** d'un fichier (via luaparse + pré-traitement) |
+| `luau/get.sh` | Télécharge le **vrai compilateur Luau** (une fois). `build.sh` l'utilise alors en priorité |
+| `luau/check.sh` | Syntaxe vérifiée par `luau-compile` : lit **tout** le Luau (types, if-expressions…) |
+| `luau/globals.py` | Comme `globals.js`, avec `luau-analyze` : bloque toute nouvelle globale inconnue |
+| `lp/check.js` | Vérifie la **syntaxe Luau** d'un fichier (via luaparse + pré-traitement) — de secours, ne lit pas les types Luau |
 | `lp/globals.js` | Signale toute **nouvelle variable globale** ajoutée par un patch (typo = bug) |
 | `../build.py` | Applique, teste, vérifie la désinstallation et **fabrique le `.rbxmx`** |
 | `build.sh` | Lance `build.py` avec les deux vérificateurs |
@@ -108,6 +118,7 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
 **Installation, une seule fois :**
 ```bash
 pip install lz4 zstandard
+bash installers/tools/luau/get.sh
 cd installers/tools/lp && npm install
 ```
 

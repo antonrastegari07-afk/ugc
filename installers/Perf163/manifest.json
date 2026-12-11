@@ -1,0 +1,23 @@
+{
+ "id": "Perf163",
+ "title": "Perf163 — lag : « apparition part obby » ne rescanne plus toute la map toutes les 2 s",
+ "version": 1,
+ "marker": "[Perf163]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v163",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "apparition part  obby"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_build",
+    "02_events"
+   ]
+  }
+ ],
+ "creates": []
+}

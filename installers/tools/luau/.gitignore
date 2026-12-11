@@ -1,0 +1,6 @@
+# binaires téléchargés par get.sh (non versionnés)
+luau
+luau-analyze
+luau-ast
+luau-compile
+*.zip
