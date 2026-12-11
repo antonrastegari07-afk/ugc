@@ -1,0 +1,22 @@
+{
+ "id": "MapVoteFix165",
+ "title": "MapVoteFix165 — vote de map : plus d'erreur PVPmapvoting:549 à chaque image pendant le chargement du gagnant",
+ "version": 1,
+ "marker": "[MapVoteFix165]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v165",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "PVPmapvoting"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_t0"
+   ]
+  }
+ ],
+ "creates": []
+}

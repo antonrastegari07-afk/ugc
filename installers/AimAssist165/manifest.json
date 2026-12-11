@@ -1,0 +1,51 @@
+{
+ "id": "AimAssist165",
+ "title": "AimAssist165 — visée équilibrée : headshots possibles, hitbox plus petites (PC + mobile), suivi plus faible de loin",
+ "version": 1,
+ "marker": "[AimAssist165]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v165",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_snap_api",
+    "02_cap",
+    "03_info",
+    "04_aa_step",
+    "05_scope_snap",
+    "06_auto_far",
+    "07_touch_friction",
+    "08_pad_friction"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponFeelConfig"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "09_cfg"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "ReplicatedStorage",
+    "WeaponSystem"
+   ],
+   "name": "AimAssistFN",
+   "class": "ModuleScript",
+   "file": "AimAssistFN.new.lua"
+  }
+ ],
+ "hook": "aa165.hook.lua"
+}

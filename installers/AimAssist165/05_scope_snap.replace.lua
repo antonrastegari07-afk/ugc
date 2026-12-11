@@ -1,0 +1,2 @@
+		-- [AimAssist165] dans la lunette : aide active comme hors visée, avec le MÊME cercle à l'écran (pas agrandi)
+		if not Snap.PreservesHit(detectOrigin, detectDir) then snapPos, snapF = Snap.GetTarget() end

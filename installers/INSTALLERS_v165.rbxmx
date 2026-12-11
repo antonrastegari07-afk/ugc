@@ -1,0 +1,818 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v165</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">AimAssist165</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	AimAssist165 — visée équilibrée : headshots possibles, hitbox plus petites (PC + mobile), suivi plus faible de loin  —  installeur v165
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v165.AimAssist165)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v165.AimAssist165)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v165.AimAssist165)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "AimAssist165", title = "AimAssist165 — visée équilibrée : headshots possibles, hitbox plus petites (PC + mobile), suivi plus faible de loin",
+	version = 1, marker = "[AimAssist165]",
+	targets = {
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- 01_snap_api
+				find = [=[
+	local Snap = {}]=],
+				replace = [=[
+	local Snap = {}
+	-- [AimAssist165] module d'aide façon Fortnite (chargé une seule fois ; absent = false → ancienne aide)
+	function Snap.AAGet()
+		if Snap.AA == nil then
+			local m = script.Parent:FindFirstChild("AimAssistFN")
+			local ok, mod = false, nil
+			if m then ok, mod = pcall(require, m) end
+			Snap.AA = (ok and type(mod) == "table") and mod or false
+		end
+		return Snap.AA or nil
+	end
+	-- [AimAssist165] ralentissement de la vue sur la cible (1 = vitesse normale)
+	function Snap.AAFriction()
+		local A = Snap.AAGet()
+		if not A or not GetSetting("SettingAimAssist", true) then return 1 end
+		return A.Friction()
+	end
+	-- [AimAssist165] plafond proportionnel à la taille du perso à l'écran (PC ET mobile) : de loin et dans
+	--   une visée, le cercle ne dépasse plus le corps. Le cercle garde sa taille en PIXELS (pas de × zoom :
+	--   en v164 il grossissait en visée et dans la lunette → hitbox trop grosses).
+	function Snap.BodyCapPx(depth)
+		if not depth or depth <= 0.5 then return math.huge end
+		local A = cfg.LiveFeel.Assist
+		local pxPerStud = camera.ViewportSize.Y / (2 * math.tan(math.rad(camera.FieldOfView) / 2) * depth)
+		return (IsMobile and (A.MobileBodyCap or 1.3) or (A.PCBodyCap or 1.0)) * 2.5 * pxPerStud
+	end]=],
+			},
+			{ -- 02_cap
+				find = [=[
+					local sp, on = camera:WorldToViewportPoint(part.Position)
+					if on and sp.Z > 0 then]=],
+				replace = [=[
+					local sp, on = camera:WorldToViewportPoint(part.Position)
+					if on and sp.Z > 0 then
+						-- [AimAssist165] PC + mobile : le cercle ne dépasse jamais la taille du perso à l'écran.
+						--   De près : rien ne change (le perso est plus grand que le cercle). De loin : plus juste.
+						allowed = math.min(allowed, Snap.BodyCapPx(sp.Z) * headScale)]=],
+			},
+			{ -- 03_info
+				find = [=[
+bestInfo = { screen = Vector2.new(sp.X, sp.Y), dist = dist, falloff = fall }]=],
+				replace = [=[
+bestInfo = { screen = Vector2.new(sp.X, sp.Y), dist = dist, falloff = fall, d = d, allowed = allowed }   -- [AimAssist165] + d / allowed (tir auto)]=],
+			},
+			{ -- 04_aa_step
+				find = [=[
+	local function ApplyAimAssist(dt)
+		local A = cfg.AimAssist]=],
+				replace = [=[
+	local function ApplyAimAssist(dt)
+		-- [AimAssist165] 📱🎮 mobile + manette : aide façon Fortnite (module AimAssistFN). Mesurée en ANGLE :
+		--   identique dans la lunette. Module absent → l'ancienne aide mobile ci-dessous, inchangée.
+		if Snap.AAGet() and (IsMobile or CI.IsGamepad()) and MyPlayer and MyCharacter then
+			if not GetSetting("SettingAimAssist", true) or (IsMobile and not cfg.AimAssist.Enabled) then return end
+			local dy, dp = Snap.AA.Step(dt, { vm = viewmodel, aiming = (Aiming or Extra.lockAimOn) == true,
+				gamepad = not IsMobile, isEnemyPlayer = IsEnemyPlayer })
+			if dy ~= 0 or dp ~= 0 then
+				CameraYaw += dy
+				CameraPitch = math.clamp(CameraPitch + dp, PitchMin, PitchMax)
+			end
+			return
+		end
+		local A = cfg.AimAssist]=],
+			},
+			{ -- 05_scope_snap
+				find = [=[
+		if not inScope and not Snap.PreservesHit(detectOrigin, detectDir) then snapPos, snapF = Snap.GetTarget() end]=],
+				replace = [=[
+		-- [AimAssist165] dans la lunette : aide active comme hors visée, avec le MÊME cercle à l'écran (pas agrandi)
+		if not Snap.PreservesHit(detectOrigin, detectDir) then snapPos, snapF = Snap.GetTarget() end]=],
+			},
+			{ -- 06_auto_far
+				find = [=[
+							hasTarget = Snap.GetTarget() ~= nil]=],
+				replace = [=[
+							-- [AimAssist165] de loin, il faut être un peu plus près du corps (au plus -25 % au-delà de 300 studs)
+							local sp0, _, inf0 = Snap.GetTarget()
+							hasTarget = sp0 ~= nil
+							if hasTarget and inf0 and inf0.d and inf0.allowed then
+								local far = math.clamp(((inf0.dist or 0) - 100) / 200, 0, 1)
+								hasTarget = inf0.d <= inf0.allowed * (1 - (cfg.LiveFeel.Assist.AutoFarShrink or 0.25) * far)
+							end]=],
+			},
+			{ -- 07_touch_friction
+				find = [=[
+			if input == RightDragInput and RightDragLastPos then]=],
+				replace = [=[
+			hipMult *= Snap.AAFriction()   -- [AimAssist165] ralentissement quand le viseur est sur un ennemi
+			if input == RightDragInput and RightDragLastPos then]=],
+			},
+			{ -- 08_pad_friction
+				find = [=[
+local slow = CI.AimSlowdownFactor(Aiming or Extra.lockAimOn)]=],
+				replace = [=[
+local slow = Snap.AAGet() and Snap.AAFriction() or CI.AimSlowdownFactor(Aiming or Extra.lockAimOn)   -- [AimAssist165] mesuré en angle]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponFeelConfig" }, class = "ModuleScript", edits = {
+			{ -- 09_cfg
+				find = [=[
+		HeadRadius = 0.60,      -- tête : zone supplémentaire plus étroite]=],
+				replace = [=[
+		HeadRadius = 0.52,      -- [AimAssist165] tête : équilibrée (0.60 = trop facile, 0.42 en v164 = trop dur)
+		PCBodyCap = 1.0,        -- [AimAssist165] PC : cercle au plus la demi-taille du perso à l'écran (de loin / en visée)
+		MobileBodyCap = 1.3,    -- [AimAssist165] mobile : pareil, un peu plus large (doigt moins précis)
+		AutoFarShrink = 0.25,   -- [AimAssist165] mobile : tir auto 25 % plus exigeant de loin (au-delà de 300 studs)]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "ReplicatedStorage", "WeaponSystem" }, name = "AimAssistFN", class = "ModuleScript",
+			source = [=[
+--[[
+	AimAssistFN  (ModuleScript)  — [AimAssist165]
+	Emplacement : ReplicatedStorage > WeaponSystem > AimAssistFN
+
+	Aide à la visée façon Fortnite, pour MOBILE et MANETTE seulement (la souris PC n'en a pas).
+	Tout passe par la CAMÉRA (la balle n'est jamais déviée ici) :
+	  1) RALENTISSEMENT : le viseur ralentit quand il passe sur un ennemi.
+	  2) SUIVI : si l'ennemi bouge (ou si tu te déplaces), la caméra le suit en partie.
+	  3) AIMANT LÉGER : en bougeant, le viseur glisse doucement vers le torse.
+	  4) AIMANT DE VISÉE : quand tu commences à viser près d'un ennemi, petit glissement vers son torse
+	     (une fois par visée, 0,5 s d'attente entre deux : impossible à spammer).
+	Toujours vers le TORSE, jamais la tête. Plus faible de loin (et de plus en plus vite).
+	[AimAssist165] TÊTE PROTÉGÉE : si ton viseur est déjà sur la tête, l'aide ne le tire PAS vers le
+	torse (ni l'aimant léger, ni l'aimant de visée). Le suivi garde ta visée sur la tête. Le headshot
+	reste à faire toi-même, mais il redevient possible (v164 te ramenait toujours au torse).
+	Tout est mesuré en ANGLE (pas en pixels) : c'est donc IDENTIQUE dans la lunette du sniper.
+
+	Le WeaponController appelle :
+	  • AA.Step(dt, ctx)  à chaque image (caméra scriptée) → renvoie dYaw, dPitch à ajouter à la caméra
+	  • AA.Friction()     quand le joueur tourne la vue → multiplicateur de vitesse (1 = normal)
+	Rien ne tourne quand aucune arme n'est en main : c'est le WeaponController qui appelle.
+]]
+
+local Players           = game:GetService("Players")
+local CollectionService = game:GetService("CollectionService")
+
+local AA = {}
+
+-- ═════════════════════════════ RÉGLAGES ═════════════════════════════
+-- Angles en DEGRÉS, mesurés depuis le BORD du torse (de près, le torse est large : l'aide marche
+-- dès que le viseur est sur le corps ou juste à côté).
+AA.Config = {
+	Enabled = true,
+	Mobile = {
+		Radius         = 6.5,   -- zone où le SUIVI et l'aimant léger agissent
+		FrictionRadius = 2.5,   -- zone du ralentissement
+		Friction       = 0.35,  -- 0.35 = la vue tourne 35 % moins vite sur la cible
+		AimFriction    = 0.45,  -- pareil en visée
+		Track          = 0.55,  -- part du mouvement de l'ennemi suivie (0 = rien, 1 = colle)
+		Center         = 1.6,   -- aimant léger (seulement quand tu bouges ou tournes la vue)
+	},
+	Gamepad = {
+		Radius         = 6.0,
+		FrictionRadius = 2.5,
+		Friction       = 0.40,  -- remplacés par CombatSettings.Gamepad.AimSlowdown s'ils existent
+		AimFriction    = 0.50,
+		Track          = 0.50,
+		Center         = 1.3,
+	},
+	AdsPull = {
+		Enabled  = true,
+		Radius   = 5.0,   -- l'ennemi doit déjà être près du viseur (degrés)
+		Amount   = 0.60,  -- part de l'écart rattrapée (léger : jamais pile sur la cible)
+		Time     = 0.15,  -- secondes
+		Cooldown = 0.5,   -- secondes entre deux aimants de visée
+		MaxDist  = 120,   -- studs
+	},
+	FullUntil = 20,    -- [AimAssist165] studs : aide complète jusqu'ici (avant 35)
+	ZeroAt    = 150,   -- [AimAssist165] studs : plus d'aide au-delà (avant 220)
+	FalloffCurve = 2,  -- [AimAssist165] 2 = baisse plus vite de loin (à mi-chemin : 25 % au lieu de 50 %)
+	HeadHalf   = 0.6,  -- [AimAssist165] studs : demi-taille de la tête
+	HeadMargin = 0.35, -- [AimAssist165] studs : petite marge autour de la tête (viseur « sur la tête »)
+	BodyHalf  = 1.2,   -- studs : demi-largeur du torse (pour mesurer depuis le bord)
+	InputGrace = 0.25, -- s : l'aimant léger agit seulement si tu as bougé / tourné la vue récemment
+}
+
+do -- harmonie avec les réglages manette déjà présents (CombatSettings)
+	local ok, CS = pcall(function()
+		return require(script.Parent:WaitForChild("CombatSettings", 5))
+	end)
+	local A = ok and type(CS) == "table" and CS.Gamepad and CS.Gamepad.AimSlowdown
+	if type(A) == "table" then
+		if type(A.Strength) == "number" then AA.Config.Gamepad.Friction = A.Strength end
+		if type(A.AimStrength) == "number" then AA.Config.Gamepad.AimFriction = A.AimStrength end
+	end
+end
+
+-- ═════════════════════════════ ÉTAT ═════════════════════════════
+local player = Players.LocalPlayer
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+local st = {
+	target = nil,        -- modèle suivi
+	lastYaw = nil, lastPitch = nil,
+	frictionW = 0,       -- 0..1 : à quel point le viseur est sur la cible (image précédente)
+	aiming = false, aimingPad = false,
+	lastPullAt = -math.huge,
+	pull = nil,          -- { yaw, pitch, t }
+	lastLookAt = -math.huge,
+	gamepad = false,
+}
+
+local function wrap(a)
+	return (a + math.pi) % (2 * math.pi) - math.pi
+end
+local function yawPitchOf(v)
+	return math.atan2(-v.X, -v.Z), math.asin(math.clamp(v.Y, -1, 1))
+end
+local function smooth(x)
+	x = math.clamp(x, 0, 1)
+	return x * x * (3 - 2 * x)
+end
+
+local function isEnemy(model, ctx)
+	if not model or model == player.Character then return false end
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return false end
+	local p = Players:GetPlayerFromCharacter(model)
+	if p then
+		if p == player then return false end
+		-- même règle que les armes (IsEnemyPlayer du WeaponController) quand elle est fournie
+		if ctx and ctx.isEnemyPlayer then return ctx.isEnemyPlayer(p) == true end
+		if player.Neutral or p.Neutral then return true end
+		return p.TeamColor ~= player.TeamColor
+	end
+	return CollectionService:HasTag(model, "ArenaBot")
+end
+
+local function torsoOf(model)
+	return model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso")
+		or model:FindFirstChild("HumanoidRootPart")
+end
+
+local function falloff(dist)
+	local C = AA.Config
+	if dist <= C.FullUntil then return 1 end
+	if dist >= C.ZeroAt then return 0 end
+	return (1 - (dist - C.FullUntil) / (C.ZeroAt - C.FullUntil)) ^ (C.FalloffCurve or 1)   -- [AimAssist165] courbe
+end
+
+-- meilleure cible : plus petit angle (depuis le bord du torse) dans le rayon
+local function findTarget(cam, P, ctx)
+	local camCF = cam.CFrame
+	local camPos, look = camCF.Position, camCF.LookVector
+	local radius = math.rad(P.Radius)
+	local best, bestErr, bestPart, bestDist = nil, math.huge, nil, 0
+	local function try(model)
+		if not isEnemy(model, ctx) then return end
+		local part = torsoOf(model)
+		if not part then return end
+		local off = part.Position - camPos
+		local dist = off.Magnitude
+		if dist < 0.5 or dist >= AA.Config.ZeroAt then return end
+		local ang = math.acos(math.clamp(look:Dot(off / dist), -1, 1))
+		local err = math.max(0, ang - math.atan(AA.Config.BodyHalf / dist))
+		if err < radius and err < bestErr then
+			best, bestErr, bestPart, bestDist = model, err, part, dist
+		end
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= player and p.Character then try(p.Character) end
+	end
+	for _, b in ipairs(CollectionService:GetTagged("ArenaBot")) do
+		if b:IsA("Model") then try(b) end
+	end
+	if not best then return nil end
+	-- ligne de vue : un seul rayon, pour la meilleure cible seulement
+	rayParams.FilterDescendantsInstances = { player.Character, ctx.vm, best, cam }
+	local hit = workspace:Raycast(camPos, bestPart.Position - camPos, rayParams)
+	if hit then return nil end
+	return best, bestPart, bestErr, bestDist
+end
+
+-- ═════════════════════════════ API ═════════════════════════════
+-- ctx = { vm = viewmodel, aiming = bool, gamepad = bool, isEnemyPlayer = function(player) }
+function AA.Step(dt, ctx)
+	local C = AA.Config
+	local cam = workspace.CurrentCamera
+	if not C.Enabled or not cam or not player.Character then
+		st.target, st.frictionW = nil, 0
+		return 0, 0
+	end
+	st.gamepad = ctx.gamepad == true
+	local P = st.gamepad and C.Gamepad or C.Mobile
+	local now = os.clock()
+	st.lastStep = now
+	local dYaw, dPitch = 0, 0
+
+	local model, part, err, dist = findTarget(cam, P, ctx)
+	local camYaw, camPitch = yawPitchOf(cam.CFrame.LookVector)
+	-- [AimAssist165] viseur sur la tête ? → on ne le tire jamais vers le torse
+	local onHead = false
+	if model then
+		local h = model:FindFirstChild("Head")
+		if h then
+			local off = h.Position - cam.CFrame.Position
+			local hd = off.Magnitude
+			if hd > 0.5 then
+				local ang = math.acos(math.clamp(cam.CFrame.LookVector:Dot(off / hd), -1, 1))
+				onHead = ang <= math.atan((C.HeadHalf + C.HeadMargin) / hd)
+			end
+		end
+	end
+
+	-- 4) aimant de visée : au DÉBUT de la visée seulement
+	local aiming = ctx.aiming == true
+	if aiming and not st.aiming and C.AdsPull.Enabled and model and not onHead   -- [AimAssist165] pas sur la tête
+		and now - st.lastPullAt >= C.AdsPull.Cooldown
+		and err <= math.rad(C.AdsPull.Radius) and dist <= C.AdsPull.MaxDist then
+		local ty, tp = yawPitchOf((part.Position - cam.CFrame.Position).Unit)
+		st.pull = { yaw = wrap(ty - camYaw) * C.AdsPull.Amount, pitch = (tp - camPitch) * C.AdsPull.Amount, t = 0 }
+		st.lastPullAt = now
+	end
+	if not aiming or onHead then st.pull = nil end   -- [AimAssist165] arrivé sur la tête : on arrête de tirer
+	st.aiming = aiming
+	if st.pull then
+		local p = st.pull
+		local t0 = p.t
+		p.t = math.min(C.AdsPull.Time, p.t + dt)
+		local k = smooth(p.t / C.AdsPull.Time) - smooth(t0 / C.AdsPull.Time)
+		dYaw += p.yaw * k
+		dPitch += p.pitch * k
+		if p.t >= C.AdsPull.Time then st.pull = nil end
+	end
+
+	if not model then
+		st.target, st.lastYaw, st.lastPitch, st.frictionW = nil, nil, nil, 0
+		return dYaw, dPitch
+	end
+
+	local fall = falloff(dist)
+	-- pleine force tant que le viseur est près du corps (1er tiers de la zone), puis baisse jusqu'au bord
+	local w = math.min(1, 1.5 * (1 - err / math.rad(P.Radius)))
+	local ty, tp = yawPitchOf((part.Position - cam.CFrame.Position).Unit)
+
+	-- 2) suivi : on suit une partie du mouvement de l'ennemi (par rapport à toi).
+	--    Mesuré depuis TA TÊTE (pas la caméra) : en 3e personne la caméra tourne autour du perso, et
+	--    mesurer depuis elle ferait « résister » la vue quand tu tournes toi-même.
+	local head = player.Character:FindFirstChild("Head")
+	local origin = head and head.Position or cam.CFrame.Position
+	local oy, op = yawPitchOf((part.Position - origin).Unit)
+	if st.target == model and st.lastYaw then
+		local my = wrap(oy - st.lastYaw)
+		local mp = op - st.lastPitch
+		if math.abs(my) < 0.2 and math.abs(mp) < 0.2 then   -- pas de saut (téléportation, respawn)
+			dYaw += my * P.Track * fall * w
+			dPitch += mp * P.Track * 0.6 * fall * w
+		end
+	end
+	st.target, st.lastYaw, st.lastPitch = model, oy, op
+
+	-- 3) aimant léger : seulement si le joueur joue (bouge ou tourne la vue)
+	local hum = player.Character:FindFirstChildOfClass("Humanoid")
+	local moving = hum ~= nil and hum.MoveDirection.Magnitude > 0.1
+	if not onHead and (moving or now - st.lastLookAt < C.InputGrace) then   -- [AimAssist165] tête protégée
+		local k = math.min(1, P.Center * fall * w * dt)
+		dYaw += wrap(ty - camYaw) * k
+		dPitch += (tp - camPitch) * k * 0.6
+	end
+
+	-- 1) ralentissement (utilisé par Friction() à la prochaine rotation)
+	local fr = math.rad(P.FrictionRadius)
+	st.frictionW = (err < fr) and (1 - err / fr) * fall or 0
+	return dYaw, dPitch
+end
+
+-- multiplicateur de vitesse de la vue (1 = normal). Appelé quand le joueur tourne la vue.
+function AA.Friction()
+	st.lastLookAt = os.clock()
+	if not AA.Config.Enabled or st.frictionW <= 0 then return 1 end
+	if os.clock() - (st.lastStep or -math.huge) > 0.2 then return 1 end   -- l'aide ne tourne plus (caméra normale) : rien de collé
+	local P = st.gamepad and AA.Config.Gamepad or AA.Config.Mobile
+	local s = st.aiming and P.AimFriction or P.Friction
+	return 1 - math.clamp(s, 0, 0.9) * st.frictionW
+end
+
+-- arme rangée / mort : on oublie tout
+function AA.Reset()
+	st.target, st.lastYaw, st.lastPitch, st.frictionW, st.pull, st.aiming = nil, nil, nil, 0, nil, false
+end
+
+return AA]=] },
+	},
+	hook = (function()
+-- [AimAssist165] vérification avant installation : AimAssist164 (l'ancienne version) touche les MÊMES
+-- lignes du WeaponController et crée le même module AimAssistFN → il doit être retiré d'abord.
+local H = {}
+local function src()
+	local ws = game:GetService("ReplicatedStorage"):FindFirstChild("WeaponSystem")
+	local s = ws and ws:FindFirstChild("WeaponController")
+	if not s then return "" end
+	local ok, v = pcall(function() return game:GetService("ScriptEditorService"):GetEditorSource(s) end)
+	if ok and type(v) == "string" then return v end
+	return s.Source
+end
+function H.precheck(reverse)
+	if reverse then return nil end
+	if string.find(src(), "[AimAssist164]", 1, true) then
+		return "AimAssist164 (l'ancienne version de l'aide de visée) est installé.\n"
+			.. "   Retire-le d'abord :  require(game.ServerStorage.INSTALLERS_v164.AimAssist164)(\"uninstall\")\n"
+			.. "   puis relance cette commande. Rien n'a été modifié."
+	end
+	return nil
+end
+function H.prepare(reverse)
+	return { installed = string.find(src(), "[AimAssist165]", 1, true) ~= nil, lines = {} }
+end
+function H.apply() return {} end
+function H.revert() return {} end
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX3">
+			<Properties>
+				<string name="Name">MapVoteFix165</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	MapVoteFix165 — vote de map : plus d'erreur PVPmapvoting:549 à chaque image pendant le chargement du gagnant  —  installeur v165
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v165.MapVoteFix165)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v165.MapVoteFix165)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v165.MapVoteFix165)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "MapVoteFix165", title = "MapVoteFix165 — vote de map : plus d'erreur PVPmapvoting:549 à chaque image pendant le chargement du gagnant",
+	version = 1, marker = "[MapVoteFix165]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "PVPmapvoting" }, class = "LocalScript", edits = {
+			{ -- 01_t0
+				find = [=[
+		if not win.model then camAt(0) return end   -- en attente du modèle
+		camAt(os.clock() - win.t0)]=],
+				replace = [=[
+		-- [MapVoteFix165] le modèle est gardé AVANT son chargement (jusqu'à 5 s) mais t0 n'est posé qu'après :
+		--   entre les deux, os.clock() - nil faisait une erreur à CHAQUE image (spam rouge + petit lag).
+		if not win.model or not win.t0 then camAt(0) return end   -- en attente du modèle
+		camAt(os.clock() - win.t0)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

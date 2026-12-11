@@ -1,0 +1,1 @@
+bestInfo = { screen = Vector2.new(sp.X, sp.Y), dist = dist, falloff = fall, d = d, allowed = allowed }   -- [AimAssist165] + d / allowed (tir auto)
