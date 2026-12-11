@@ -92,6 +92,12 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
   Ex. : le LocalScript « test » (espion caméra) est `Disabled = true` ; « test new chcekpoint effects » est actif.
 - **Tests v164 :** simulations Luau dans `installers/<Id>/test/` (`python3 installers/<Id>/test/run.py <source>`) +
   un test de combinaison (les 9 installeurs posés et retirés dans 40 ordres au hasard → fichiers identiques à l'origine).
+- **Lag mobile (v167, `LBStream167`) :** streaming `Opportunistic` (rayon 350) → une pièce qui sort puis revient est
+  une NOUVELLE instance. Tout ce qui est construit « par pièce » (copie SurfaceGui des leaderboards dans le PlayerGui,
+  ~4 000 éléments par board) doit être RANGÉ (Enabled=false, Adornee=nil) puis rebranché par nom, jamais détruit/reconstruit.
+  Tables indexées par des pièces streamées → clés faibles (`__mode = "k"`). Animations : sauter celles dont le
+  LayerCollector est éteint. Le PC absorbe ces pics, le mobile non (et le mobile streame plus souvent : moins de mémoire).
+- **Noms des fichiers de l'extraction :** `re.sub(r'[^A-Za-z0-9_./ -]','_',chemin)` (+ `__N` pour les doublons, voir `_INDEX.tsv`).
 - **Règle anti-lag :** jamais de `workspace:GetDescendants()` dans une boucle ou un Heartbeat. Une lecture au
   démarrage + `DescendantAdded` / `ChildAdded`, ou `CollectionService:GetTagged`.
 - **Statut AFK (v154, `PlayerCount154`) :** une seule source de vérité = attribut `IdleAFK` du joueur

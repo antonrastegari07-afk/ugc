@@ -1,0 +1,45 @@
+{
+ "id": "SubPrice167",
+ "title": "SubPrice167 — abonnements x5 / x10 (30 jours) à 1599 / 3199 (jamais perdant, Roblox Plus payé par Roblox) + ProductCatalog",
+ "version": 1,
+ "marker": "[SubPrice167]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v167",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "ProductCatalog"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_cat",
+    "02_products"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "GIFT_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "03_gift5",
+    "04_gift10"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "SubscriptionPopup"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "05_popup"
+   ]
+  }
+ ],
+ "creates": [],
+ "hook": "sp167.hook.lua"
+}

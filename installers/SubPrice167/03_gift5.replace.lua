@@ -1,0 +1,1 @@
+price = 1599, cat = "subscription", kind = "subscription", order = 1,   -- [SubPrice167] 1199 → 1599 (jamais perdant)

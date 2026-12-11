@@ -1,0 +1,39 @@
+{
+ "id": "AimAssist167",
+ "title": "AimAssist167 — ancien système de visée gardé tel quel de près, de loin un peu plus large que la v166 (jamais plus fort qu'avant)",
+ "version": 1,
+ "marker": "[AimAssist167]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v167",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_snap_api",
+    "02_cap",
+    "03_scope_snap",
+    "04_track_dist",
+    "05_track_best",
+    "06_track_pull"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponFeelConfig"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "07_cfg"
+   ]
+  }
+ ],
+ "creates": [],
+ "hook": "aa167.hook.lua"
+}

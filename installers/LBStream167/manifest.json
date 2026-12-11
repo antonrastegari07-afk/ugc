@@ -1,0 +1,38 @@
+{
+ "id": "LBStream167",
+ "title": "LBStream167 — classements : plus de reconstruction complète quand la zone se recharge (streaming) ; animations en pause sur les tableaux éteints",
+ "version": 1,
+ "marker": "[LBStream167]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v167",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "LeaderboardCore"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_anim",
+    "02_ctx",
+    "03_park",
+    "04_reuse"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "UGCLiveFeedClient"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "05_anim",
+    "06_reuse",
+    "07_park",
+    "08_expire"
+   ]
+  }
+ ],
+ "creates": []
+}

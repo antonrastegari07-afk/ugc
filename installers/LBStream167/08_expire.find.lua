@@ -1,0 +1,1 @@
+		if #boards > 0 and os.clock() - lastSync >= CFG.resyncDelay then

@@ -1,0 +1,2 @@
+local touchedCheckpoints = {}
+local canPlayForPart = {}

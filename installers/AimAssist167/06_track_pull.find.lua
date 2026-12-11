@@ -1,0 +1,1 @@
+			* (1 + (cfg.LiveFeel.Assist.CloseBoost or 0.25) * bestCl) * dt * 60)

@@ -1,0 +1,1167 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v167</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">AimAssist167</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	AimAssist167 — ancien système de visée gardé tel quel de près, de loin un peu plus large que la v166 (jamais plus fort qu'avant)  —  installeur v167
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v167.AimAssist167)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v167.AimAssist167)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v167.AimAssist167)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "AimAssist167", title = "AimAssist167 — ancien système de visée gardé tel quel de près, de loin un peu plus large que la v166 (jamais plus fort qu'avant)",
+	version = 1, marker = "[AimAssist167]",
+	targets = {
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- 01_snap_api
+				find = [=[
+	local Snap = {}]=],
+				replace = [=[
+	local Snap = {}
+	-- [AimAssist167] DE LOIN seulement : le cercle « ça touche » ne dépasse plus la taille du perso à l'écran
+	--   (avant : même cercle en pixels à 150 studs qu'à 10 → le perso minuscule était facile à toucher).
+	--   Avec un MINIMUM (FarMinFrac × le cercle normal) : de très loin, il reste une petite aide.
+	--   De près, le perso est plus grand que le cercle → rien ne change.
+	function Snap.FarCapPx(depth)
+		if not depth or depth <= 0.5 then return math.huge end
+		local A = cfg.LiveFeel.Assist
+		local pxPerStud = camera.ViewportSize.Y / (2 * math.tan(math.rad(camera.FieldOfView) / 2) * depth)
+		local body = (IsMobile and (A.MobileBodyCap or 2.0) or (A.PCBodyCap or 1.3)) * 2.5 * pxPerStud
+		return math.max(body, Snap.RadiusPx() * (A.FarMinFrac or 0.55))
+	end
+	-- [AimAssist167] 📱 suivi mobile : 1 de près → 0 de loin (avant : pleine force jusqu'à 600 studs)
+	function Snap.TrackFall(dist)
+		local A = cfg.LiveFeel.Assist
+		local full, zero = A.TrackFullUntil or 80, A.TrackZeroAt or 400
+		if not dist or dist <= full then return 1 end
+		if dist >= zero then return 0 end
+		return 1 - (dist - full) / (zero - full)
+	end]=],
+			},
+			{ -- 02_cap
+				find = [=[
+					local sp, on = camera:WorldToViewportPoint(part.Position)
+					if on and sp.Z > 0 then]=],
+				replace = [=[
+					local sp, on = camera:WorldToViewportPoint(part.Position)
+					if on and sp.Z > 0 then
+						allowed = math.min(allowed, Snap.FarCapPx(sp.Z) * headScale)   -- [AimAssist167] de loin : pas plus gros que le perso]=],
+			},
+			{ -- 03_scope_snap
+				find = [=[
+		if not inScope and not Snap.PreservesHit(detectOrigin, detectDir) then snapPos, snapF = Snap.GetTarget() end]=],
+				replace = [=[
+		-- [AimAssist167] dans la lunette : même aide que hors visée (même cercle à l'écran, pas agrandi)
+		if not Snap.PreservesHit(detectOrigin, detectDir) then snapPos, snapF = Snap.GetTarget() end]=],
+			},
+			{ -- 04_track_dist
+				find = [==[
+		local bestLim, bestCenter, bestCl = radius, math.huge, 0   -- [AimClose152]]==],
+				replace = [=[
+		local bestLim, bestCenter, bestCl = radius, math.huge, 0   -- [AimClose152]
+		local bestRange = 0   -- [AimAssist167] distance de la cible suivie (pour baisser la force de loin)]=],
+			},
+			{ -- 05_track_best
+				find = [==[
+			bestLim, bestCenter, bestCl = lim, dc, cl   -- [AimClose152]]==],
+				replace = [==[
+			bestLim, bestCenter, bestCl = lim, dc, cl   -- [AimClose152]
+			bestRange = (wp - camera.CFrame.Position).Magnitude   -- [AimAssist167]]==],
+			},
+			{ -- 06_track_pull
+				find = [=[
+			* (1 + (cfg.LiveFeel.Assist.CloseBoost or 0.25) * bestCl) * dt * 60)]=],
+				replace = [=[
+			* (1 + (cfg.LiveFeel.Assist.CloseBoost or 0.25) * bestCl) * dt * 60
+			* Snap.TrackFall(bestRange))   -- [AimAssist167] plus c'est loin, moins ça suit]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponFeelConfig" }, class = "ModuleScript", edits = {
+			{ -- 07_cfg
+				find = [=[
+		HeadRadius = 0.60,      -- tête : zone supplémentaire plus étroite]=],
+				replace = [=[
+		HeadRadius = 0.52,      -- [AimAssist167] tête : un peu plus étroite qu'avant (0.60 = headshots trop faciles)
+		PCBodyCap = 1.3,        -- [AimAssist167] DE LOIN, PC : cercle au plus 1,3 × la demi-taille du perso à l'écran
+		MobileBodyCap = 2.0,    -- [AimAssist167] DE LOIN, mobile : pareil, plus large (doigt)
+		FarMinFrac = 0.55,      -- [AimAssist167] DE LOIN : le cercle ne descend jamais sous 55 % du cercle normal
+		TrackFullUntil = 80,    -- [AimAssist167] 📱 suivi mobile : pleine force jusqu'à 80 studs…
+		TrackZeroAt = 400,      -- [AimAssist167] …puis baisse jusqu'à 0 à 400 studs (avant la v164 : pleine force jusqu'à 600)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+	hook = (function()
+-- [AimAssist167] vérification avant installation : AimAssist164 / 165 / 166 (anciennes versions) touchent
+-- les MÊMES lignes du WeaponController → ils doivent être retirés d'abord.
+local H = {}
+local function src()
+	local ws = game:GetService("ReplicatedStorage"):FindFirstChild("WeaponSystem")
+	local s = ws and ws:FindFirstChild("WeaponController")
+	if not s then return "" end
+	local ok, v = pcall(function() return game:GetService("ScriptEditorService"):GetEditorSource(s) end)
+	if ok and type(v) == "string" then return v end
+	return s.Source
+end
+function H.precheck(reverse)
+	if reverse then return nil end
+	for _, old in ipairs({ { "AimAssist164", "v164" }, { "AimAssist165", "v165" }, { "AimAssist166", "v166" } }) do
+		if string.find(src(), "[" .. old[1] .. "]", 1, true) then
+			return old[1] .. " (une ancienne version de l'aide de visée) est installé.\n"
+				.. "   Retire-le d'abord :  require(game.ServerStorage.INSTALLERS_" .. old[2] .. "." .. old[1] .. ")(\"uninstall\")\n"
+				.. "   puis relance cette commande. Rien n'a été modifié."
+		end
+	end
+	return nil
+end
+function H.prepare(reverse)
+	return { installed = string.find(src(), "[AimAssist167]", 1, true) ~= nil, lines = {} }
+end
+function H.apply() return {} end
+function H.revert() return {} end
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX3">
+			<Properties>
+				<string name="Name">ClientIdle167</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	ClientIdle167 — affichage des boosts : ne calcule rien à chaque image quand tu n'as aucun boost ; checkpoints : plus de fuite mémoire au streaming  —  installeur v167
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v167.ClientIdle167)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v167.ClientIdle167)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v167.ClientIdle167)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "ClientIdle167", title = "ClientIdle167 — affichage des boosts : ne calcule rien à chaque image quand tu n'as aucun boost ; checkpoints : plus de fuite mémoire au streaming",
+	version = 1, marker = "[ClientIdle167]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "affichage boost temp" }, class = "LocalScript", edits = {
+			{ -- 01_idle
+				find = [=[
+RunService.Heartbeat:Connect(function()
+	local boosts = getBoosts()
+	local now = os.time()]=],
+				replace = [=[
+RunService.Heartbeat:Connect(function()
+	local boosts = getBoosts()
+	-- [ClientIdle167] aucun boost et tout est déjà caché : rien à faire cette image
+	--   (avant : tableau + tri + texte refaits 60 fois par seconde même sans boost)
+	if #boosts == 0 and not container.Visible and not popupVisible then return end
+	local now = os.time()]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "test new chcekpoint effects" }, class = "LocalScript", edits = {
+			{ -- 02_weak
+				find = [=[
+local touchedCheckpoints = {}
+local canPlayForPart = {}]=],
+				replace = [=[
+-- [ClientIdle167] clés faibles : un checkpoint sorti du streaming ne reste pas en mémoire
+local touchedCheckpoints = setmetatable({}, { __mode = "k" })
+local canPlayForPart = setmetatable({}, { __mode = "k" })]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "checkpooint sounds" }, class = "LocalScript", edits = {
+			{ -- 03_weak
+				find = [=[
+local cooldownTime = 20 * 60 -- 20 minutes en secondes
+local canPlayForPart = {}]=],
+				replace = [=[
+local cooldownTime = 20 * 60 -- 20 minutes en secondes
+local canPlayForPart = setmetatable({}, { __mode = "k" })   -- [ClientIdle167] clés faibles (streaming)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX4">
+			<Properties>
+				<string name="Name">KillHeal167</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	KillHeal167 — +75 PV au kill en arène (décidé par le serveur) + contour vert discret + son SoundService.KillHeal ; plein écran sur téléphone  —  installeur v167
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v167.KillHeal167)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v167.KillHeal167)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v167.KillHeal167)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "KillHeal167", title = "KillHeal167 — +75 PV au kill en arène (décidé par le serveur) + contour vert discret + son SoundService.KillHeal ; plein écran sur téléphone",
+	version = 1, marker = "[KillHeal167]",
+	targets = {
+		{ path = { "ServerScriptService", "CombatSystem", "CombatServer" }, class = "Script", edits = {
+			{ -- 01_heal
+				find = [=[
+	if killer and inArena then
+		local uid = killer.UserId
+		local now = os.clock()]=],
+				replace = [=[
+	if killer and inArena then
+		local uid = killer.UserId
+		local now = os.clock()
+		-- [KillHeal167] soin du tueur : +75 PV (jamais au-dessus du max), seulement s'il est encore en vie.
+		--   Décidé ici (serveur) ; le client affiche juste le contour vert + le son.
+		if kHum and kHum.Parent and kHum.Health > 0 and killer:GetAttribute("InArena") == true then
+			local before = kHum.Health
+			kHum.Health = math.min(kHum.MaxHealth, before + 75)
+			if kHum.Health > before then CombatEvent:FireClient(killer, "KillHeal", math.floor(kHum.Health - before + 0.5)) end
+		end]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "KillHealFX", class = "LocalScript",
+			source = [=[
+--[[
+	KillHealFX  (LocalScript)  — [KillHeal167]
+	Emplacement : StarterPlayer > StarterPlayerScripts > KillHealFX
+
+	Quand le SERVEUR te soigne après un kill (+75 PV), il envoie « KillHeal » sur CombatEvent.
+	Ici : un contour vert discret autour de l'écran (≈0,7 s) + le son SoundService > KillHeal
+	s'il existe (sinon rien, aucune erreur). Aucune boucle : tout part de l'événement.
+	[KillHeal167] téléphone : l'effet couvre TOUT l'écran (encoche, coins arrondis, barre du bas) et
+	chaque bord commence HORS de l'écran → on ne voit jamais une ligne coupée.
+	Le client ne décide RIEN : il affiche seulement ce que le serveur a déjà fait.
+]]
+local Players          = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SoundService     = game:GetService("SoundService")
+local TweenService     = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local FX = { gui = nil, edges = {}, tweens = {} }
+local GREEN = Color3.fromRGB(70, 255, 120)
+local PEAK = 0.55      -- transparence au plus fort (1 = invisible) → reste discret
+local THICK = 0.11     -- épaisseur du contour (part de l'écran)
+local OVER = 0.05      -- [KillHeal167] chaque bord dépasse de 5 % hors de l'écran (rien de coupé)
+
+local function build()
+	if FX.gui and FX.gui.Parent then return FX.gui end
+	local pg = player:FindFirstChildOfClass("PlayerGui")
+	if not pg then return nil end
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "KillHealFX"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 8; gui.Enabled = false
+	-- [KillHeal167] plein écran VRAI : sans ça, Roblox garde l'interface dans la « zone sûre » du téléphone
+	--   (bande vide côté encoche / barre) → le contour s'arrêtait avant le bord, on voyait la coupure.
+	pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)
+	pcall(function() gui.SafeAreaCompatibility = Enum.SafeAreaCompatibility.None end)
+	pcall(function() gui.ClipToDeviceSafeArea = false end)
+	-- 4 bords : dégradé vert → transparent vers le centre. Chaque bord est plus long que l'écran et
+	-- commence OVER hors de l'écran (partie cachée = pleine couleur) → aucun bord net visible.
+	local T, TS = THICK + OVER, THICK * 0.6 + OVER
+	local specs = {
+		{ UDim2.fromScale(1 + 2 * OVER, T), UDim2.fromScale(-OVER, -OVER), 90, OVER / T },              -- haut
+		{ UDim2.fromScale(1 + 2 * OVER, T), UDim2.fromScale(-OVER, 1 - THICK), -90, OVER / T },         -- bas
+		{ UDim2.fromScale(TS, 1 + 2 * OVER), UDim2.fromScale(-OVER, -OVER), 0, OVER / TS },             -- gauche
+		{ UDim2.fromScale(TS, 1 + 2 * OVER), UDim2.fromScale(1 - THICK * 0.6, -OVER), 180, OVER / TS }, -- droite
+	}
+	FX.edges = {}
+	for _, s in ipairs(specs) do
+		local f = Instance.new("Frame")
+		f.Size = s[1]; f.Position = s[2]; f.BorderSizePixel = 0
+		f.BackgroundColor3 = GREEN; f.BackgroundTransparency = 1; f.Active = false
+		local g = Instance.new("UIGradient")
+		g.Rotation = s[3]
+		g.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(s[4], 0), NumberSequenceKeypoint.new(1, 1) })
+		g.Parent = f
+		f.Parent = gui
+		table.insert(FX.edges, f)
+	end
+	gui.Parent = pg
+	FX.gui = gui
+	return gui
+end
+
+local function show()
+	local gui = build()
+	if not gui then return end
+	for _, t in ipairs(FX.tweens) do t:Cancel() end
+	FX.tweens = {}
+	gui.Enabled = true
+	FX.token = (FX.token or 0) + 1
+	local my = FX.token
+	for _, f in ipairs(FX.edges) do
+		f.BackgroundTransparency = 1
+		local tIn = TweenService:Create(f, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = PEAK })
+		local tOut = TweenService:Create(f, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { BackgroundTransparency = 1 })
+		tIn.Completed:Connect(function(st) if st == Enum.PlaybackState.Completed and FX.token == my then tOut:Play() end end)
+		table.insert(FX.tweens, tIn); table.insert(FX.tweens, tOut)
+		tIn:Play()
+	end
+	task.delay(0.8, function() if FX.token == my and FX.gui then FX.gui.Enabled = false end end)
+	-- son choisi par toi : SoundService > KillHeal (Sound). Absent → silence.
+	local snd = SoundService:FindFirstChild("KillHeal")
+	if snd and snd:IsA("Sound") then pcall(function() SoundService:PlayLocalSound(snd) end) end
+end
+
+local remotes = ReplicatedStorage:WaitForChild("CombatRemotes", 30)
+local ev = remotes and remotes:WaitForChild("CombatEvent", 30)
+if ev then
+	ev.OnClientEvent:Connect(function(kind)
+		if kind == "KillHeal" then show() end
+	end)
+end]=] },
+	},
+	hook = (function()
+-- [KillHeal167] vérification avant installation : KillHeal164 (l'ancienne version) touche la MÊME ligne de
+-- CombatServer et crée le même LocalScript KillHealFX → il doit être retiré d'abord.
+local H = {}
+local function src()
+	local cs = game:GetService("ServerScriptService"):FindFirstChild("CombatSystem")
+	local s = cs and cs:FindFirstChild("CombatServer")
+	if not s then return "" end
+	local ok, v = pcall(function() return game:GetService("ScriptEditorService"):GetEditorSource(s) end)
+	if ok and type(v) == "string" then return v end
+	return s.Source
+end
+function H.precheck(reverse)
+	if reverse then return nil end
+	if string.find(src(), "[KillHeal164]", 1, true) then
+		return "KillHeal164 (l'ancienne version du soin au kill) est installé.\n"
+			.. "   Retire-le d'abord :  require(game.ServerStorage.INSTALLERS_v164.KillHeal164)(\"uninstall\")\n"
+			.. "   puis relance cette commande. Rien n'a été modifié."
+	end
+	return nil
+end
+function H.prepare(reverse)
+	return { installed = string.find(src(), "[KillHeal167]", 1, true) ~= nil, lines = {} }
+end
+function H.apply() return {} end
+function H.revert() return {} end
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX5">
+			<Properties>
+				<string name="Name">LBStream167</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	LBStream167 — classements : plus de reconstruction complète quand la zone se recharge (streaming) ; animations en pause sur les tableaux éteints  —  installeur v167
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v167.LBStream167)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v167.LBStream167)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v167.LBStream167)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "LBStream167", title = "LBStream167 — classements : plus de reconstruction complète quand la zone se recharge (streaming) ; animations en pause sur les tableaux éteints",
+	version = 1, marker = "[LBStream167]",
+	targets = {
+		{ path = { "ReplicatedStorage", "LeaderboardCore" }, class = "ModuleScript", edits = {
+			{ -- 01_anim
+				find = [=[
+		animConn = RunService.Heartbeat:Connect(function()
+			local t = os.clock()
+			for i = #anims, 1, -1 do
+				local a = anims[i]
+				if not a.obj or not a.obj.Parent then
+					table.remove(anims, i)
+				else
+					a.fn(t, a.state, a.obj)
+				end
+			end
+		end)]=],
+				replace = [=[
+		-- [LBStream167] une animation dont l'écran (SurfaceGui / BillboardGui / ScreenGui) est éteint
+		--   ne calcule rien : tableau rangé hors streaming, écran caché… (lecture de Enabled 1 fois par écran et par image)
+		local lcOn = {}
+		animConn = RunService.Heartbeat:Connect(function()
+			local t = os.clock()
+			table.clear(lcOn)
+			for i = #anims, 1, -1 do
+				local a = anims[i]
+				if not a.obj or not a.obj.Parent then
+					table.remove(anims, i)
+				else
+					local lc = a.lc
+					if not lc or not lc.Parent then
+						lc = a.obj:FindFirstAncestorWhichIsA("LayerCollector")
+						a.lc = lc
+					end
+					local on = true
+					if lc then
+						on = lcOn[lc]
+						if on == nil then on = lc.Enabled; lcOn[lc] = on end
+					end
+					if on then a.fn(t, a.state, a.obj) end
+				end
+			end
+		end)]=],
+			},
+			{ -- 02_ctx
+				find = [=[
+		lastRefresh  = 0,
+		isRefreshing = false,
+	}]=],
+				replace = [=[
+		lastRefresh  = 0,
+		isRefreshing = false,
+		parked       = {},     -- [LBStream167] tableaux gardés (éteints) quand leur pièce sort du streaming, par nom
+	}]=],
+			},
+			{ -- 03_park
+				find = [=[
+				if not (b.surfaceGui and b.surfaceGui.Parent and b.scroll and b.scroll.Parent
+					and b.part and b.part:IsDescendantOf(Workspace)) then
+					b.view:destroy()
+					-- la copie cliquable vit dans le PlayerGui : on la retire aussi
+					if b.surfaceGui and b.surfaceGui ~= b.src then b.surfaceGui:Destroy() end
+					table.remove(ctx.boards, i)
+				end
+			end]=],
+				replace = [=[
+				if not (b.surfaceGui and b.surfaceGui.Parent and b.scroll and b.scroll.Parent
+					and b.part and b.part:IsDescendantOf(Workspace)) then
+					table.remove(ctx.boards, i)
+					-- [LBStream167] la pièce est juste sortie du streaming (ou de la map) mais notre copie est intacte :
+					--   on la RANGE (éteinte, sans Adornee) au lieu de la détruire. Quand la pièce revient, la même
+					--   copie est rebranchée : plus des milliers d'éléments détruits puis recréés d'un coup (gros pic sur mobile).
+					if INTERACTIVE and b.part and b.surfaceGui and b.surfaceGui ~= b.src and b.surfaceGui.Parent
+						and b.scroll and b.scroll.Parent then
+						local key = b.part.Name
+						local old = ctx.parked[key]
+						if old and old ~= b then
+							old.view:destroy()
+							if old.surfaceGui then old.surfaceGui:Destroy() end
+						end
+						b.surfaceGui.Enabled = false
+						b.surfaceGui.Adornee = nil
+						b.parkedAt = os.clock()
+						ctx.parked[key] = b
+					else
+						b.view:destroy()
+						-- la copie cliquable vit dans le PlayerGui : on la retire aussi
+						if b.surfaceGui and b.surfaceGui ~= b.src then b.surfaceGui:Destroy() end
+					end
+				end
+			end
+			-- [LBStream167] tableau rangé depuis 10 min sans revenir : libéré (mémoire)
+			for key, pb in pairs(ctx.parked) do
+				if os.clock() - (pb.parkedAt or 0) > 600 or not (pb.surfaceGui and pb.surfaceGui.Parent) then
+					ctx.parked[key] = nil
+					pb.view:destroy()
+					if pb.surfaceGui then pb.surfaceGui:Destroy() end
+				end
+			end]=],
+			},
+			{ -- 04_reuse
+				find = [=[
+		for _, b in ipairs(ctx.boards) do
+			if b.part == part then return end
+		end
+
+		local sg = src]=],
+				replace = [=[
+		for _, b in ipairs(ctx.boards) do
+			if b.part == part then return end
+		end
+
+		-- [LBStream167] même tableau revenu (streaming, nouvelle map) : on rebranche la copie rangée
+		local pk = ctx.parked[part.Name]
+		if not pk and INTERACTIVE then
+			-- ancienne pièce partie il y a moins d'1 s (pas encore rangée par la boucle) : reprise directe
+			for i, ob in ipairs(ctx.boards) do
+				if ob.part and ob.part.Name == part.Name and not ob.part:IsDescendantOf(Workspace)
+					and ob.surfaceGui and ob.surfaceGui ~= ob.src and ob.surfaceGui.Parent and ob.scroll and ob.scroll.Parent then
+					table.remove(ctx.boards, i)
+					ctx.parked[part.Name] = ob
+					pk = ob
+					break
+				end
+			end
+		end
+		if pk and INTERACTIVE and pk.surfaceGui and pk.surfaceGui.Parent and pk.scroll and pk.scroll.Parent then
+			ctx.parked[part.Name] = nil
+			local psg = pk.surfaceGui
+			psg.Face             = src.Face
+			psg.SizingMode       = src.SizingMode
+			psg.PixelsPerStud    = src.PixelsPerStud
+			psg.AlwaysOnTop      = src.AlwaysOnTop
+			psg.ZOffset          = src.ZOffset
+			psg.MaxDistance      = src.MaxDistance
+			psg.ClipsDescendants = src.ClipsDescendants
+			psg.CanvasSize       = Vector2.new(1920, 1080)
+			psg.Adornee          = part
+			psg.Enabled          = true
+			src.Enabled          = false
+			pk.part, pk.src, pk.parkedAt = part, src, nil
+			table.insert(ctx.boards, pk)
+			if ctx.data then
+				if pk.loader then pk.loader:Destroy(); pk.loader = nil end
+				if MODERN or TABS then renderBoard(pk) else pk.view:render(ctx.data) end
+			end
+			return
+		end
+
+		local sg = src]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "UGCLiveFeedClient" }, class = "LocalScript", edits = {
+			{ -- 05_anim
+				find = [=[
+	animConn = RunService.Heartbeat:Connect(function()
+		local t = os.clock()
+		for i = #anims, 1, -1 do
+			local a = anims[i]
+			if not a.obj or not a.obj.Parent then table.remove(anims, i)
+			else a.fn(t, a.state, a.obj) end
+		end
+	end)]=],
+				replace = [=[
+	local lcOn = {}   -- [LBStream167] écran éteint (tableau rangé) → animation en pause
+	animConn = RunService.Heartbeat:Connect(function()
+		local t = os.clock()
+		table.clear(lcOn)
+		for i = #anims, 1, -1 do
+			local a = anims[i]
+			if not a.obj or not a.obj.Parent then table.remove(anims, i)
+			else
+				local lc = a.lc
+				if not lc or not lc.Parent then lc = a.obj:FindFirstAncestorWhichIsA("LayerCollector"); a.lc = lc end
+				local on = true
+				if lc then on = lcOn[lc]; if on == nil then on = lc.Enabled; lcOn[lc] = on end end
+				if on then a.fn(t, a.state, a.obj) end
+			end
+		end
+	end)]=],
+			},
+			{ -- 06_reuse
+				find = [=[
+local function initBoard(part)
+	local src = part:FindFirstChildOfClass("SurfaceGui")
+	if not src then return end
+	for _, b in ipairs(boards) do
+		if b.part == part then return end
+	end]=],
+				replace = [=[
+local lbParked = {}   -- [LBStream167] tableaux rangés (éteints) quand leur pièce sort du streaming, par nom
+local function initBoard(part)
+	local src = part:FindFirstChildOfClass("SurfaceGui")
+	if not src then return end
+	for _, b in ipairs(boards) do
+		if b.part == part then return end
+	end
+	-- [LBStream167] même tableau revenu : on rebranche la copie rangée (pas de reconstruction)
+	local pk = lbParked[part.Name]
+	if not pk then   -- ancienne pièce partie depuis moins de 5 s (pas encore rangée) : reprise directe
+		for i, ob in ipairs(boards) do
+			if ob.part.Name == part.Name and not ob.part:IsDescendantOf(Workspace)
+				and ob.surfaceGui.Parent and ob.scroll.Parent and ob.billboard.Parent then
+				table.remove(boards, i)
+				lbParked[part.Name] = ob
+				pk = ob
+				break
+			end
+		end
+	end
+	if pk and pk.surfaceGui.Parent and pk.scroll.Parent and pk.billboard.Parent then
+		lbParked[part.Name] = nil
+		local psg = pk.surfaceGui
+		psg.Face             = src.Face
+		psg.SizingMode       = src.SizingMode
+		psg.PixelsPerStud    = src.PixelsPerStud
+		psg.AlwaysOnTop      = src.AlwaysOnTop
+		psg.ZOffset          = src.ZOffset
+		psg.MaxDistance      = src.MaxDistance
+		psg.ClipsDescendants = src.ClipsDescendants
+		psg.Adornee          = part
+		psg.Enabled          = true
+		src.Enabled          = false
+		pk.billboard.Adornee = part
+		pk.billboard.Enabled = true
+		pk.part, pk.src, pk.parkedAt = part, src, nil
+		table.insert(boards, pk)
+		if loaded then pk.view:sync(feed) end
+		return
+	end]=],
+			},
+			{ -- 07_park
+				find = [=[
+			if not (b.surfaceGui.Parent and b.scroll.Parent and b.part:IsDescendantOf(Workspace)) then
+				b.view:destroy()
+				b.surfaceGui:Destroy()
+				b.billboard:Destroy()
+				if b.src and b.src.Parent then b.src.Enabled = true end
+				table.remove(boards, i)
+			else]=],
+				replace = [=[
+			if not (b.surfaceGui.Parent and b.scroll.Parent and b.part:IsDescendantOf(Workspace)) then
+				table.remove(boards, i)
+				-- [LBStream167] pièce sortie du streaming, copie intacte → rangée (éteinte) au lieu d'être détruite
+				if b.surfaceGui.Parent and b.scroll.Parent and b.billboard.Parent then
+					local key = b.part.Name
+					local old = lbParked[key]
+					if old and old ~= b then
+						old.view:destroy(); old.surfaceGui:Destroy(); old.billboard:Destroy()
+					end
+					b.surfaceGui.Enabled = false; b.surfaceGui.Adornee = nil
+					b.billboard.Enabled = false;  b.billboard.Adornee = nil
+					b.parkedAt = os.clock()
+					lbParked[key] = b
+				else
+					b.view:destroy()
+					b.surfaceGui:Destroy()
+					b.billboard:Destroy()
+					if b.src and b.src.Parent then b.src.Enabled = true end
+				end
+			else]=],
+			},
+			{ -- 08_expire
+				find = [=[
+		if #boards > 0 and os.clock() - lastSync >= CFG.resyncDelay then]=],
+				replace = [=[
+		for key, pb in pairs(lbParked) do   -- [LBStream167] rangé depuis 10 min sans revenir → libéré
+			if os.clock() - (pb.parkedAt or 0) > 600 or not pb.surfaceGui.Parent then
+				lbParked[key] = nil
+				pb.view:destroy(); pb.surfaceGui:Destroy(); pb.billboard:Destroy()
+			end
+		end
+		if #boards > 0 and os.clock() - lastSync >= CFG.resyncDelay then]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX6">
+			<Properties>
+				<string name="Name">SettingsPerf167</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	SettingsPerf167 — options perf (Low / distance joueurs / chapeaux) : plus d'écritures inutiles toutes les 0,4 s, plus de fuite mémoire au streaming  —  installeur v167
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v167.SettingsPerf167)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v167.SettingsPerf167)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v167.SettingsPerf167)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "SettingsPerf167", title = "SettingsPerf167 — options perf (Low / distance joueurs / chapeaux) : plus d'écritures inutiles toutes les 0,4 s, plus de fuite mémoire au streaming",
+	version = 1, marker = "[SettingsPerf167]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SettingsUI" }, class = "LocalScript", edits = {
+			{ -- 01_weak
+				find = [=[
+local P = { fx = setmetatable({}, { __mode = "k" }), mat = {}, sa = {}, post = {}, atmo = {}, hid = {},]=],
+				replace = [=[
+-- [SettingsPerf167] mat / hid en clés faibles : une pièce sortie du streaming (ou un perso parti) ne reste plus en mémoire
+local P = { fx = setmetatable({}, { __mode = "k" }), mat = setmetatable({}, { __mode = "k" }), sa = {}, post = {}, atmo = {},
+	hid = setmetatable({}, { __mode = "k" }),]=],
+			},
+			{ -- 02_matreset
+				find = [=[
+	P.mat = {}]=],
+				replace = [==[
+	P.mat = setmetatable({}, { __mode = "k" })   -- [SettingsPerf167]]==],
+			},
+			{ -- 03_hid
+				find = [=[
+		for d in pairs(P.hid) do if d.Parent then pcall(function() d.LocalTransparencyModifier = 0 end) end end
+		P.hid = {}]=],
+				replace = [==[
+		for d in pairs(P.hid) do if d.Parent then pcall(function() d.LocalTransparencyModifier = 0 end) end end
+		P.hid = setmetatable({}, { __mode = "k" })   -- [SettingsPerf167]]==],
+			},
+			{ -- 04_write
+				find = [=[
+					if hide then
+						d.LocalTransparencyModifier = 1
+						P.hid[d] = true
+					elseif P.hid[d] then
+						d.LocalTransparencyModifier = 0
+						P.hid[d] = nil
+					end]=],
+				replace = [=[
+					-- [SettingsPerf167] on n'écrit que si la valeur change (avant : réécrit sur chaque pièce de
+					--   chaque joueur toutes les 0,4 s → le moteur refaisait le travail de rendu à chaque fois)
+					if hide then
+						if d.LocalTransparencyModifier ~= 1 then d.LocalTransparencyModifier = 1 end
+						P.hid[d] = true
+					elseif P.hid[d] then
+						if d.LocalTransparencyModifier ~= 0 then d.LocalTransparencyModifier = 0 end
+						P.hid[d] = nil
+					end]=],
+			},
+			{ -- 05_stream
+				find = [=[
+	if P.lowTex then task.defer(flatten, d) end
+end)]=],
+				replace = [=[
+	-- [SettingsPerf167] « Simple Textures » : seulement pour les pièces / SurfaceAppearance (avant : 1 tâche par objet
+	--   chargé, même les welds, sons, attachments… → des milliers de tâches à chaque recharge de zone)
+	if P.lowTex and (d:IsA("BasePart") or d:IsA("SurfaceAppearance")) then task.defer(flatten, d) end
+end)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX7">
+			<Properties>
+				<string name="Name">SubPrice167</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	SubPrice167 — abonnements x5 / x10 (30 jours) à 1599 / 3199 (jamais perdant, Roblox Plus payé par Roblox) + ProductCatalog  —  installeur v167
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v167.SubPrice167)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v167.SubPrice167)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v167.SubPrice167)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "SubPrice167", title = "SubPrice167 — abonnements x5 / x10 (30 jours) à 1599 / 3199 (jamais perdant, Roblox Plus payé par Roblox) + ProductCatalog",
+	version = 1, marker = "[SubPrice167]",
+	targets = {
+		{ path = { "ReplicatedStorage", "ProductCatalog" }, class = "ModuleScript", edits = {
+			{ -- 01_cat
+				find = [=[
+	pass_pack   = { label = "Pass packs",        emoji = "🎒", order = 13 },]=],
+				replace = [==[
+	pass_pack   = { label = "Pass packs",        emoji = "🎒", order = 13 },
+	sub_boost   = { label = "Abonnements 30 j",  emoji = "⏳", order = 14 },   -- [SubPrice167]]==],
+			},
+			{ -- 02_products
+				find = [=[
+-- 📺 Pub récompensée (le joueur ne paie rien : comptée à part, jamais dans le CA)]=],
+				replace = [=[
+-- ⏳ Abonnements x5 / x10 — 30 jours   [SubPrice167]
+--   Prix « jamais perdant » : voir installers/SubPrice167/LISEZMOI.md (le pire cas = farm 24 h/24 pendant
+--   30 jours, tout dépensé en UGC [EMISSIVE] à 500 R$). Réduction Roblox Plus : payée par Roblox, pas comptée.
+--   ⚠️ Mets les MÊMES prix sur le Creator Hub (le serveur signale tout écart dans la console).
+dp(3738659058, "Abonnement x5 Points (30 jours)",  1599, "sub_boost")
+dp(3738659296, "Abonnement x10 Points (30 jours)", 3199, "sub_boost")
+dp(3738803826, "Gift Abonnement x5 (30 jours)",    1599, "gift")
+dp(3738803524, "Gift Abonnement x10 (30 jours)",   3199, "gift")
+
+-- 📺 Pub récompensée (le joueur ne paie rien : comptée à part, jamais dans le CA)]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "GIFT_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- 03_gift5
+				find = [=[
+price = 1199, cat = "subscription", kind = "subscription", order = 1,   -- [Prix v1] 1599 → 1199]=],
+				replace = [=[
+price = 1599, cat = "subscription", kind = "subscription", order = 1,   -- [SubPrice167] 1199 → 1599 (jamais perdant)]=],
+			},
+			{ -- 04_gift10
+				find = [=[
+price = 2399, cat = "subscription", kind = "subscription", order = 2,   -- [Prix v1] 3199 → 2399]=],
+				replace = [=[
+price = 3199, cat = "subscription", kind = "subscription", order = 2,   -- [SubPrice167] 2399 → 3199 (jamais perdant)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "SubscriptionPopup" }, class = "LocalScript", edits = {
+			{ -- 05_popup
+				find = [=[
+local DEFAULT_PRICE = { sub = { [5] = 1199, [10] = 2399 }, perm = { [5] = 3999, [10] = 7999 } }   -- [Prix v1] abonnements 1599/3199 → 1199/2399]=],
+				replace = [=[
+local DEFAULT_PRICE = { sub = { [5] = 1599, [10] = 3199 }, perm = { [5] = 3999, [10] = 7999 } }   -- [SubPrice167] prix de secours (le vrai prix est lu chez Roblox)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+	hook = (function()
+-- [SubPrice167] vérification avant installation : SubPrice166 (l'ancienne version) touche les MÊMES lignes
+-- (ProductCatalog, GIFT_CONFIG, SubscriptionPopup) → il doit être retiré d'abord.
+local H = {}
+local function src()
+	local s = game:GetService("ReplicatedStorage"):FindFirstChild("ProductCatalog")
+	if not s then return "" end
+	local ok, v = pcall(function() return game:GetService("ScriptEditorService"):GetEditorSource(s) end)
+	if ok and type(v) == "string" then return v end
+	return s.Source
+end
+function H.precheck(reverse)
+	if reverse then return nil end
+	if string.find(src(), "[SubPrice166]", 1, true) then
+		return "SubPrice166 (l'ancienne version des prix d'abonnement) est installé.\n"
+			.. "   Retire-le d'abord :  require(game.ServerStorage.INSTALLERS_v166.SubPrice166)(\"uninstall\")\n"
+			.. "   puis relance cette commande. Rien n'a été modifié."
+	end
+	return nil
+end
+function H.prepare(reverse)
+	return { installed = string.find(src(), "[SubPrice167]", 1, true) ~= nil, lines = {} }
+end
+function H.apply() return {} end
+function H.revert() return {} end
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

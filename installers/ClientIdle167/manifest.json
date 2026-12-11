@@ -1,0 +1,44 @@
+{
+ "id": "ClientIdle167",
+ "title": "ClientIdle167 — affichage des boosts : ne calcule rien à chaque image quand tu n'as aucun boost ; checkpoints : plus de fuite mémoire au streaming",
+ "version": 1,
+ "marker": "[ClientIdle167]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v167",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "affichage boost temp"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_idle"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "test new chcekpoint effects"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "02_weak"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "checkpooint sounds"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "03_weak"
+   ]
+  }
+ ],
+ "creates": []
+}
