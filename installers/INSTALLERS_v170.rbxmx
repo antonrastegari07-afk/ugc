@@ -1,0 +1,845 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v170</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">AdminText170</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	AdminText170 — bannière Admin Abuse au style « pseudo : message » (photo ronde, pseudo turquoise, FredokaOne) + case Message du panneau admin qui s'agrandit  —  installeur v170
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v170.AdminText170)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v170.AdminText170)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v170.AdminText170)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "AdminText170", title = "AdminText170 — bannière Admin Abuse au style « pseudo : message » (photo ronde, pseudo turquoise, FredokaOne) + case Message du panneau admin qui s'agrandit",
+	version = 1, marker = "[AdminText170]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "ADMIN ABUSE — CLIENT" }, class = "LocalScript", edits = {
+			{ -- 01_banner
+				find = [=[
+	local scale, h = Ban.metrics()
+	local corner   = U.num(MC.corner, 16)
+	local rbSpd    = U.num(MC.rainbowSpeed, 1.6)
+	local b = { fade = {}, placed = false }
+
+	local frame = U.new("Frame", {
+		Name                   = "AABanner",
+		AnchorPoint            = Vector2.new(0.5, 0),
+		Size                   = UDim2.new(0.62, 0, 0, h),
+		Position               = UDim2.new(U.num(MC.posX, 0.5), 0, 0, -(h + 80)),
+		BackgroundColor3       = U.c3(MC.bgColor, 14, 14, 20),
+		BackgroundTransparency = U.num(MC.bgTrans, 0.28),
+		BorderSizePixel        = 0,
+		ZIndex                 = 10,
+	}, screen)
+	b.frame = frame
+	U.corner(frame, corner)
+	b.fade[#b.fade + 1] = { o = frame, p = "BackgroundTransparency" }
+
+	if MC.bgGradient then
+		U.new("UIGradient", {
+			Color = ColorSequence.new(U.c3(MC.bgColor, 14, 14, 20),
+				U.c3(MC.bgColor2, 40, 26, 60)),
+			Rotation = 25,
+		}, frame)
+	end
+
+	if MC.glowOn then
+		local glow = U.new("ImageLabel", {
+			BackgroundTransparency = 1,
+			Image                  = SHADOW_IMG,
+			ImageColor3            = U.c3(MC.strokeColor, 255, 190, 70),
+			ImageTransparency      = 0.72,
+			ScaleType              = Enum.ScaleType.Slice,
+			SliceCenter            = Rect.new(24, 24, 276, 276),
+			Size                   = UDim2.new(1, 34, 1, 34),
+			Position               = UDim2.new(0, -17, 0, -17),
+			ZIndex                 = 9,
+		}, frame)
+		b.fade[#b.fade + 1] = { o = glow, p = "ImageTransparency" }
+	end
+
+	if MC.strokeOn and U.num(MC.strokeWidth, 1.6) > 0 then
+		local st = U.new("UIStroke", {
+			Color           = U.c3(MC.strokeColor, 255, 190, 70),
+			Thickness       = U.num(MC.strokeWidth, 1.6),
+			Transparency    = 0.05,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		}, frame)
+		if MC.strokeRainbow or d.rainbow then Grad.add(st, rbSpd) end
+		b.fade[#b.fade + 1] = { o = st, p = "Transparency" }
+	end
+
+	if MC.shimmer then
+		local sh = U.new("Frame", {
+			Size                   = UDim2.new(1, 0, 1, 0),
+			BackgroundColor3       = Color3.new(1, 1, 1),
+			BackgroundTransparency = 0,
+			BorderSizePixel        = 0,
+			ZIndex                 = 11,
+		}, frame)
+		U.corner(sh, corner)
+		Grad.shimmer(sh, 0.45)
+	end
+
+	local padL = 10
+	local senderId = math.floor(U.num(d.by, 0))
+	if MC.pfpOn then
+		local hasIcon = (type(d.icon) == "string" and d.icon ~= "")
+		--  ⚠️ L'AVATAR D'ABORD. Avant, la condition testait `d.icon` en
+		--     premier — et comme le serveur envoie toujours une icône pour un
+		--     cadeau, ta tête ne pouvait jamais gagner.
+		local useIcon = hasIcon and ((MC.pfpPreferIcon == true) or senderId <= 0)
+
+		local ps = h * math.clamp(U.num(MC.pfpSize, 0.78), 0.4, 1)
+		local hold = U.new("Frame", {
+			Size                   = UDim2.new(0, ps, 0, ps),
+			Position               = UDim2.new(0, 10, 0.5, 0),
+			AnchorPoint            = Vector2.new(0, 0.5),
+			BackgroundColor3       = Color3.fromRGB(30, 30, 38),
+			BackgroundTransparency = 0.25,
+			BorderSizePixel        = 0,
+			ZIndex                 = 12,
+		}, frame)
+		U.new("UICorner", {
+			CornerRadius = (MC.pfpRound and not useIcon) and UDim.new(1, 0) or UDim.new(0, 8),
+		}, hold)
+
+		local img = U.new("ImageLabel", {
+			Size                   = UDim2.new(1, useIcon and -6 or 0, 1, useIcon and -6 or 0),
+			Position               = UDim2.new(0, useIcon and 3 or 0, 0, useIcon and 3 or 0),
+			BackgroundTransparency = 1,
+			ScaleType              = useIcon and Enum.ScaleType.Fit or Enum.ScaleType.Stretch,
+			Image                  = useIcon and d.icon or "",
+			ZIndex                 = 13,
+		}, hold)
+
+		if not useIcon then
+			U.new("UICorner", { CornerRadius = MC.pfpRound and UDim.new(1, 0) or UDim.new(0, 8) }, img)
+			Ban.thumb(senderId, function(url)
+				if img and img.Parent then img.Image = url end
+			end)
+			--  Si la photo ne revient pas (Roblox lent, joueur inconnu), on
+			--  retombe sur l'icône plutôt que de laisser un rond vide.
+			if hasIcon then
+				task.delay(3, function()
+					if img and img.Parent and img.Image == "" then
+						img.Image     = d.icon
+						img.ScaleType = Enum.ScaleType.Fit
+					end
+				end)
+			end
+		end
+
+		b.fade[#b.fade + 1] = { o = img,  p = "ImageTransparency" }
+		b.fade[#b.fade + 1] = { o = hold, p = "BackgroundTransparency" }
+
+		if MC.pfpRing then
+			local ring = U.new("UIStroke", {
+				Color = U.c3(MC.pfpRingColor, 255, 200, 70), Thickness = 2, Transparency = 0,
+			}, hold)
+			if MC.pfpRingRainbow or d.rainbow then Grad.add(ring, rbSpd * 1.3) end
+			b.fade[#b.fade + 1] = { o = ring, p = "Transparency" }
+		end
+		padL = ps + 20
+	end
+
+	local txtHold = U.new("Frame", {
+		BackgroundTransparency = 1,
+		Position               = UDim2.new(0, padL, 0, 6),
+		Size                   = UDim2.new(1, -(padL + 14), 1, -12),
+		ZIndex                 = 12,
+	}, frame)
+
+	local titleOn = MC.titleOn ~= false
+	local tSize   = U.num(MC.titleSize, 13) * scale
+	local mSize   = U.num(MC.msgSize, 16) * scale
+
+	if titleOn then
+		local lt = U.new("TextLabel", {
+			BackgroundTransparency = 1,
+			Size                   = UDim2.new(1, 0, 0, tSize + 2),
+			Font                   = Enum.Font.GothamBold,
+			TextSize               = tSize,
+			TextXAlignment         = Enum.TextXAlignment.Left,
+			TextColor3             = U.c3(MC.titleColor, 255, 205, 70),
+			Text                   = tostring(d.title or MC.titleText or "OWNER"),
+			TextTruncate           = Enum.TextTruncate.AtEnd,
+			ZIndex                 = 13,
+		}, txtHold)
+		if MC.titleRainbow or d.rainbow then Grad.add(lt, rbSpd) end
+		b.fade[#b.fade + 1] = { o = lt, p = "TextTransparency" }
+	end
+
+	local msg = U.new("TextLabel", {
+		BackgroundTransparency = 1,
+		Position               = UDim2.new(0, 0, 0, titleOn and (tSize + 4) or 0),
+		Size                   = UDim2.new(1, 0, 1, titleOn and -(tSize + 4) or 0),
+		Font                   = (MC.msgBold ~= false) and Enum.Font.GothamBold or Enum.Font.Gotham,
+		TextSize               = mSize,
+		TextColor3             = U.c3(MC.msgColor, 255, 255, 255),
+		Text                   = tostring(d.text or ""),
+		TextXAlignment         = Enum.TextXAlignment.Left,
+		TextYAlignment         = Enum.TextYAlignment.Center,
+		TextWrapped            = (MC.msgWrap ~= false),
+		TextTruncate           = Enum.TextTruncate.AtEnd,
+		ZIndex                 = 13,
+	}, txtHold)
+	if U.num(MC.msgStroke, 0.5) < 1 then
+		local ms = U.new("UIStroke", {
+			Color = Color3.fromRGB(0, 0, 0), Thickness = 1.4,
+			Transparency = U.num(MC.msgStroke, 0.5),
+		}, msg)
+		b.fade[#b.fade + 1] = { o = ms, p = "Transparency" }
+	end
+	if MC.msgRainbow or d.rainbow then Grad.add(msg, rbSpd) end
+	b.fade[#b.fade + 1] = { o = msg, p = "TextTransparency" }]=],
+				replace = [=[
+	-- [AdminText170] 💬 NOUVEAU LOOK DE LA BANNIÈRE, façon « pseudo : message »
+	--   Une barre sombre qui s'efface en fondu à gauche et à droite (pas de contour,
+	--   plus de reflet, de halo ni d'arc-en-ciel) : [photo ronde] Pseudo ☑ : message.
+	--   • pseudo en TURQUOISE, message en BLANC, tout en FredokaOne, contour noir ;
+	--   • la barre prend la LARGEUR DU TEXTE (plafonnée), et si le message est long
+	--     il passe sur plusieurs lignes et la taille baisse jusqu'à tout montrer ;
+	--   • le badge vérifié ☑ est collé à DROITE du pseudo si l'expéditeur est vérifié.
+	--   Fondus, empilement, sons, confettis : inchangés. Une seule mesure à
+	--   l'affichage, aucune boucle.
+	local scale, h = Ban.metrics()
+	local rbSpd    = U.num(MC.rainbowSpeed, 1.6)
+	local b = { fade = {}, placed = false }
+	local NAME_HEX = "#45E6D3"                               -- [AdminText170] turquoise du pseudo
+	local NAME_C3  = Color3.fromRGB(69, 230, 211)
+	local FONT_AT  = Enum.Font.FredokaOne
+
+	-- [AdminText170] qui parle : le pseudo envoyé par le serveur, sinon le titre
+	local senderId = math.floor(U.num(d.by, 0))
+	local who = tostring(d.byName or "")
+	if who == "" then who = tostring(d.title or "") end
+	if who == "" then who = "ADMIN" end
+	local verified = (d.byVerified == true)                  -- [AdminText170] envoyé par le serveur
+	if senderId > 0 and not verified then
+		local sp = Players:GetPlayerByUserId(senderId)
+		verified = (sp ~= nil) and (sp.HasVerifiedBadge == true)
+	end
+	local text = tostring(d.text or "")
+
+	-- [AdminText170] le texte est affiché en RichText : on neutralise < > & " '
+	local function esc(s)
+		return (s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+			:gsub("\"", "&quot;"):gsub("'", "&apos;"))
+	end
+	local badge = verified and (" " .. utf8.char(0xE000)) or ""
+
+	-- [AdminText170] mesures : photo à gauche, texte à droite
+	local showPfp = MC.pfpOn ~= false
+	local ps   = showPfp and math.floor(h * math.clamp(U.num(MC.pfpSize, 0.78), 0.4, 1)) or 0
+	local edge = math.floor(14 * scale)                      -- [AdminText170] marge dans le fondu gauche
+	if not showPfp then edge = math.floor(30 * scale) end
+	local padL = showPfp and (edge + ps + math.floor(10 * scale)) or edge
+	local padR = math.floor(30 * scale)                      -- [AdminText170] le texte s'arrête avant le fondu droit
+	local vp   = U.viewport()
+	local maxW = vp.X * math.min(U.num(MC.widthScale, 0.62) + (U.isSmall() and 0.18 or 0), 0.95)
+	local maxTextW = math.max(60, maxW - padL - padR)
+	local plain = who .. (verified and "  " or "") .. " : " .. text
+	local size = math.floor(math.max(U.num(MC.msgSize, 16) * scale, h * 0.30) + 0.5)
+	local minSize = math.max(9, math.floor(11 * scale))
+	local tw, th = maxTextW, h
+	while true do
+		local ok, sz = pcall(TextService.GetTextSize, TextService, plain, size, FONT_AT,
+			Vector2.new(maxTextW, 10000))
+		if not ok then tw, th = maxTextW, size break end
+		tw, th = sz.X + (verified and size * 0.6 or 0), sz.Y
+		if th <= h - math.floor(10 * scale) or size <= minSize then break end
+		size = size - 1
+	end
+	local minW = padL + padR + math.floor(80 * scale)
+	b.w = math.floor(math.clamp(padL + math.min(tw, maxTextW) + padR + 4, minW, math.max(minW, maxW)))
+
+	local frame = U.new("Frame", {
+		Name                   = "AABanner",
+		AnchorPoint            = Vector2.new(0.5, 0),
+		Size                   = UDim2.new(0, b.w, 0, h),
+		Position               = UDim2.new(U.num(MC.posX, 0.5), 0, 0, -(h + 80)),
+		BackgroundColor3       = U.c3(MC.bgColor, 14, 14, 20),
+		BackgroundTransparency = math.clamp(U.num(MC.bgTrans, 0.28), 0.15, 0.6),
+		BorderSizePixel        = 0,
+		ZIndex                 = 10,
+	}, screen)
+	b.frame = frame
+	U.corner(frame, math.min(U.num(MC.corner, 16), math.floor(h / 2)))
+	b.fade[#b.fade + 1] = { o = frame, p = "BackgroundTransparency" }
+	-- [AdminText170] fondu des DEUX côtés, comme la référence (aucun contour) :
+	--   transparent au bord → couleur pleine sur ~40 px → transparent à l'autre bord.
+	--   Le fondu de sortie (BackgroundTransparency → 1) marche toujours par-dessus.
+	do
+		local fw = math.clamp(math.floor(40 * scale) / math.max(1, b.w), 0.04, 0.22)
+		U.new("UIGradient", {
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1),
+				NumberSequenceKeypoint.new(fw * 0.5, 0.45),
+				NumberSequenceKeypoint.new(fw, 0),
+				NumberSequenceKeypoint.new(1 - fw, 0),
+				NumberSequenceKeypoint.new(1 - fw * 0.5, 0.45),
+				NumberSequenceKeypoint.new(1, 1),
+			}),
+		}, frame)
+	end
+
+	if showPfp then
+		local hasIcon = (type(d.icon) == "string" and d.icon ~= "")
+		--  L'avatar de l'expéditeur d'abord ; l'icône seulement sans expéditeur
+		--  (ou si l'option « Use the event icon instead of the avatar » est cochée).
+		local useIcon = hasIcon and ((MC.pfpPreferIcon == true) or senderId <= 0)
+		local hold = U.new("Frame", {
+			Size                   = UDim2.new(0, ps, 0, ps),
+			Position               = UDim2.new(0, edge, 0.5, 0),
+			AnchorPoint            = Vector2.new(0, 0.5),
+			BackgroundColor3       = Color3.fromRGB(28, 28, 34),
+			BackgroundTransparency = 0.2,
+			BorderSizePixel        = 0,
+			ZIndex                 = 12,
+		}, frame)
+		U.new("UICorner", { CornerRadius = UDim.new(1, 0) }, hold)
+		local img = U.new("ImageLabel", {
+			Size                   = UDim2.new(1, useIcon and -8 or 0, 1, useIcon and -8 or 0),
+			Position               = UDim2.new(0, useIcon and 4 or 0, 0, useIcon and 4 or 0),
+			BackgroundTransparency = 1,
+			ScaleType              = useIcon and Enum.ScaleType.Fit or Enum.ScaleType.Stretch,
+			Image                  = useIcon and d.icon or "",
+			ZIndex                 = 13,
+		}, hold)
+		U.new("UICorner", { CornerRadius = UDim.new(1, 0) }, img)
+		if not useIcon then
+			Ban.thumb(senderId, function(url)
+				if img and img.Parent then img.Image = url end
+			end)
+			--  Photo qui ne revient pas (Roblox lent) → l'icône plutôt qu'un rond vide.
+			if hasIcon then
+				task.delay(3, function()
+					if img and img.Parent and img.Image == "" then
+						img.Image     = d.icon
+						img.ScaleType = Enum.ScaleType.Fit
+					end
+				end)
+			end
+		end
+		b.fade[#b.fade + 1] = { o = img,  p = "ImageTransparency" }
+		b.fade[#b.fade + 1] = { o = hold, p = "BackgroundTransparency" }
+		if MC.pfpRing ~= false then
+			-- [AdminText170] anneau turquoise (assorti au pseudo) ; arc-en-ciel seulement
+			-- pour les messages de fête (cadeaux) ou si « Rainbow ring » + message arc-en-ciel
+			local ring = U.new("UIStroke", {
+				Color = NAME_C3, Thickness = math.max(1.5, 2 * scale), Transparency = 0,
+			}, hold)
+			if d.rainbow then Grad.add(ring, rbSpd * 1.3) end
+			b.fade[#b.fade + 1] = { o = ring, p = "Transparency" }
+		end
+	end
+
+	-- [AdminText170] UNE seule ligne de texte riche : pseudo turquoise, badge, « : », message blanc
+	local msg = U.new("TextLabel", {
+		BackgroundTransparency = 1,
+		Position               = UDim2.new(0, padL, 0, 0),
+		Size                   = UDim2.new(1, -(padL + padR), 1, 0),
+		Font                   = FONT_AT,
+		TextSize               = size,
+		RichText               = true,
+		TextColor3             = U.c3(MC.msgColor, 255, 255, 255),
+		Text                   = string.format('<font color="%s">%s</font>%s : %s',
+			NAME_HEX, esc(who), badge, esc(text)),
+		TextXAlignment         = Enum.TextXAlignment.Left,
+		TextYAlignment         = Enum.TextYAlignment.Center,
+		TextWrapped            = true,
+		TextTruncate           = Enum.TextTruncate.AtEnd,
+		ZIndex                 = 13,
+	}, frame)
+	-- [AdminText170] contour noir franc comme sur la référence (sauf si l'admin l'a coupé : 1)
+	if U.num(MC.msgStroke, 0.5) < 1 then
+		local ms = U.new("UIStroke", {
+			Color = Color3.fromRGB(0, 0, 0), Thickness = math.max(1.5, 2 * scale),
+			Transparency = 0,
+		}, msg)
+		b.fade[#b.fade + 1] = { o = ms, p = "Transparency" }
+	end
+	if MC.msgRainbow then Grad.add(msg, rbSpd) end
+	b.fade[#b.fade + 1] = { o = msg, p = "TextTransparency" }]=],
+			},
+			{ -- 02_layout
+				find = [=[
+		b.frame.Size = UDim2.new(math.min(U.num(MC.widthScale, 0.62)
+			+ (U.isSmall() and 0.18 or 0), 0.95), 0, 0, h)]=],
+				replace = [=[
+		-- [AdminText170] la barre garde la largeur de son texte (jamais plus de 95 % de l'écran)
+		if b.w then
+			b.frame.Size = UDim2.new(0, math.min(b.w, U.viewport().X * 0.95), 0, h)
+		else
+			b.frame.Size = UDim2.new(math.min(U.num(MC.widthScale, 0.62)
+				+ (U.isSmall() and 0.18 or 0), 0.95), 0, 0, h)
+		end]=],
+			},
+		} },
+		{ path = { "ServerStorage", "AdminClientScripts.", "Admin client" }, class = "LocalScript", edits = {
+			{ -- 03_textrow
+				find = [=[
+		box.TextTruncate = Enum.TextTruncate.AtEnd
+		box.ClipsDescendants = true
+		box.ClearTextOnFocus = false
+		box.ZIndex = 12 ; box.Parent = f
+		corner(box, 8) ; stroke(box, C.BORDER_SUBTLE, 1)
+		local p = Instance.new("UIPadding")
+		p.PaddingLeft = UDim.new(0, 9) ; p.PaddingRight = UDim.new(0, 9)
+		p.Parent = box]=],
+				replace = [=[
+		box.TextTruncate = Enum.TextTruncate.AtEnd
+		box.ClipsDescendants = true
+		box.ClearTextOnFocus = false
+		box.ZIndex = 12 ; box.Parent = f
+		corner(box, 8) ; stroke(box, C.BORDER_SUBTLE, 1)
+		local p = Instance.new("UIPadding")
+		p.PaddingLeft = UDim.new(0, 9) ; p.PaddingRight = UDim.new(0, 9)
+		p.Parent = box
+
+		-- [AdminText170] ✍️ CASE QUI GRANDIT : pour les textes longs (messages, annonces),
+		--   le texte passe à la ligne et la case s'agrandit pendant que tu écris, pour
+		--   que tout le message reste visible (avant : coupé à droite, illisible sur PC).
+		--   Recalcul seulement quand le texte ou la largeur change : aucune boucle.
+		if (tonumber(maxLen) or 0) > 40 then
+			local TS = game:GetService("TextService")
+			box.TextTruncate = Enum.TextTruncate.None
+			box.TextWrapped = true
+			p.PaddingTop = UDim.new(0, 7) ; p.PaddingBottom = UDim.new(0, 7)
+			local function fit()
+				local w = box.AbsoluteSize.X - 18
+				if w < 20 then return end
+				local t = (box.Text ~= "") and box.Text or box.PlaceholderText
+				local ok, sz = pcall(TS.GetTextSize, TS, t .. " ", box.TextSize, box.Font,
+					Vector2.new(w, 100000))
+				local need = ok and (math.ceil(sz.Y) + 14) or h
+				local nh = math.clamp(need, h, 240)
+				box.TextYAlignment = (nh > h) and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center
+				if f.Size.Y.Offset ~= nh then f.Size = UDim2.new(1, 0, 0, nh) end
+			end
+			box:GetPropertyChangedSignal("Text"):Connect(fit)
+			box:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+			task.defer(fit)
+		end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "AdminAbuse_Server" }, class = "Script", edits = {
+			{ -- 04_server
+				find = [=[
+local function fireBanner(payload, target)
+	if target then]=],
+				replace = [=[
+-- [AdminText170] ☑️ badge vérifié de l'expéditeur, joint à chaque bannière (byVerified).
+--   Expéditeur sur ce serveur → lu directement. Sinon → demandé UNE fois à Roblox
+--   (UserService, en arrière-plan) puis gardé en mémoire : la bannière part tout de suite.
+local AT170 = { ver = {}, asked = {} }
+function AT170.verified(uid)
+	uid = math.floor(tonumber(uid) or 0)
+	if uid <= 0 then return nil end
+	local p = Players:GetPlayerByUserId(uid)
+	if p then
+		AT170.ver[uid] = (p.HasVerifiedBadge == true)
+		return AT170.ver[uid]
+	end
+	if AT170.ver[uid] ~= nil then return AT170.ver[uid] end
+	if not AT170.asked[uid] then
+		AT170.asked[uid] = true
+		task.spawn(function()
+			local ok, res = pcall(function()
+				return game:GetService("UserService"):GetUserInfosByUserIdsAsync({ uid })
+			end)
+			if ok and type(res) == "table" and type(res[1]) == "table" then
+				AT170.ver[uid] = (res[1].HasVerifiedBadge == true)
+			end
+		end)
+	end
+	return nil
+end
+
+local function fireBanner(payload, target)
+	if type(payload) == "table" and payload.byVerified == nil then
+		payload.byVerified = AT170.verified(payload.by)   -- [AdminText170]
+	end
+	if target then]=],
+			},
+		} },
+	},
+	creates = {
+	},
+	hook = (function()
+-- [AdminText170] vérification avant installation : AdminText169 (l'ancienne version) touche les MÊMES lignes
+-- (bannière d'ADMIN ABUSE — CLIENT et case texte d'Admin client) → il doit être retiré d'abord.
+local H = {}
+local function src()
+	local f = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
+	local s = f and f:FindFirstChild("ADMIN ABUSE — CLIENT")
+	if not s then return "" end
+	local ok, v = pcall(function() return game:GetService("ScriptEditorService"):GetEditorSource(s) end)
+	if ok and type(v) == "string" then return v end
+	return s.Source
+end
+function H.precheck(reverse)
+	if reverse then return nil end
+	if string.find(src(), "[AdminText169]", 1, true) then
+		return "AdminText169 (la version d'avant de la bannière) est installé.\n"
+			.. "   Retire-le d'abord :  require(game.ServerStorage.INSTALLERS_v169.AdminText169)(\"uninstall\")\n"
+			.. "   puis relance cette commande. Rien n'a été modifié."
+	end
+	return nil
+end
+function H.prepare(reverse)
+	return { installed = string.find(src(), "[AdminText170]", 1, true) ~= nil, lines = {} }
+end
+function H.apply() return {} end
+function H.revert() return {} end
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

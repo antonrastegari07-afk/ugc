@@ -271,3 +271,4 @@ Relire aussi le script final (`installer_test/Fixes152__....lua`) autour de chaq
 - AdminText169 : le vrai nom du script est « ADMIN ABUSE — CLIENT » (tiret long) ; le fichier extrait s'appelle « ADMIN ABUSE _ CLIENT.lua ».
 - Bannière : la largeur de chaque barre est dans `b.w` ; Ban.layout l'utilise si elle existe.
 - Admin client `textRow` : quand maxLen > 40, la case passe en TextWrapped et ajuste sa hauteur (de 44 à 240 px) quand le texte change.
+- AdminText170 remplace AdminText169 : le hook refuse tant que [AdminText169] est présent. Le serveur ajoute `byVerified` dans fireBanner (UserService + cache si l'expéditeur n'est pas là). Fond : UIGradient de transparence (fondu des 2 côtés, sans contour).
