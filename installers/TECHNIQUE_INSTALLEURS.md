@@ -67,6 +67,11 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
   rendre à la fermeture, aucune caméra figée possible. Filet à chaque image (fenêtre plus à l'écran → fermeture).
   Vol : 0,1 s + 1,4 s, vitesse 20·t·(1−t)³ (position 1 − (1−t)⁴·(1+4t)). Flou de profondeur : 1 stud net
   autour des panneaux (avant 3), intensité 1.
+- **How to Play (v161, `HowToPlay161`) :** le jeu est en **StreamingEnabled** → le modèle des panneaux peut
+  arriver après l'ouverture : son arrivée (workspace.ChildAdded / model.ChildAdded) relance le placement.
+  Pièces invisibles (Transparency ≥ 0,9) ignorées pour la visibilité des pubs ; panneau caché → essai 25 % plus
+  grand. Recul : même axe, 22° → 30° → 38° (limite, diagonale). Flou de profondeur aussi en recul, 0,8 stud net.
+  Vol 1,1 s. Essais de vue : 40 × 0,3 s puis 1,5 s tant que la fenêtre est ouverte.
 - **Statut AFK (v154, `PlayerCount154`) :** une seule source de vérité = attribut `IdleAFK` du joueur
   (posé par le SERVEUR). AFK = 2 min sans VRAIE action (touche, clic, doigt, molette, bouton manette,
   stick > 0,6, souris ≥ 30 px), ou arrivé par un téléport vers ce jeu (reload AFK) tant qu'il n'a rien

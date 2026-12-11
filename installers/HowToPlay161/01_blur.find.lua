@@ -1,0 +1,1 @@
+{ Id = "HowToPlay", ScreenGui = "How to Play", Trigger = "Visible", Path = { "HtpButton2" } },

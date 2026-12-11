@@ -1,5 +1,7 @@
 # 📘 v160 — HowToPlay160 : caméra fiable, pas de recherche d'angle, zoom plus doux, flou plus proche
 
+> ⚠️ **Remplacé par HowToPlay161 (v161)**. Désinstalle HowToPlay160, puis installe HowToPlay161.
+
 Remplace **HowToPlay159** (et les versions 152 à 156). Même effet qu'en v159 (d'après la vidéo de référence), avec les corrections des tests.
 
 ## Installation (dans l'ordre)
