@@ -1,0 +1,1 @@
+		local ax = VW / 2 - A.w * u * k / 2

@@ -1,0 +1,1 @@
+local applied = setmetatable({}, { __mode = "k" })   -- [frame] = { size, pos } posés par nous

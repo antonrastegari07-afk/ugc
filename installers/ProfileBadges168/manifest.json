@@ -1,0 +1,36 @@
+{
+ "id": "ProfileBadges168",
+ "title": "ProfileBadges168 — fiche profil : badge vérifié à GAUCHE du nom, Roblox Plus à DROITE, fiche « VERIFIED » bleu et blanc (style VIP)",
+ "version": 1,
+ "marker": "[ProfileBadges168]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v168",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "PlayerProfileHover"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_crown",
+    "02_badges"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "PUBLIC PROFILE"
+   ],
+   "class": "Script",
+   "edits": [
+    "03_save",
+    "04_join",
+    "05_read",
+    "06_verified"
+   ]
+  }
+ ],
+ "creates": []
+}

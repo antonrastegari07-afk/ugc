@@ -1,0 +1,26 @@
+{
+ "id": "HotbarKeys168",
+ "title": "HotbarKeys168 — barre d'armes : chiffres 1-0 bien visibles en haut à gauche des cases sur PC ; LB / RB (L1 / R1) à gauche et à droite sur manette",
+ "version": 1,
+ "marker": "[HotbarKeys168]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v168",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "CustomBackpack"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_hk",
+    "02_num",
+    "03_build",
+    "04_refresh",
+    "05_input"
+   ]
+  }
+ ],
+ "creates": []
+}

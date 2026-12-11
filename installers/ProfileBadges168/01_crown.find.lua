@@ -1,0 +1,1 @@
+	VIP.crown.Position = UDim2.fromScale(0.29 + textW + 0.012, 0.095)

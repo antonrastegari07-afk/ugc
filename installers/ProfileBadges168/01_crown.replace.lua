@@ -1,0 +1,1 @@
+	VIP.crown.Position = UDim2.fromScale(nameLbl.Position.X.Scale + textW + 0.012, 0.095)   -- [ProfileBadges168] le nom peut être décalé

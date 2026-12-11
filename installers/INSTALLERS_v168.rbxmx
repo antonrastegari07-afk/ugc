@@ -1,0 +1,1583 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v168</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">HotbarKeys168</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	HotbarKeys168 — barre d'armes : chiffres 1-0 bien visibles en haut à gauche des cases sur PC ; LB / RB (L1 / R1) à gauche et à droite sur manette  —  installeur v168
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v168.HotbarKeys168)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v168.HotbarKeys168)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v168.HotbarKeys168)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "HotbarKeys168", title = "HotbarKeys168 — barre d'armes : chiffres 1-0 bien visibles en haut à gauche des cases sur PC ; LB / RB (L1 / R1) à gauche et à droite sur manette",
+	version = 1, marker = "[HotbarKeys168]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "CustomBackpack" }, class = "LocalScript", edits = {
+			{ -- 01_hk
+				find = [=[
+local function createSlotUI(parent)]=],
+				replace = [=[
+-- [HotbarKeys168] chiffres 1-0 seulement quand tu joues au clavier / à la souris (pas au doigt, pas à la manette) ;
+--   à la manette : badges LB / RB (L1 / R1 sur PlayStation) de chaque côté de la barre = arme précédente / suivante.
+--   Tout est mis à jour par événements (changement d'appareil, refresh de la barre) : aucune boucle.
+local HK = { left = nil, right = nil }
+local function hkLast() return UserInputService:GetLastInputType().Name end
+function HK.isKeys()
+	if not UserInputService.KeyboardEnabled then return false end
+	local n = hkLast()
+	return n:sub(1, 7) ~= "Gamepad" and n ~= "Touch"
+end
+function HK.update()
+	local keys = CONFIG.SHOW_NUMBERS and HK.isKeys()
+	for i, ui in ipairs(hotSlots) do
+		local v = keys and i <= 10
+		if ui.number.Visible ~= v then ui.number.Visible = v end
+	end
+	local pad = hkLast():sub(1, 7) == "Gamepad" and hotbarFrame ~= nil and hotbarFrame.Size.X.Offset > 0
+	if HK.left and HK.left.Parent then HK.left.Visible = pad end
+	if HK.right and HK.right.Parent then HK.right.Visible = pad end
+end
+function HK.build(parent, size)
+	local s = math.floor(size * 0.62)
+	local function badge(code, txt, ax, sx, off)
+		local f = new("Frame", {
+			Name = "PadHint_" .. txt,
+			AnchorPoint = Vector2.new(ax, 0.5),
+			Position = UDim2.new(sx, off, 0.5, 0),
+			Size = UDim2.fromOffset(s, s),
+			BackgroundColor3 = Color3.fromRGB(18, 18, 22),
+			BackgroundTransparency = 0.2,
+			Visible = false,
+		}, parent)
+		new("UICorner", { CornerRadius = UDim.new(0, 8) }, f)
+		new("UIStroke", { Color = Color3.new(1, 1, 1), Transparency = 0.45, Thickness = 1.5 }, f)
+		local img = ""
+		pcall(function() img = UserInputService:GetImageForKeyCode(code) end)   -- icône Xbox / PlayStation du bon appareil
+		if type(img) == "string" and img ~= "" then
+			new("ImageLabel", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.fromScale(0.8, 0.8), ScaleType = Enum.ScaleType.Fit, Image = img }, f)
+		else
+			new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Font = CONFIG.FONT, TextScaled = true,
+				TextColor3 = Color3.new(1, 1, 1), Text = txt }, f)
+		end
+		return f
+	end
+	HK.left  = badge(Enum.KeyCode.ButtonL1, "LB", 1, 0, -8)   -- arme précédente (CombatSettings.Gamepad.PrevWeapon)
+	HK.right = badge(Enum.KeyCode.ButtonR1, "RB", 0, 1, 8)    -- arme suivante  (CombatSettings.Gamepad.NextWeapon)
+end
+
+local function createSlotUI(parent)]=],
+			},
+			{ -- 02_num
+				find = [=[
+	local number = new("TextLabel", {
+		Name = "Number",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(5, 2),
+		Size = UDim2.fromOffset(15, 15),
+		Font = CONFIG.FONT,
+		TextSize = CONFIG.TEXT_SIZE,
+		TextColor3 = CONFIG.TEXT_COLOR,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextStrokeTransparency = 0.6,]=],
+				replace = [=[
+	local number = new("TextLabel", {   -- [HotbarKeys168] plus gros, contour foncé net, au-dessus de l'icône
+		Name = "Number",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(5, 2),
+		Size = UDim2.fromOffset(18, 18),
+		ZIndex = 3,
+		Font = CONFIG.FONT,
+		TextSize = CONFIG.TEXT_SIZE + 3,
+		TextColor3 = CONFIG.TEXT_COLOR,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextStrokeTransparency = 0.1,]=],
+			},
+			{ -- 03_build
+				find = [=[
+		ui.number.Visible = keyboard and i <= 10
+		hotSlots[i] = ui
+	end]=],
+				replace = [=[
+		ui.number.Visible = keyboard and i <= 10 and HK.isKeys()   -- [HotbarKeys168]
+		hotSlots[i] = ui
+	end
+	HK.build(hotbarFrame, slotSize)   -- [HotbarKeys168] LB / RB à gauche / à droite (manette)]=],
+			},
+			{ -- 04_refresh
+				find = [=[
+	for i, ui in ipairs(hotSlots) do
+		paintSlot(ui, slotTools[i])
+		ui.button.Visible = i <= shown and (inventoryOpen or slotTools[i] ~= nil)
+	end]=],
+				replace = [=[
+	for i, ui in ipairs(hotSlots) do
+		paintSlot(ui, slotTools[i])
+		ui.button.Visible = i <= shown and (inventoryOpen or slotTools[i] ~= nil)
+	end
+	HK.update()   -- [HotbarKeys168] badges LB / RB seulement si la barre montre au moins une case]=],
+			},
+			{ -- 05_input
+				find = [=[
+
+buildUI()
+watchContainers()]=],
+				replace = [=[
+
+-- [HotbarKeys168] clavier ↔ manette ↔ doigt : chiffres et LB / RB suivent l'appareil utilisé (événement)
+UserInputService.LastInputTypeChanged:Connect(function() HK.update() end)
+
+buildUI()
+watchContainers()]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX3">
+			<Properties>
+				<string name="Name">HudTop168</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	HudTop168 — Current Stage / Skip Obby / Skip Level + roue TOUJOURS en haut ; s'il manque de place : How To Play → rond « ? », puis série → rond (icône seule)  —  installeur v168
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v168.HudTop168)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v168.HudTop168)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v168.HudTop168)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "HudTop168", title = "HudTop168 — Current Stage / Skip Obby / Skip Level + roue TOUJOURS en haut ; s'il manque de place : How To Play → rond « ? », puis série → rond (icône seule)",
+	version = 1, marker = "[HudTop168]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "HudLayoutClient" }, class = "LocalScript", edits = {
+			{ -- 01_state
+				find = [=[
+local applied = setmetatable({}, { __mode = "k" })   -- [frame] = { size, pos } posés par nous]=],
+				replace = [=[
+local applied = setmetatable({}, { __mode = "k" })   -- [frame] = { size, pos } posés par nous
+
+-- [HudTop168] compactage des boutons du haut (TopBarGui) quand le bloc du haut manque de place :
+--   0 = normal · 1 = How To Play devient un rond « ? » · 2 = + la série devient un rond (icône seule).
+--   Remis à 0 quand la taille de l'écran change (rotation, fenêtre), puis remonté seulement si besoin.
+--   Le script des boutons du haut répond avec l'attribut « HudCompactApplied » → nouvelle mise en page.
+local HT = { level = 0, key = nil }
+function HT.gui()
+	local tb = playerGui:FindFirstChild("TopBarGui")
+	return (tb and tb:IsA("LayerCollector")) and tb or nil
+end
+function HT.set(lv)
+	HT.level = lv
+	local tb = HT.gui()
+	if tb and tb:GetAttribute("HudCompact") ~= lv then tb:SetAttribute("HudCompact", lv) end
+end
+function HT.screen(VW, VH)
+	local key = math.floor(VW) .. "x" .. math.floor(VH)
+	if HT.key ~= key then
+		HT.key = key
+		HT.set(0)
+	else
+		local tb = HT.gui()
+		if tb and (tb:GetAttribute("HudCompact") or 0) ~= HT.level then HT.set(HT.level) end
+	end
+end
+function HT.maxed()
+	local tb = HT.gui()
+	return HT.level >= 2 or not (tb and tb:GetAttribute("HudCompactReady") == true)
+end
+function HT.after(k, minScale)
+	if k >= minScale or HT.level >= 2 then return end
+	local tb = HT.gui()
+	if tb and tb:GetAttribute("HudCompactReady") == true then HT.set(HT.level + 1) end
+end]=],
+			},
+			{ -- 02_best
+				find = [=[
+		local function best(dy)
+			local a, b = room(minY * u + dy, maxY * u + dy)
+			local pick, pk, pg
+			for _, cfg in ipairs(configs) do
+				local k, gsc = solve(cfg, a, b)
+				-- on garde la disposition d'origine (roulette à droite) tant qu'elle tient aussi bien
+				if not pick or k > pk + 0.01 or (math.abs(k - pk) <= 0.01 and gsc > pg + 0.05) then pick, pk, pg = cfg, k, gsc end
+			end
+			return pick, pk, pg, a, b
+		end
+		local dy = topFor(1)
+		local cfg, k, gsc, a, b = best(dy)
+		dy = topFor(k)
+		if k < (g.minScale or 0.75) then
+			-- vraiment pas la place à côté des boutons du haut : on passe JUSTE EN DESSOUS
+			local below = 0
+			for _, r in ipairs(topButtonRects(VW, VH)) do below = math.max(below, r.y1) end
+			dy = below + HL.TopGap - visTop * u
+			cfg, k, gsc, a, b = best(dy)
+			k = math.max(k, 0.5)
+			dy = below + HL.TopGap - visTop * u * k
+		end]=],
+				replace = [=[
+		-- [HudTop168] le bloc RESTE TOUJOURS EN HAUT (avant : il passait sous les boutons du haut).
+		--   S'il manque de place : 1) il peut se décaler un peu du centre, vers le côté libre ;
+		--   2) How To Play devient un rond « ? » ; 3) la série devient un rond (icône seule) ;
+		--   4) en dernier recours seulement, il rétrécit juste ce qu'il faut.
+		local function solveFree(cfg, a, b)
+			local avail = (b - a) / u
+			local wL, gL = extent(cfg.L)
+			local wR, gR = extent(cfg.R)
+			local fixed, gaps = wL + wR, gL + gR
+			local gsc = 1
+			if gaps > 0 and fixed + gaps > avail then gsc = math.clamp((avail - fixed) / gaps, GMIN, 1) end
+			local k = math.clamp(avail / (fixed + gaps * gsc), 0.05, 1)
+			local lo, hi = a + (wL + gL * gsc) * u * k, b - (wR + gR * gsc) * u * k
+			local cx = (lo <= hi) and math.clamp(VW / 2, lo, hi) or (lo + hi) / 2
+			return k, gsc, cx
+		end
+		-- même zone libre que room(), mais SANS la limite au milieu de l'écran (sur PC, les boutons
+		-- du haut à gauche peuvent dépasser le milieu d'une petite fenêtre)
+		local function roomFree(top, bottom)
+			local a, b = margin, VW - margin
+			if g.avoidTopButtons then
+				for _, r in ipairs(topButtonRects(VW, VH)) do
+					if r.y1 > top - 2 and r.y0 < bottom + 2 then
+						if (r.x0 + r.x1) / 2 < VW / 2 then a = math.max(a, r.x1 + HL.TopGap)
+						else b = math.min(b, r.x0 - HL.TopGap) end
+					end
+				end
+			end
+			return a, b
+		end
+		local function best(dy)
+			local a, b = room(minY * u + dy, maxY * u + dy)
+			local fa, fb = roomFree(minY * u + dy, maxY * u + dy)
+			local pick, pk, pg, pcx, pcen
+			for _, cfg in ipairs(configs) do
+				local k, gsc = solve(cfg, a, b)
+				if fa > a + 0.5 or fb < b - 0.5 then k = 0.05 end   -- un bouton dépasse le milieu : centré impossible
+				local cx, cen = VW / 2, true
+				local k2, g2, cx2 = 0.05, gsc, VW / 2
+				if fb > fa then k2, g2, cx2 = solveFree(cfg, fa, fb) end
+				if k2 > k + 0.01 then k, gsc, cx, cen = k2, g2, cx2, false end
+				-- d'abord la plus grande taille, puis centré, puis la disposition d'origine (roulette à droite)
+				local better = not pick or k > pk + 0.01
+					or (math.abs(k - pk) <= 0.01 and ((cen and not pcen) or (cen == pcen and gsc > pg + 0.05)))
+				if better then pick, pk, pg, pcx, pcen = cfg, k, gsc, cx, cen end
+			end
+			return pick, pk, pg, a, b, pcx
+		end
+		HT.screen(VW, VH)
+		local dy = topFor(1)
+		local cfg, k, gsc, a, b, cx = best(dy)
+		dy = topFor(k)
+		HT.after(k, g.minScale or 0.75)
+		if k < 0.5 and HT.maxed() then
+			-- VRAIMENT impossible en haut, même avec les boutons ronds (ex. téléphone tenu en portrait) :
+			-- seulement dans ce cas, juste sous les boutons du haut
+			local below = 0
+			for _, r in ipairs(topButtonRects(VW, VH)) do below = math.max(below, r.y1) end
+			dy = below + HL.TopGap - visTop * u
+			cfg, k, gsc, a, b, cx = best(dy)
+			k = math.max(k, 0.5)
+			dy = below + HL.TopGap - visTop * u * k
+		end]=],
+			},
+			{ -- 03_place
+				find = [=[
+		local ax = VW / 2 - A.w * u * k / 2]=],
+				replace = [=[
+		local ax = cx - A.w * u * k / 2   -- [HudTop168] centre (ou un peu décalé vers le côté libre)]=],
+			},
+			{ -- 04_report
+				find = [=[
+			print(("[HudLayout] haut : écran %dx%d · place %d→%d · échelle %.2f · écarts %.0f%% · roulette %s · haut %d")
+				:format(VW, VH, a, b, k, gsc * 100, cfg.design and "à droite" or "à gauche", dy))]=],
+				replace = [=[
+			print(("[HudLayout] haut : écran %dx%d · place %d→%d · échelle %.2f · écarts %.0f%% · roulette %s · haut %d · compact %d [HudTop168]")
+				:format(VW, VH, a, b, k, gsc * 100, cfg.design and "à droite" or "à gauche", dy, HT.level))]=],
+			},
+			{ -- 05_watch
+				find = [=[
+	gui:GetPropertyChangedSignal("Enabled"):Connect(relayout)
+	gui.DescendantAdded:Connect(relayout)]=],
+				replace = [=[
+	gui:GetPropertyChangedSignal("Enabled"):Connect(relayout)
+	gui.DescendantAdded:Connect(relayout)
+	-- [HudTop168] les boutons du haut ont changé de forme → on refait la mise en page
+	gui.AttributeChanged:Connect(function(n)
+		if n == "HudCompactApplied" or n == "HudCompactReady" then relayout() end
+	end)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "streak + Howtoplay + Settings Buttons" }, class = "LocalScript", edits = {
+			{ -- 06_place
+				find = [=[
+		local bell  = findBell()
+		local shift = bell and (SET_H + GAP) or 0
+
+		if isMobile then]=],
+				replace = [=[
+		local bell  = findBell()
+		local shift = bell and (SET_H + GAP) or 0
+		-- [HudTop168] place qui manque en haut (demandé par HudLayoutClient, attribut « HudCompact ») :
+		--   1 = How To Play devient un rond « ? » · 2 = la série devient aussi un rond (icône seule)
+		local cp = tonumber(topBarGui:GetAttribute("HudCompact")) or 0
+		local htpW, htpY = (cp >= 1) and SET_H or WIDE, (cp >= 1) and yBig or ySmall
+		local stW, stY = (cp >= 2) and SET_H or WIDE_S, (cp >= 2) and yBig or ySmall
+		bouton.Size = UDim2.new(0, htpW, 0, (cp >= 1) and SET_H or BAR_H)
+		badge.Size  = UDim2.new(0, stW, 0, (cp >= 2) and SET_H or BAR_H)
+
+		if isMobile then]=],
+			},
+			{ -- 07_posM
+				find = [=[
+			bouton.Position = UDim2.new(1, -GAP - SET_H - GAP - shift, 0, ySmall)
+			badge.Position  = UDim2.new(1, -GAP - SET_H - GAP - shift - WIDE - GAP, 0, ySmall)]=],
+				replace = [=[
+			bouton.Position = UDim2.new(1, -GAP - SET_H - GAP - shift, 0, htpY)          -- [HudTop168]
+			badge.Position  = UDim2.new(1, -GAP - SET_H - GAP - shift - htpW - GAP, 0, stY)]=],
+			},
+			{ -- 08_posPC
+				find = [=[
+			bouton.Position = UDim2.new(0, x0 + SET_H + GAP + shift, 0, ySmall)
+			badge.Position  = UDim2.new(0, x0 + SET_H + GAP + shift + WIDE + GAP, 0, ySmall)]=],
+				replace = [=[
+			bouton.Position = UDim2.new(0, x0 + SET_H + GAP + shift, 0, htpY)            -- [HudTop168]
+			badge.Position  = UDim2.new(0, x0 + SET_H + GAP + shift + htpW + GAP, 0, stY)]=],
+			},
+			{ -- 09_look
+				find = [=[
+	local si = math.floor(SET_H * 0.52)
+	settingsIcon.AnchorPoint = Vector2.new(0.5, 0.5)]=],
+				replace = [=[
+	-- [HudTop168] contenu des boutons selon le compactage : « ? » blanc / icône de série seule.
+	--   (les textes de la série sont rendus transparents, pas cachés : le mode « Lost » garde la main)
+	local function compactLook()
+		local cp = tonumber(topBarGui:GetAttribute("HudCompact")) or 0
+		bouton.Text = (cp >= 1) and "?" or "How To Play"
+		bouton.TextSize = (cp >= 1) and math.floor(SET_H * 0.55) or (isMobile and 13 or 16)
+		bouton.TextColor3 = Color3.fromRGB(255, 255, 255)
+		local round = cp >= 2
+		streakLabel.TextTransparency = round and 1 or 0
+		subLabel.TextTransparency = round and 1 or 0
+		if bi then
+			if round then
+				local s = math.floor(SET_H * 0.62)
+				bi.AnchorPoint = Vector2.new(0.5, 0.5)
+				bi.Size = UDim2.new(0, s, 0, s)
+				bi.Position = UDim2.new(0.5, 0, 0.5, 0)
+			else
+				bi.AnchorPoint = Vector2.new(0, 0.5)
+				bi.Size = UDim2.new(0, ICO, 0, ICO)
+				bi.Position = UDim2.new(0, ICO_X, 0.5, 0)
+			end
+		end
+	end
+	topBarGui:GetAttributeChangedSignal("HudCompact"):Connect(function()
+		place()
+		compactLook()
+		topBarGui:SetAttribute("HudCompactApplied", tonumber(topBarGui:GetAttribute("HudCompact")) or 0)
+	end)
+	compactLook()
+	if (tonumber(topBarGui:GetAttribute("HudCompact")) or 0) > 0 then place() end
+	topBarGui:SetAttribute("HudCompactReady", true)
+
+	local si = math.floor(SET_H * 0.52)
+	settingsIcon.AnchorPoint = Vector2.new(0.5, 0.5)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX4">
+			<Properties>
+				<string name="Name">ProfileBadges168</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	ProfileBadges168 — fiche profil : badge vérifié à GAUCHE du nom, Roblox Plus à DROITE, fiche « VERIFIED » bleu et blanc (style VIP)  —  installeur v168
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v168.ProfileBadges168)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v168.ProfileBadges168)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v168.ProfileBadges168)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "ProfileBadges168", title = "ProfileBadges168 — fiche profil : badge vérifié à GAUCHE du nom, Roblox Plus à DROITE, fiche « VERIFIED » bleu et blanc (style VIP)",
+	version = 1, marker = "[ProfileBadges168]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "PlayerProfileHover" }, class = "LocalScript", edits = {
+			{ -- 01_crown
+				find = [=[
+	VIP.crown.Position = UDim2.fromScale(0.29 + textW + 0.012, 0.095)]=],
+				replace = [=[
+	VIP.crown.Position = UDim2.fromScale(nameLbl.Position.X.Scale + textW + 0.012, 0.095)   -- [ProfileBadges168] le nom peut être décalé]=],
+			},
+			{ -- 02_badges
+				find = [=[
+local remoteView = nil   -- 🏆 fiche ouverte depuis un leaderboard (joueur absent de ce serveur)
+local setTarget -- fwd]=],
+				replace = [=[
+local remoteView = nil   -- 🏆 fiche ouverte depuis un leaderboard (joueur absent de ce serveur)
+local setTarget -- fwd
+
+---------------------------------------------------------------------
+-- [ProfileBadges168] ☑️ badge VÉRIFIÉ à GAUCHE du nom · icône Roblox Plus (Premium) à DROITE
+--   (après la couronne VIP s'il en a une) + fiche « VERIFIED » : même idée que la fiche VIP,
+--   mais en BLEU et BLANC (plaque bleue, contour clair, nom blanc → bleu, anneau d'avatar qui
+--   tourne, reflet lent, petites étoiles, pastille « VERIFIED »).
+--   Sur ce serveur : Player.HasVerifiedBadge / Player.MembershipType (donnés par Roblox).
+--   Ailleurs / hors ligne : champs « verified » / « plus » de GetPublicProfile (PUBLIC PROFILE).
+--   Animations par Tween, jouées SEULEMENT fiche ouverte + joueur vérifié (aucune boucle).
+---------------------------------------------------------------------
+local PB = {
+	ver = false, plus = false, tweens = {}, stars = {},
+	BLUE      = Color3.fromRGB(29, 155, 240),
+	BLUE_SOFT = Color3.fromRGB(195, 230, 255),
+	BLUE_DEEP = Color3.fromRGB(12, 80, 185),
+	NAVY      = Color3.fromRGB(4, 28, 78),
+	VER_W = 0.071, PLUS_W = 0.065, CROWN_W = 0.098, GAP = 0.012,
+}
+PB.badge = text(panel, utf8.char(0xE000), F.Heavy, PB.BLUE, 44, {
+	Name = "VerifiedBadge", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(0.29, 0.095),
+	Size = UDim2.fromScale(0.08, 0.065), ZIndex = 4, Visible = false,
+})
+new("UIAspectRatioConstraint", { AspectRatio = 1, DominantAxis = Enum.DominantAxis.Height }, PB.badge)
+PB.plusIcon = text(panel, utf8.char(0xE001), F.Heavy, C.White, 40, {
+	Name = "RobloxPlusIcon", AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(0.6, 0.095),
+	Size = UDim2.fromScale(0.08, 0.06), ZIndex = 4, Visible = false,
+})
+new("UIAspectRatioConstraint", { AspectRatio = 1, DominantAxis = Enum.DominantAxis.Height }, PB.plusIcon)
+
+-- plaque bleue derrière le contenu (nuit → bleu Roblox)
+PB.wash = new("Frame", {
+	Name = "VerifiedWash", Size = UDim2.fromScale(1, 1), BorderSizePixel = 0,
+	BackgroundColor3 = C.White, BackgroundTransparency = 0.3, ZIndex = 0, Visible = false,
+}, panel)
+corner(PB.wash, UDim.new(0, 18))
+new("UIGradient", {
+	Rotation = 20,
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0.00, Color3.fromRGB(4, 9, 22)),
+		ColorSequenceKeypoint.new(0.45, Color3.fromRGB(8, 26, 64)),
+		ColorSequenceKeypoint.new(1.00, Color3.fromRGB(20, 90, 185)),
+	}),
+}, PB.wash)
+-- reflet blanc-bleu qui traverse la fiche
+PB.sheen = new("Frame", {
+	Name = "VerifiedSheen", Size = UDim2.fromScale(1, 1), BorderSizePixel = 0,
+	BackgroundColor3 = Color3.fromRGB(230, 245, 255), ZIndex = 6, Visible = false,
+}, panel)
+corner(PB.sheen, UDim.new(0, 18))
+PB.sheenGrad = new("UIGradient", {
+	Rotation = 14, Offset = Vector2.new(1, 0),
+	Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0.00, 1),
+		NumberSequenceKeypoint.new(0.12, 1),
+		NumberSequenceKeypoint.new(0.30, 0.94),
+		NumberSequenceKeypoint.new(0.50, 0.84),
+		NumberSequenceKeypoint.new(0.70, 0.94),
+		NumberSequenceKeypoint.new(0.88, 1),
+		NumberSequenceKeypoint.new(1.00, 1),
+	}),
+}, PB.sheen)
+-- petites étoiles blanches (losanges) qui scintillent autour de l'en-tête
+for i, xy in ipairs({ { 0.255, 0.05 }, { 0.6, 0.035 }, { 0.72, 0.215 }, { 0.21, 0.245 }, { 0.47, 0.25 } }) do
+	local s = new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(xy[1], xy[2]),
+		Size = UDim2.fromOffset(2, 2), Rotation = 45, BorderSizePixel = 0,
+		BackgroundColor3 = (i % 2 == 0) and PB.BLUE_SOFT or C.White, BackgroundTransparency = 1,
+		ZIndex = 5, Visible = false,
+	}, panel)
+	PB.stars[i] = s
+end
+-- pastille « VERIFIED » en tête de la rangée de badges
+PB.pill = makeBadge(0, "", utf8.char(0xE000) .. " VERIFIED", C.White)
+PB.pill.BackgroundColor3 = C.White
+PB.pill.BackgroundTransparency = 0
+new("UIGradient", {
+	Rotation = 45,
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0.0, Color3.fromRGB(90, 190, 255)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(20, 120, 230)),
+		ColorSequenceKeypoint.new(1.0, Color3.fromRGB(120, 205, 255)),
+	}),
+}, PB.pill)
+do
+	local ps = PB.pill:FindFirstChildOfClass("UIStroke")
+	if ps then ps.Color, ps.Transparency = PB.BLUE_SOFT, 0.1 end
+	local img = PB.pill:FindFirstChildOfClass("ImageLabel")
+	if img then img.Visible = false end
+	local pad = PB.pill:FindFirstChildOfClass("UIPadding")
+	if pad then pad.PaddingLeft = UDim.new(0, 9) end
+end
+
+PB.ORIG = { nameGrad = VIP.nameGrad.Color, avGrad = VIP.avGrad.Color, nameStroke = VIP.nameStroke.Color }
+PB.NAME_SEQ = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 255, 255)),
+	ColorSequenceKeypoint.new(0.55, Color3.fromRGB(210, 236, 255)),
+	ColorSequenceKeypoint.new(1.00, Color3.fromRGB(110, 190, 255)),
+})
+PB.AV_SEQ = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.0, C.White),
+	ColorSequenceKeypoint.new(0.5, PB.BLUE),
+	ColorSequenceKeypoint.new(1.0, C.White),
+})
+
+-- place du nom, du badge vérifié (gauche), de la couronne VIP et de l'icône Roblox Plus (droite)
+function PB.layout()
+	local x0 = PB.ver and (0.29 + PB.VER_W + 0.006) or 0.29
+	local w = (VIP.on and NAME_W_VIP or NAME_W) - (x0 - 0.29) - (PB.plus and (PB.PLUS_W + PB.GAP) or 0)
+	nameLbl.Position = UDim2.fromScale(x0, nameLbl.Position.Y.Scale)
+	nameLbl.Size = UDim2.fromScale(math.max(w, 0.12), nameLbl.Size.Y.Scale)
+	PB.badge.Visible = PB.ver
+	PB.plusIcon.Visible = PB.plus
+	if VIP.on then placeCrown() end
+	if PB.plus then
+		local aw = nameLbl.AbsoluteSize.X
+		local textW = nameLbl.Size.X.Scale
+		if aw > 0 then textW = math.min(nameLbl.TextBounds.X / aw, 1) * nameLbl.Size.X.Scale end
+		local x = x0 + textW + PB.GAP
+		if VIP.on then x = VIP.crown.Position.X.Scale + PB.CROWN_W + PB.GAP * 0.5 end
+		PB.plusIcon.Position = UDim2.fromScale(x, 0.095)
+	end
+end
+nameLbl:GetPropertyChangedSignal("TextBounds"):Connect(function()
+	if PB.plus or PB.ver then PB.layout() end
+end)
+
+-- habillage bleu / blanc (par-dessus le style VIP s'il est VIP : la couronne VIP reste)
+function PB.style()
+	local v = PB.ver
+	PB.wash.Visible, PB.sheen.Visible, PB.pill.Visible = v, v, v
+	for _, s in ipairs(PB.stars) do s.Visible = v end
+	if v then
+		VIP.wash.Visible, VIP.sheen.Visible = false, false
+		for _, sp in VIP.sparks do sp.f.Visible = false end
+		pStroke.Color, pStroke.Thickness = PB.BLUE_SOFT, 2
+		if VIP.pStrokeGrad then VIP.pStrokeGrad.Transparency = NumberSequence.new(0.05, 0.5) end
+		if VIP.accentGrad then VIP.accentGrad.Color = ColorSequence.new(PB.BLUE_DEEP, PB.BLUE_SOFT) end
+		VIP.nameGrad.Color, VIP.nameGrad.Enabled = PB.NAME_SEQ, true
+		VIP.nameStroke.Color, VIP.nameStroke.Transparency = PB.NAVY, 0.3
+		VIP.avGrad.Color, VIP.avGrad.Enabled = PB.AV_SEQ, true
+		avStroke.Color, avStroke.Thickness = C.White, 3
+		UGC.stroke.Color, UGC.stroke.Transparency, UGC.stroke.Thickness = PB.BLUE_SOFT, 0.35, 1.5
+	else
+		VIP.nameGrad.Color = PB.ORIG.nameGrad
+		VIP.avGrad.Color = PB.ORIG.avGrad
+		VIP.nameStroke.Color = PB.ORIG.nameStroke
+		VIP.avGrad.Rotation = 45
+	end
+end
+
+-- animations : seulement fiche ouverte + vérifié ; tout s'arrête à la fermeture
+function PB.anim()
+	local want = PB.ver and panel.Visible
+	if want == (#PB.tweens > 0) then return end
+	for _, t in ipairs(PB.tweens) do t:Cancel() end
+	table.clear(PB.tweens)
+	if not want then
+		VIP.avGrad.Rotation = 45
+		return
+	end
+	PB.sheenGrad.Offset = Vector2.new(-1, 0)
+	table.insert(PB.tweens, tween(PB.sheenGrad,
+		TweenInfo.new(2.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, false, 5.5), { Offset = Vector2.new(1, 0) }))
+	VIP.avGrad.Rotation = 0
+	table.insert(PB.tweens, tween(VIP.avGrad,
+		TweenInfo.new(4, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1), { Rotation = 360 }))
+	for i, s in ipairs(PB.stars) do
+		s.BackgroundTransparency, s.Size = 1, UDim2.fromOffset(2, 2)
+		table.insert(PB.tweens, tween(s,
+			TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true, 0.4 + i * 0.55),
+			{ BackgroundTransparency = 0.05, Size = UDim2.fromOffset(7, 7) }))
+	end
+end
+panel:GetPropertyChangedSignal("Visible"):Connect(PB.anim)
+
+do
+	local baseApply = applyVipStyle
+	applyVipStyle = function(isVip)
+		baseApply(isVip)
+		local ver, plus = false, false
+		if remoteView and type(remoteView.info) == "table" then
+			ver = tonumber(remoteView.info.verified) == 1
+			plus = tonumber(remoteView.info.plus) == 1
+		elseif shown and shown.Parent then
+			pcall(function()
+				ver = shown.HasVerifiedBadge == true
+				plus = shown.MembershipType == Enum.MembershipType.Premium
+			end)
+		end
+		PB.ver, PB.plus = ver, plus
+		PB.style()
+		PB.layout()
+		task.defer(PB.layout)
+		PB.anim()
+	end
+end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "PUBLIC PROFILE" }, class = "Script", edits = {
+			{ -- 03_save
+				find = [=[
+	local uid = player.UserId
+	if boostWritten[uid] == m then return end
+	boostWritten[uid] = m
+	task.spawn(function()
+		local ok = pcall(function()
+			boostStore:SetAsync(tostring(uid), { m = m, t = os.time() })
+		end)]=],
+				replace = [=[
+	local uid = player.UserId
+	-- [ProfileBadges168] + Roblox Plus vu la dernière fois qu'il a joué (p = 1 / 0), même écriture
+	local pr = (player.MembershipType == Enum.MembershipType.Premium) and 1 or 0
+	local key = tostring(m) .. ":" .. pr
+	if boostWritten[uid] == key then return end
+	boostWritten[uid] = key
+	task.spawn(function()
+		local ok = pcall(function()
+			boostStore:SetAsync(tostring(uid), { m = m, t = os.time(), p = pr })
+		end)]=],
+			},
+			{ -- 04_join
+				find = [=[
+Players.PlayerAdded:Connect(function(p)
+	task.delay(6, BADGE.publish, p)    -- après le chargement du VIP et des boosts]=],
+				replace = [=[
+Players.PlayerAdded:Connect(function(p)
+	task.delay(90, function() if p.Parent then saveBoost(p) end end)   -- [ProfileBadges168] 1re mémoire (boost + Roblox Plus) sans attendre 10 min
+	task.delay(6, BADGE.publish, p)    -- après le chargement du VIP et des boosts]=],
+			},
+			{ -- 05_read
+				find = [=[
+			out.boost, out.boostAt = v.m, tonumber(v.t)]=],
+				replace = [=[
+			out.boost, out.boostAt = v.m, tonumber(v.t)
+			if v.p ~= nil then out.plus = tonumber(v.p) end   -- [ProfileBadges168] Roblox Plus (dernière partie)]=],
+			},
+			{ -- 06_verified
+				find = [=[
+	if not out.kills and out.boardKills then out.kills = out.boardKills end]=],
+				replace = [=[
+	-- [ProfileBadges168] ☑️ badge vérifié Roblox (public, même cache de 60 s)
+	local okU, infos = pcall(function()
+		return game:GetService("UserService"):GetUserInfosByUserIdsAsync({ uid })
+	end)
+	if okU and type(infos) == "table" and type(infos[1]) == "table" then
+		out.verified = (infos[1].HasVerifiedBadge == true) and 1 or 0
+	end
+
+	if not out.kills and out.boardKills then out.kills = out.boardKills end]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX5">
+			<Properties>
+				<string name="Name">StageLag168</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	StageLag168 — lag niveau 96 (pièges à pics) et niveau 124 (île de fin) : animation des pièges optimisée + réglages de la map  —  installeur v168
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v168.StageLag168)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v168.StageLag168)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v168.StageLag168)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "StageLag168", title = "StageLag168 — lag niveau 96 (pièges à pics) et niveau 124 (île de fin) : animation des pièges optimisée + réglages de la map",
+	version = 1, marker = "[StageLag168]",
+	targets = {
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "TrapAnimateClient" }, class = "LocalScript", edits = {
+			{ -- 01_anim
+				find = [=[
+-- Fonction pour animer un model entier avec PivotTo côté client
+local function animerModel(model, cframeCible, duree, easingStyle, easingDir, callback)
+	local depart = model:GetPivot()
+	local debut = tick()
+
+	local connection
+	connection = RunService.RenderStepped:Connect(function()
+		local elapsed = tick() - debut
+		local t = math.clamp(elapsed / duree, 0, 1)
+
+		-- Easing
+		local tEased
+		if easingDir == "In" then
+			tEased = 1 - math.cos(t * math.pi / 2)
+		else -- Out
+			tEased = math.sin(t * math.pi / 2)
+		end
+
+		model:PivotTo(depart:Lerp(cframeCible, tEased))
+
+		if t >= 1 then
+			connection:Disconnect()
+			model:PivotTo(cframeCible)
+			if callback then callback() end
+		end
+	end)
+end
+
+-- Réception de l'animation
+trapAnimate.OnClientEvent:Connect(function(piege1, piege2, pos1, pos2, cible1, cible2, vitF, vitO)
+	-- Fermeture des deux pièges
+	local done1, done2 = false, false
+
+	local function checkOuverture()
+		if done1 and done2 then
+			task.wait(0.2)
+			-- Ouverture
+			animerModel(piege1, pos1, vitO, "Sine", "Out")
+			animerModel(piege2, pos2, vitO, "Sine", "Out")
+		end
+	end
+
+	animerModel(piege1, cible1, vitF, "Sine", "In", function()
+		done1 = true
+		checkOuverture()
+	end)
+
+	animerModel(piege2, cible2, vitF, "Sine", "In", function()
+		done2 = true
+		checkOuverture()
+	end)
+end)]=],
+				replace = [=[
+-- [StageLag168] animation des pièges à pics (niveau 96) optimisée.
+--   Avant : chaque piège faisait PivotTo de ~42 pièces à CHAQUE image, chez TOUS les joueurs,
+--   même à l'autre bout de la map (et une erreur quand le piège n'était pas chargé).
+--   Maintenant : une seule boucle d'image partagée, qui n'existe QUE pendant une animation,
+--   déplacement groupé (workspace:BulkMoveTo), et si le piège est loin de ta caméra ou pas
+--   chargé : il est posé directement à sa place finale (aucune animation, aucun calcul).
+--   Même mouvement, mêmes positions finales, mêmes collisions qu'avant.
+local SL = { anims = {}, conn = nil, FAR = 260 }
+function SL.ease(t, dir)
+	if dir == "In" then return 1 - math.cos(t * math.pi / 2) end
+	return math.sin(t * math.pi / 2)
+end
+function SL.collect(model)
+	local pivot = model:GetPivot()
+	local parts, offs = {}, {}
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") then
+			parts[#parts + 1] = d
+			offs[#offs + 1] = pivot:ToObjectSpace(d.CFrame)
+		end
+	end
+	return pivot, parts, offs
+end
+function SL.moveAll(parts, offs, cf)
+	local ps, cfs = {}, {}
+	for i, p in ipairs(parts) do
+		if p.Parent then ps[#ps + 1] = p ; cfs[#cfs + 1] = cf * offs[i] end
+	end
+	if #ps > 0 then workspace:BulkMoveTo(ps, cfs, Enum.BulkMoveMode.FireCFrameChanged) end
+end
+function SL.step()
+	local now = os.clock()
+	for model, a in pairs(SL.anims) do
+		local t = math.clamp((now - a.t0) / a.dur, 0, 1)
+		SL.moveAll(a.parts, a.offs, a.from:Lerp(a.to, SL.ease(t, a.dir)))
+		if t >= 1 then
+			SL.anims[model] = nil
+			if a.cb then task.spawn(a.cb) end
+		end
+	end
+	if next(SL.anims) == nil and SL.conn then
+		SL.conn:Disconnect()
+		SL.conn = nil
+	end
+end
+local function animerModel(model, cframeCible, duree, easingStyle, easingDir, callback)
+	-- piège pas chargé (streaming) : rien à animer chez toi
+	if typeof(model) ~= "Instance" or not model.Parent or typeof(cframeCible) ~= "CFrame" then
+		if callback then task.spawn(callback) end
+		return
+	end
+	local pivot, parts, offs = SL.collect(model)
+	local cam = workspace.CurrentCamera
+	local far = cam and (cam.CFrame.Position - pivot.Position).Magnitude > SL.FAR
+	if far or #parts == 0 or not duree or duree <= 0 then
+		SL.anims[model] = nil
+		SL.moveAll(parts, offs, cframeCible)   -- trop loin pour être vu : directement à sa place
+		if callback then task.spawn(callback) end
+		return
+	end
+	SL.anims[model] = { t0 = os.clock(), dur = duree, from = pivot, to = cframeCible, dir = easingDir,
+		parts = parts, offs = offs, cb = callback }
+	if not SL.conn then SL.conn = RunService.RenderStepped:Connect(SL.step) end
+end
+
+-- Réception de l'animation
+trapAnimate.OnClientEvent:Connect(function(piege1, piege2, pos1, pos2, cible1, cible2, vitF, vitO)
+	-- Fermeture des deux pièges
+	local done1, done2 = false, false
+
+	local function checkOuverture()
+		if done1 and done2 then
+			task.wait(0.2)
+			-- Ouverture
+			animerModel(piege1, pos1, vitO, "Sine", "Out")
+			animerModel(piege2, pos2, vitO, "Sine", "Out")
+		end
+	end
+
+	animerModel(piege1, cible1, vitF, "Sine", "In", function()
+		done1 = true
+		checkOuverture()
+	end)
+
+	animerModel(piege2, cible2, vitF, "Sine", "In", function()
+		done2 = true
+		checkOuverture()
+	end)
+end)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+	hook = (function()
+-- [StageLag168] réglages de la map (réversibles : l'ancienne valeur est gardée dans un attribut)
+--   Niveau 96 : les 320 pics des 4 pièges ne sont plus pris par les rayons (caméra, armes…)
+--               → CanQuery = false (ils ne touchent et ne bloquent déjà rien) ;
+--               détail du mesh « Automatic » au lieu de « Precise » (moins de triangles de loin).
+--   Niveau 124 / île de fin : 5 lumières à luminosité 0 (invisibles mais calculées) éteintes ;
+--               neige « effectpart » : 50 → 25 particules/s (≈ 1100 → 550 flocons à l'écran) ;
+--               lumières des plateformes mobiles éteintes (une lumière qui bouge = recalcul à chaque image).
+local A = "StageLag168"
+local function list()
+	local out = {}
+	for _, z in ipairs(workspace:GetChildren()) do
+		if z.Name == "spiketrap" then
+			for _, d in ipairs(z:GetDescendants()) do
+				if d:IsA("MeshPart") and d.Name == "Spike" then table.insert(out, { kind = "spike", o = d }) end
+			end
+		elseif z.Name == "MovingPlatform" then
+			for _, d in ipairs(z:GetDescendants()) do
+				if d:IsA("PointLight") then table.insert(out, { kind = "mlight", o = d }) end
+			end
+		end
+	end
+	local endMap = workspace:FindFirstChild("Christmas map 2026 end")
+	if endMap then
+		for _, d in ipairs(endMap:GetDescendants()) do
+			if d:IsA("PointLight") and (d.Brightness <= 0 or d:GetAttribute(A) ~= nil) then
+				table.insert(out, { kind = "dlight", o = d })
+			elseif d:IsA("ParticleEmitter") and d.Parent and d.Parent.Name == "effectpart" then
+				table.insert(out, { kind = "snow", o = d })
+			end
+		end
+	end
+	return out
+end
+local H = {}
+function H.prepare(reverse)
+	local L = list()
+	local done, todo = 0, 0
+	for _, e in ipairs(L) do if e.o:GetAttribute(A) ~= nil then done += 1 else todo += 1 end end
+	if reverse then return { installed = done > 0, lines = {} } end
+	return { installed = todo == 0 and done > 0, lines = { "🗺️ map : " .. #L .. " réglages (pics, lumières, neige)" } }
+end
+function H.apply()
+	local n = { spike = 0, mlight = 0, dlight = 0, snow = 0 }
+	local rfOk = true
+	for _, e in ipairs(list()) do
+		local o = e.o
+		if o:GetAttribute(A) == nil then
+			if e.kind == "spike" then
+				local rf = nil
+				pcall(function() rf = o.RenderFidelity.Name end)
+				o:SetAttribute(A, (o.CanQuery and "1" or "0") .. "|" .. tostring(rf or ""))
+				o.CanQuery = false
+				local ok = pcall(function() o.RenderFidelity = Enum.RenderFidelity.Automatic end)
+				if not ok then rfOk = false end
+			elseif e.kind == "snow" then
+				o:SetAttribute(A, o.Rate)
+				if o.Rate > 25 then o.Rate = 25 end
+			else
+				o:SetAttribute(A, o.Enabled)
+				o.Enabled = false
+			end
+			n[e.kind] += 1
+		end
+	end
+	local lines = {
+		string.format("🔺 niveau 96 : %d pics allégés", n.spike),
+		string.format("💡 niveau 124 : %d lumières invisibles éteintes, %d lumières de plateformes mobiles éteintes", n.dlight, n.mlight),
+		string.format("❄️ neige de l'île de fin : %d émetteur(s) à 25 particules/s", n.snow),
+	}
+	if not rfOk then table.insert(lines, "ℹ️ détail des pics : Studio n'a pas permis de changer RenderFidelity (pas grave, le reste est fait)") end
+	return lines
+end
+function H.revert()
+	local n = 0
+	for _, e in ipairs(list()) do
+		local o, v = e.o, e.o:GetAttribute(A)
+		if v ~= nil then
+			if e.kind == "spike" then
+				local q, rf = tostring(v):match("^(%d)|(.*)$")
+				o.CanQuery = q ~= "0"
+				if rf and rf ~= "" then pcall(function() o.RenderFidelity = Enum.RenderFidelity[rf] end) end
+			elseif e.kind == "snow" then
+				if type(v) == "number" then o.Rate = v end
+			else
+				o.Enabled = v == true
+			end
+			o:SetAttribute(A, nil)
+			n += 1
+		end
+	end
+	return { "↩️ map : " .. n .. " réglages remis comme avant" }
+end
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX6">
+			<Properties>
+				<string name="Name">VerifiedJoins168</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	VerifiedJoins168 — panneau admin : liste des joueurs VÉRIFIÉS (badge Roblox) qui rejoignent le jeu, tous serveurs, + bouton profil  —  installeur v168
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v168.VerifiedJoins168)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v168.VerifiedJoins168)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v168.VerifiedJoins168)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "VerifiedJoins168", title = "VerifiedJoins168 — panneau admin : liste des joueurs VÉRIFIÉS (badge Roblox) qui rejoignent le jeu, tous serveurs, + bouton profil",
+	version = 1, marker = "[VerifiedJoins168]",
+	targets = {
+		{ path = { "ServerScriptService", "Admin server" }, class = "Script", edits = {
+			{ -- 01_server
+				find = [=[
+-- 🔒 Cleanup rate limits
+Players.PlayerRemoving:Connect(function(p)]=],
+				replace = [=[
+-- [VerifiedJoins168] ☑️ SUIVI DES JOUEURS VÉRIFIÉS (badge Roblox) QUI REJOIGNENT LE JEU
+--   Arrivée d'un joueur vérifié → ajouté (ou remonté en tête, avec son nombre de visites) dans une
+--   liste COMMUNE à tous les serveurs : DataStore « VerifiedJoins_v1 », clé « list », 200 derniers.
+--   Écritures groupées (au plus 1 toutes les 10 s par serveur) ; rien pour les joueurs non vérifiés.
+--   Lecture : RemoteFunction « AdminGetVerifiedJoins », réservée aux admins (isAdmin), 1 appel / 1,5 s.
+do
+	local VJ = { KEY = "list", MAX = 200, pending = {}, flushing = false,
+		cache = nil, cacheAt = 0, last = {}, seen = {} }
+	VJ.store = DataStoreService:GetDataStore("VerifiedJoins_v1")
+	local vjFn = ReplicatedStorage:FindFirstChild("AdminGetVerifiedJoins") or Instance.new("RemoteFunction")
+	vjFn.Name = "AdminGetVerifiedJoins"
+	vjFn.Parent = ReplicatedStorage
+
+	-- fusion : chaque entrée du lot passe en tête (ancienne ligne du même joueur retirée, visites +1)
+	function VJ.merge(list, batch)
+		for _, e in ipairs(batch) do
+			local c = 0
+			for i = #list, 1, -1 do
+				local x = list[i]
+				if type(x) ~= "table" then
+					table.remove(list, i)
+				elseif x.u == e.u then
+					c = math.max(c, tonumber(x.c) or 1)
+					table.remove(list, i)
+				end
+			end
+			table.insert(list, 1, { u = e.u, n = e.n, d = e.d, t = e.t, p = e.p, c = c + 1 })
+		end
+		while #list > VJ.MAX do table.remove(list) end
+		return list
+	end
+
+	function VJ.flush()
+		if VJ.flushing or #VJ.pending == 0 then return end
+		VJ.flushing = true
+		task.delay(10, function()
+			local batch = VJ.pending
+			VJ.pending = {}
+			local ok, res = pcall(function()
+				return VJ.store:UpdateAsync(VJ.KEY, function(old)
+					return VJ.merge((type(old) == "table") and old or {}, batch)
+				end)
+			end)
+			if ok then
+				VJ.cache, VJ.cacheAt = (type(res) == "table") and res or VJ.cache, os.clock()
+			else
+				warn("[VerifiedJoins168] écriture ratée : " .. tostring(res))
+				for _, e in ipairs(batch) do
+					e.try = (e.try or 0) + 1
+					if e.try <= 3 then table.insert(VJ.pending, e) end
+				end
+			end
+			VJ.flushing = false
+			if #VJ.pending > 0 then VJ.flush() end
+		end)
+	end
+
+	function VJ.onJoin(p)
+		local okV, ver = pcall(function() return p.HasVerifiedBadge end)
+		if not okV or ver ~= true then return end
+		local now = os.time()
+		if VJ.seen[p.UserId] and now - VJ.seen[p.UserId] < 600 then return end   -- rejoin rapide : 1 seule ligne
+		VJ.seen[p.UserId] = now
+		table.insert(VJ.pending, { u = p.UserId, n = p.Name, d = p.DisplayName, t = now,
+			p = (p.MembershipType == Enum.MembershipType.Premium) and 1 or 0 })
+		VJ.flush()
+	end
+	Players.PlayerAdded:Connect(VJ.onJoin)
+	for _, p in ipairs(Players:GetPlayers()) do task.spawn(VJ.onJoin, p) end
+	Players.PlayerRemoving:Connect(function(p) VJ.last[p.UserId] = nil end)
+	-- fermeture du serveur : on laisse le dernier lot s'écrire (20 s max)
+	game:BindToClose(function()
+		local t0 = os.clock()
+		while (VJ.flushing or #VJ.pending > 0) and os.clock() - t0 < 20 do task.wait(0.5) end
+	end)
+
+	vjFn.OnServerInvoke = function(plr)
+		if not isAdmin(plr.UserId) then return { ok = false, msg = "Réservé aux admins." } end
+		local now = os.clock()
+		if VJ.last[plr.UserId] and now - VJ.last[plr.UserId] < 1.5 then
+			return { ok = false, msg = "Attends une seconde…" }
+		end
+		VJ.last[plr.UserId] = now
+		if not VJ.cache or now - VJ.cacheAt > 20 then
+			local ok, v = pcall(function() return VJ.store:GetAsync(VJ.KEY) end)
+			if ok then
+				VJ.cache, VJ.cacheAt = (type(v) == "table") and v or {}, now
+			elseif not VJ.cache then
+				return { ok = false, msg = "Lecture impossible pour l'instant, réessaie." }
+			end
+		end
+		local list = VJ.merge(table.clone(VJ.cache), VJ.pending)   -- + arrivées pas encore écrites
+		local here = {}
+		for _, p in ipairs(Players:GetPlayers()) do table.insert(here, p.UserId) end
+		return { ok = true, list = list, here = here, max = VJ.MAX }
+	end
+end
+
+-- 🔒 Cleanup rate limits
+Players.PlayerRemoving:Connect(function(p)]=],
+			},
+		} },
+		{ path = { "ServerStorage", "AdminClientScripts.", "Admin client" }, class = "LocalScript", edits = {
+			{ -- 02_client
+				find = [=[
+
+print("✅ ADMIN PANEL CLIENT chargé (Mobile: " .. tostring(IS_MOBILE) .. ")")]=],
+				replace = [=[
+
+--════════════════════════════════════════════════════════════════════════════
+-- ☑️ BLOC VERIFIED — joueurs VÉRIFIÉS (badge Roblox) qui ont rejoint le jeu   [VerifiedJoins168]
+--   Liste commune à tous les serveurs (200 derniers), du plus récent au plus ancien.
+--   🟢 = sur TON serveur maintenant · 👤 Profil = sa fiche admin complète (comme 👤 PROFILE).
+--   Prérequis serveur : le bloc [VerifiedJoins168] de Admin server (même installeur).
+--════════════════════════════════════════════════════════════════════════════
+;(function()
+	local BLUE = Color3.fromRGB(29, 155, 240)
+	local S = { data = nil, loading = false, err = nil, shown = 30 }
+	local screen
+	local function ago(t)
+		local a = os.time() - (tonumber(t) or 0)
+		if a < 60 then return "à l'instant" end
+		if a < 3600 then return "il y a " .. math.floor(a / 60) .. " min" end
+		if a < 86400 then return "il y a " .. math.floor(a / 3600) .. " h" end
+		return "il y a " .. math.floor(a / 86400) .. " j"
+	end
+	local function load()
+		if S.loading then return end
+		S.loading = true
+		task.spawn(function()
+			local f = ReplicatedStorage:FindFirstChild("AdminGetVerifiedJoins")
+			local res
+			if f then
+				local ok, r = pcall(function() return f:InvokeServer() end)
+				res = ok and r or nil
+			end
+			S.loading = false
+			if type(res) == "table" and res.ok then
+				S.data, S.err = res, nil
+			else
+				S.err = (type(res) == "table" and res.msg) or (f and "réponse invalide" or "Admin server pas à jour (installe VerifiedJoins168)")
+			end
+			if currentScreen == "verifiedjoins" and window.Visible then screen(false) end
+		end)
+	end
+	local function note(parent, order, text, col)
+		local f = Instance.new("Frame")
+		f.Size = UDim2.new(1, 0, 0, IS_MOBILE and 46 or 54)
+		f.BackgroundColor3 = C.BG_DARK
+		f.BorderSizePixel = 0
+		f.LayoutOrder = order
+		f.ZIndex = 11
+		f.Parent = parent
+		corner(f, 9)
+		label(f, { text = text, size = UDim2.new(1, -16, 1, 0), position = UDim2.new(0, 8, 0, 0), color = col or C.TEXT_GREY,
+			textSize = IS_MOBILE and 11 or 13, wrapped = true, zIndex = 12 })
+	end
+	local function row(parent, order, e, here)
+		local h = IS_MOBILE and 48 or 56
+		local f = Instance.new("Frame")
+		f.Size = UDim2.new(1, 0, 0, h)
+		f.BackgroundColor3 = C.BG_DARK
+		f.BorderSizePixel = 0
+		f.LayoutOrder = order
+		f.ZIndex = 11
+		f.Parent = parent
+		corner(f, 9) ; stroke(f, here and C.GREEN or C.BORDER_SUBTLE, 1)
+		local a = h - 10
+		local av = Instance.new("ImageLabel")
+		av.Size = UDim2.new(0, a, 0, a)
+		av.Position = UDim2.new(0, 5, 0.5, 0)
+		av.AnchorPoint = Vector2.new(0, 0.5)
+		av.BackgroundColor3 = C.BG_ITEM
+		av.BorderSizePixel = 0
+		av.Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(tonumber(e.u) or 1) .. "&w=60&h=60"
+		av.ZIndex = 12
+		av.Parent = f
+		corner(av, a)
+		local x = a + 14
+		local bw = IS_MOBILE and 78 or 104
+		local title = utf8.char(0xE000) .. " " .. tostring(e.d or e.n or e.u)
+		if tonumber(e.p) == 1 then title = title .. "  " .. utf8.char(0xE001) end
+		label(f, { text = title, size = UDim2.new(1, -x - bw - 12, 0, IS_MOBILE and 18 or 22), position = UDim2.new(0, x, 0, 4),
+			xAlign = Enum.TextXAlignment.Left, color = C.TEXT_WHITE, textSize = IS_MOBILE and 13 or 16, truncate = true, zIndex = 12 })
+		local visits = (tonumber(e.c) or 1) > 1 and ("  ·  " .. tostring(e.c) .. " visites") or ""
+		local sub = "@" .. tostring(e.n or "?") .. "  ·  " .. (here and "🟢 sur ton serveur" or ago(e.t)) .. visits
+		label(f, { text = sub, size = UDim2.new(1, -x - bw - 12, 0, 14), position = UDim2.new(0, x, 0, IS_MOBILE and 26 or 31),
+			xAlign = Enum.TextXAlignment.Left, color = here and C.GREEN or C.TEXT_GREY, textSize = IS_MOBILE and 9 or 11, truncate = true, zIndex = 12 })
+		local bc = Instance.new("Frame")
+		bc.AnchorPoint = Vector2.new(1, 0.5)
+		bc.Position = UDim2.new(1, -6, 0.5, 0)
+		bc.Size = UDim2.new(0, bw, 0, h - 14)
+		bc.BackgroundTransparency = 1
+		bc.ZIndex = 12
+		bc.Parent = f
+		local b = actionButton(bc, { color = BLUE, strokeColor = C.BORDER_BRIGHT, text = "👤 Profil",
+			textSize = IS_MOBILE and 11 or 13, radius = 8, zIndex = 13 })
+		b.MouseButton1Click:Connect(function()
+			openProfileDetail(tostring(e.n or e.u), function() screen(false) end)
+		end)
+	end
+	screen = function(fresh)
+		currentScreen = "verifiedjoins"
+		if fresh then S.data, S.shown = nil, 30 end
+		local body = buildScreen("☑️ VERIFIED — QUI A REJOINT", true, BLUE, nil, function()
+			S.data = nil ; load() ; screen(false)
+		end)
+		if not S.data then
+			if S.err then note(body, 1, "⚠️ " .. tostring(S.err), C.ORANGE) ; S.err = nil return end
+			load()
+			note(body, 1, "Chargement…")
+			return
+		end
+		local list = S.data.list or {}
+		local hereSet = {}
+		for _, u in ipairs(S.data.here or {}) do hereSet[u] = true end
+		local nHere = 0
+		for _, e in ipairs(list) do if hereSet[e.u] then nHere += 1 end end
+		note(body, 1, string.format("☑️ %d joueur(s) vérifié(s) ont rejoint ton jeu (les %d derniers, tous serveurs) · 🟢 %d sur ton serveur maintenant.",
+			#list, S.data.max or 200, nHere), C.TEXT_WHITE)
+		if #list == 0 then
+			note(body, 2, "Personne pour l'instant. Dès qu'un joueur avec le badge vérifié Roblox rejoint, il apparaît ici.")
+			return
+		end
+		for i, e in ipairs(list) do
+			if i > S.shown then break end
+			if type(e) == "table" and e.u then row(body, 10 + i, e, hereSet[e.u] == true) end
+		end
+		if #list > S.shown then
+			local holder = Instance.new("Frame")
+			holder.Size = UDim2.new(1, 0, 0, IS_MOBILE and 34 or 40)
+			holder.BackgroundTransparency = 1
+			holder.LayoutOrder = 10000
+			holder.ZIndex = 11
+			holder.Parent = body
+			local more = actionButton(holder, { color = C.BG_LIGHT, strokeColor = C.BORDER_BRIGHT,
+				text = "⬇️ Voir plus (" .. (#list - S.shown) .. ")", textSize = IS_MOBILE and 12 or 14, radius = 9, zIndex = 12 })
+			more.MouseButton1Click:Connect(function() S.shown += 30 ; screen(false) end)
+		end
+	end
+
+	table.insert(ACTIONS, { id = "verifiedjoins", name = "☑️ VERIFIED", color = BLUE })
+	if economy.HOME_TABS and economy.HOME_TABS[1] and type(economy.HOME_TABS[1].ids) == "table" then
+		table.insert(economy.HOME_TABS[1].ids, "verifiedjoins")   -- onglet 👥 Joueurs
+	end
+	local previousOpenAction = openAction
+	openAction = function(a)
+		if a and a.id == "verifiedjoins" then screen(true) return end
+		return previousOpenAction(a)
+	end
+end)()
+
+print("✅ ADMIN PANEL CLIENT chargé (Mobile: " .. tostring(IS_MOBILE) .. ")")]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

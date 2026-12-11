@@ -256,3 +256,13 @@ Relire aussi le script final (`installer_test/Fixes152__....lua`) autour de chaq
 - **Prix affichés ≠ prix réels** : les labels du fichier sont des valeurs de secours. Lire `ProductCatalog`.
 - **Le jeu de l'utilisateur change entre deux livraisons** : toujours ré-extraire son dernier `.rbxl` et comparer avant de patcher.
 - Le réseau du conteneur bloque les API Roblox (`apis.roblox.com`, `economy.roblox.com`) : ne pas compter dessus.
+
+## Notes v168
+- **HUD du haut (HudTop168)** : HudLayoutClient et les boutons du haut se parlent par attributs posés sur `TopBarGui`.
+  - `HudCompact` (0 / 1 / 2) est demandé par HudLayoutClient.
+  - `HudCompactApplied` est la réponse du script des boutons, après `place()`.
+  - `HudCompactReady` veut dire que le script des boutons sait faire le compactage.
+  - Le niveau revient à 0 à chaque changement de taille d'écran.
+  - Simulation : `python3 installers/HudTop168/test/run.py`. Pour le mock de `GuiService.TopbarInset`, il faut un `typeof` qui renvoie `"Rect"` : sinon le script prend la largeur de repli (120).
+- **Réglages d'objets du Workspace (StageLag168)** : l'ancienne valeur est gardée dans un attribut au nom de l'installeur, sur chaque objet. `prepare` compte les objets marqués et `revert` remet la valeur.
+- **Positions des pièces** : `props.py` ne lit pas les CFrame. Le petit lecteur `scratchpad/lag168/cf.py` lit le type 0x10 pour trouver ce qu'il y a autour d'un checkpoint.

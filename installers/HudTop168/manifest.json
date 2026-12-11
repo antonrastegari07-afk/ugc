@@ -1,0 +1,40 @@
+{
+ "id": "HudTop168",
+ "title": "HudTop168 — Current Stage / Skip Obby / Skip Level + roue TOUJOURS en haut ; s'il manque de place : How To Play → rond « ? », puis série → rond (icône seule)",
+ "version": 1,
+ "marker": "[HudTop168]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v168",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "HudLayoutClient"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_state",
+    "02_best",
+    "03_place",
+    "04_report",
+    "05_watch"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "streak + Howtoplay + Settings Buttons"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "06_place",
+    "07_posM",
+    "08_posPC",
+    "09_look"
+   ]
+  }
+ ],
+ "creates": []
+}

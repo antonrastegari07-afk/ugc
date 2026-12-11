@@ -1,0 +1,1 @@
+	if not out.kills and out.boardKills then out.kills = out.boardKills end

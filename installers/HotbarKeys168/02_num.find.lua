@@ -1,0 +1,10 @@
+	local number = new("TextLabel", {
+		Name = "Number",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(5, 2),
+		Size = UDim2.fromOffset(15, 15),
+		Font = CONFIG.FONT,
+		TextSize = CONFIG.TEXT_SIZE,
+		TextColor3 = CONFIG.TEXT_COLOR,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextStrokeTransparency = 0.6,

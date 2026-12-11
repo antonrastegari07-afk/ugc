@@ -1,0 +1,23 @@
+{
+ "id": "StageLag168",
+ "title": "StageLag168 — lag niveau 96 (pièges à pics) et niveau 124 (île de fin) : animation des pièges optimisée + réglages de la map",
+ "version": 1,
+ "marker": "[StageLag168]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v168",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "TrapAnimateClient"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_anim"
+   ]
+  }
+ ],
+ "creates": [],
+ "hook": "sl168.hook.lua"
+}

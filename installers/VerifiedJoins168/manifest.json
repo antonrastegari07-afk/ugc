@@ -1,0 +1,32 @@
+{
+ "id": "VerifiedJoins168",
+ "title": "VerifiedJoins168 — panneau admin : liste des joueurs VÉRIFIÉS (badge Roblox) qui rejoignent le jeu, tous serveurs, + bouton profil",
+ "version": 1,
+ "marker": "[VerifiedJoins168]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v2",
+ "bundle": "v168",
+ "targets": [
+  {
+   "path": [
+    "ServerScriptService",
+    "Admin server"
+   ],
+   "class": "Script",
+   "edits": [
+    "01_server"
+   ]
+  },
+  {
+   "path": [
+    "ServerStorage",
+    "AdminClientScripts.",
+    "Admin client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "02_client"
+   ]
+  }
+ ],
+ "creates": []
+}

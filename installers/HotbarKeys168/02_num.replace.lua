@@ -1,0 +1,11 @@
+	local number = new("TextLabel", {   -- [HotbarKeys168] plus gros, contour foncé net, au-dessus de l'icône
+		Name = "Number",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(5, 2),
+		Size = UDim2.fromOffset(18, 18),
+		ZIndex = 3,
+		Font = CONFIG.FONT,
+		TextSize = CONFIG.TEXT_SIZE + 3,
+		TextColor3 = CONFIG.TEXT_COLOR,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextStrokeTransparency = 0.1,

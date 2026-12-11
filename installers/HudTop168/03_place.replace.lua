@@ -1,0 +1,1 @@
+		local ax = cx - A.w * u * k / 2   -- [HudTop168] centre (ou un peu décalé vers le côté libre)
