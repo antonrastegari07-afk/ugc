@@ -1,0 +1,55 @@
+{
+ "id": "HowToPlay156",
+ "title": "HowToPlay156 — How to Play : sortie fluide (la fenêtre rapetisse, les panneaux glissent), panneaux tournés comme la référence, rangés seulement si AFK",
+ "version": 1,
+ "marker": "[HowToPlay156]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v156",
+ "targets": [
+  {
+   "path": [
+    "StarterGui",
+    "UIFocusSystem",
+    "UI_FOCUS_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_blur"
+   ]
+  },
+  {
+   "path": [
+    "StarterGui",
+    "How to Play",
+    "HtpButton2",
+    "HtpButton",
+    "animations"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "02_entry",
+    "03_close"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "HowToPlay156",
+   "class": "LocalScript",
+   "file": "HowToPlay156.new.lua"
+  },
+  {
+   "parent": [
+    "ServerScriptService"
+   ],
+   "name": "HowToPlayJoin156",
+   "class": "Script",
+   "file": "HowToPlayJoin156.new.lua"
+  }
+ ],
+ "hook": "htp156.hook.lua"
+}

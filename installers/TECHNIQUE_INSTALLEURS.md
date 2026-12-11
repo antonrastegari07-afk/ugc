@@ -44,6 +44,10 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
   0,3 s Back ; descend de 6 % en 0,22 s Quad In, via une copie sans scripts). Les panneaux pub lisent la
   position de la fenêtre à chaque image (seulement fenêtre ouverte ou en fermeture) : même mouvement.
   Vue et mouvements rendus dès le début de la fermeture.
+- **How to Play (v156, `HowToPlay156`) :** sortie = la VRAIE fenêtre rapetisse jusqu'à 0 (son panneau
+  intérieur est posé 0,24 s dans une coque, puis remis) ; panneaux pub glissent hors de l'écran vers leur
+  côté. Panneaux tournés comme la référence (Tilt 8°, Roll 1,5°). Panneaux rangés SEULEMENT si AFK
+  (demande de l'utilisateur : pas au changement de fenêtre, pas après 60 s). PolicyService gardé (flag).
 - **Statut AFK (v154, `PlayerCount154`) :** une seule source de vérité = attribut `IdleAFK` du joueur
   (posé par le SERVEUR). AFK = 2 min sans VRAIE action (touche, clic, doigt, molette, bouton manette,
   stick > 0,6, souris ≥ 30 px), ou arrivé par un téléport vers ce jeu (reload AFK) tant qu'il n'a rien

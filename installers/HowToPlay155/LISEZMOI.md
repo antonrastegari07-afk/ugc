@@ -1,5 +1,7 @@
 # 📘 v155 — HowToPlay155 : How to Play qui s'ouvre et se ferme comme Settings, panneaux pub fiables
 
+> ⚠️ **Remplacé par HowToPlay156 (v156)**. Désinstalle HowToPlay155, puis installe HowToPlay156.
+
 Remplace **HowToPlay154** (et les 152, 153).
 
 ## Installation (une ligne à la fois)
