@@ -1,5 +1,7 @@
 # ⛔ v152 — Restriction PvP temporaire des tricheurs
 
+> ⚠️ **Remplacé par PvPRestrict158 (v158)**. Désinstalle PvPRestrict152, puis installe PvPRestrict158 (les données des joueurs sont gardées).
+
 ## Installation
 
 ```lua

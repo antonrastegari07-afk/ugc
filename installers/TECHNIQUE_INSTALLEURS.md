@@ -48,6 +48,13 @@ Ce document explique **exactement** comment les installeurs de ce dépôt sont f
   intérieur est posé 0,24 s dans une coque, puis remis) ; panneaux pub glissent hors de l'écran vers leur
   côté. Panneaux tournés comme la référence (Tilt 8°, Roll 1,5°). Panneaux rangés SEULEMENT si AFK
   (demande de l'utilisateur : pas au changement de fenêtre, pas après 60 s). PolicyService gardé (flag).
+- **Restriction PvP (v158, `PvPRestrict158`, remplace `PvPRestrict152`, mêmes données `PvPRestrict_v1`) :**
+  paliers 15 min / 1 h / 24 h / 24 h puis ban PvP ; **1 palier en moins par semaine** sans nouvelle
+  restriction (demande de l'utilisateur : pas de faux ban définitif) ; un ban déjà tombé reste jusqu'à
+  `_G.PvPRestrict.Clear(userId)` (l'historique est gardé). Historique (15 sanctions) dans le profil admin,
+  onglet ⚔️ PvP dans 🚨 A-CHEAT (OrderedDataStores `PvPRestrict_count` / `_last` / `_ban`, écrits seulement
+  quand une sanction tombe). Un restreint qui entre dans la zone PvP (`Workspace ▸ SpeedZone`) est renvoyé
+  à son checkpoint (`_G.SafeTeleport`). La notif « joined the 1v1 PVP » attend `InArena = true`.
 - **Statut AFK (v154, `PlayerCount154`) :** une seule source de vérité = attribut `IdleAFK` du joueur
   (posé par le SERVEUR). AFK = 2 min sans VRAIE action (touche, clic, doigt, molette, bouton manette,
   stick > 0,6, souris ≥ 30 px), ou arrivé par un téléport vers ce jeu (reload AFK) tant qu'il n'a rien

@@ -1,0 +1,1116 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v158</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">PvPRestrict158</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	PvPRestrict158 — restriction PvP : -1 palier/semaine, historique admin, onglet anti-triche, zone PvP fermée aux restreints, notif « joined » fiable  —  installeur v158
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v158.PvPRestrict158)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v158.PvPRestrict158)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v158.PvPRestrict158)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "PvPRestrict158", title = "PvPRestrict158 — restriction PvP : -1 palier/semaine, historique admin, onglet anti-triche, zone PvP fermée aux restreints, notif « joined » fiable",
+	version = 1, marker = "[PvPRestrict158]",
+	targets = {
+		{ path = { "ServerScriptService", "anti fly/tp server" }, class = "Script", edits = {
+			{ -- 01_report
+				find = [=[
+	st.lastCountedT = now
+	st.lastStrikeT  = now]=],
+				replace = [=[
+	st.lastCountedT = now
+	st.lastStrikeT  = now
+
+	-- [PvPRestrict158] détection retenue EN ARÈNE → transmise au système de restriction PvP
+	--   (lui ne garde que les détections ≥ 80 % et demande 3 détections en 10 min).
+	--   Jamais en mode TEST (shadow) : rien n'est puni.
+	if not shadow and _G.PvPRestrict and _G.PlayersInArena and _G.PlayersInArena[player.UserId] then
+		pcall(_G.PvPRestrict.Report, player, vType, conf)
+	end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "tp1v1 new gestion" }, class = "Script", edits = {
+			{ -- 02_enter
+				find = [=[
+	if playerStates[uid] then
+		print("⚠️ " .. player.Name .. " est déjà en arène")
+		return
+	end]=],
+				replace = [=[
+	if playerStates[uid] then
+		print("⚠️ " .. player.Name .. " est déjà en arène")
+		return
+	end
+	-- [PvPRestrict158] joueur restreint / banni du PvP → refusé (le message lui est envoyé)
+	if _G.PvPRestrict and _G.PvPRestrict.Blocked(player) then return end]=],
+			},
+			{ -- 03_force
+				find = [=[
+_G.ForceEnterArena = function(player)
+	local uid = player.UserId
+	if playerStates[uid] then return false end]=],
+				replace = [=[
+_G.ForceEnterArena = function(player)
+	local uid = player.UserId
+	if playerStates[uid] then return false end
+	-- [PvPRestrict158] arrivé par le navigateur de serveurs alors qu'il est restreint → pas d'arène :
+	--   on retire le marquage « en arène » posé à l'arrivée et on le refait apparaître → son checkpoint
+	if _G.PvPRestrict and _G.PvPRestrict.Blocked(player, 6) then
+		_G.PlayersInArena[uid] = nil
+		player:SetAttribute("InArena", false)
+		task.defer(function() if player.Parent then player:LoadCharacter() end end)
+		return false
+	end]=],
+			},
+			{ -- 04_exit_fn
+				find = [=[
+exitArenaEvent.OnServerEvent:Connect(function(player)
+	print("🔴 Requête de sortie d'arène reçue de " .. player.Name)]=],
+				replace = [=[
+-- [PvPRestrict158] la sortie d'arène devient une fonction nommée → utilisable par le serveur (_G.ForceExitArena)
+local function pvpExitHandler(player)
+	print("🔴 Requête de sortie d'arène reçue de " .. player.Name)]=],
+			},
+			{ -- 05_exit_end
+				find = [=[
+	print("✅ " .. player.Name .. " a quitté l'arène")
+end)]=],
+				replace = [=[
+	print("✅ " .. player.Name .. " a quitté l'arène")
+end
+exitArenaEvent.OnServerEvent:Connect(pvpExitHandler)
+-- [PvPRestrict158] sortie forcée par le serveur (restriction PvP) : même chemin qu'un clic sur « Exit »
+_G.ForceExitArena = function(player)
+	if not player or not player.Parent then return end
+	debounce[player.UserId] = nil
+	pvpExitHandler(player)
+end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "cross-server 1v1" }, class = "Script", edits = {
+			{ -- 06_join
+				find = [=[
+	if targetJobId == JOB_ID then return end]=],
+				replace = [=[
+	if targetJobId == JOB_ID then return end
+	-- [PvPRestrict158] restreint du PvP → pas de téléport vers une arène (message + bouton remis)
+	if _G.PvPRestrict and _G.PvPRestrict.Blocked(player) then
+		joinFailedEvent:FireClient(player, "restricted")
+		return
+	end]=],
+			},
+		} },
+		{ path = { "Workspace", "SpeedZone", "zone 1v1" }, class = "Script", edits = {
+			{ -- 07_zone_eject
+				find = [=[
+local announced = {}  -- [player] = true tant qu'il est "annoncé dans l'obby"
+
+local function addToZone(player)
+	if playersInZone[player] then return end]=],
+				replace = [=[
+local announced = {}  -- [player] = true tant qu'il est "annoncé dans l'obby"
+
+-- [PvPRestrict158] ⛔ un joueur restreint / banni du PvP qui ENTRE dans la zone PvP par un autre chemin que
+--   le bouton (vol, saut, glitch…) est renvoyé à son checkpoint (téléport sûr du jeu : il garde ses outils)
+--   + le message de restriction. Les joueurs en arène sont gérés par le système d'arène (pas touchés ici).
+local pvpEjecting = {}
+local function pvpEject(player)
+	local char = player.Character
+	local sp = player.RespawnLocation
+	local spOk = sp and sp.Parent and sp:IsA("BasePart")
+	if spOk then
+		local p = sp.Position   -- un checkpoint DANS la zone (spawn d'arène) ne sert pas de sortie
+		spOk = not (p.X >= minX and p.X <= maxX and p.Y >= minY and p.Y <= maxY and p.Z >= minZ and p.Z <= maxZ)
+	end
+	if char and spOk and _G.SafeTeleport then
+		local ok, moved = pcall(_G.SafeTeleport, char, sp.CFrame * CFrame.new(0, 4, 0))
+		if ok and moved ~= false then return end
+	end
+	if player.Parent then player:LoadCharacter() end
+end
+local function pvpBlockedInZone(player)
+	if ADMIN_IDS[player.UserId] or not _G.PvPRestrict then return false end
+	if player:GetAttribute("InArena") == true then return false end
+	if pvpEjecting[player] then return true end
+	if not _G.PvPRestrict.Blocked(player) then return false end
+	pvpEjecting[player] = true
+	task.delay(3, function()
+		pvpEjecting[player] = nil
+		-- filet : toujours dans la zone 3 s après (téléport raté) → il réapparaît à son checkpoint
+		local c = player.Parent and player.Character
+		if c and isInZone(c) and player:GetAttribute("InArena") ~= true and _G.PvPRestrict.Blocked(player) then
+			player:LoadCharacter()
+		end
+	end)
+	warn("⛔ [PvPRestrict158] " .. player.Name .. " (restreint PvP) est entré dans la zone PvP → renvoyé à son checkpoint")
+	task.defer(function() if player.Parent then pvpEject(player) end end)
+	return true
+end
+
+local function addToZone(player)
+	if playersInZone[player] then return end
+	if pvpBlockedInZone(player) then return end   -- [PvPRestrict158] pas d'armes, pas de compte, sorti de la zone]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "1v1 notif player joined and left" }, class = "LocalScript", edits = {
+			{ -- 08_join_notif
+				find = [=[
+button.MouseButton1Click:Connect(function()
+	createNotif(localPlayer.Name, localPlayer.UserId, true) -- affiche pour toi
+end)]=],
+				replace = [=[
+-- [PvPRestrict158] « joined the 1v1 PVP » ne s'affiche plus au simple clic : seulement quand le SERVEUR t'a
+--   vraiment mis en arène (attribut InArena → true dans les 5 s). Restreint / refusé / déjà en arène → rien.
+--   Spam du bouton → une seule attente à la fois, donc une seule notif.
+local joinWait = nil
+button.MouseButton1Click:Connect(function()
+	if joinWait or localPlayer:GetAttribute("InArena") == true then return end
+	local done, conn = false, nil
+	local function finish()
+		done = true
+		if conn then conn:Disconnect() end
+		if joinWait == conn then joinWait = nil end
+	end
+	conn = localPlayer:GetAttributeChangedSignal("InArena"):Connect(function()
+		if done or localPlayer:GetAttribute("InArena") ~= true then return end
+		finish()
+		createNotif(localPlayer.Name, localPlayer.UserId, true) -- affiche pour toi
+	end)
+	joinWait = conn
+	task.delay(5, function() if not done then finish() end end)
+end)]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "Admin server" }, class = "Script", edits = {
+			{ -- 09_board
+				find = [=[
+	elseif boardId == "exploit_infractions" then return { entries = readOrdered(EXPLOIT_RANK, n) or {} }
+	end
+	return { entries = {} }]=],
+				replace = [=[
+	elseif boardId == "exploit_infractions" then return { entries = readOrdered(EXPLOIT_RANK, n) or {} }
+	-- [PvPRestrict158] ⚔️ classements PvP (écrits par PvPRestrict158 seulement quand une sanction tombe)
+	elseif boardId == "pvp_restrictions" or boardId == "pvp_last" or boardId == "pvp_bans" then
+		local name = (boardId == "pvp_restrictions" and "PvPRestrict_count")
+			or (boardId == "pvp_last" and "PvPRestrict_last") or "PvPRestrict_ban"
+		local key = "pvp158:" .. name
+		if not gameBoardHandles[key] then
+			local okS, st = pcall(function() return DataStoreService:GetOrderedDataStore(name) end)
+			if not okS then return { entries = {} } end
+			gameBoardHandles[key] = st
+		end
+		return { entries = readOrdered(gameBoardHandles[key], n) or {} }
+	end
+	return { entries = {} }]=],
+			},
+			{ -- 10_pending
+				find = [=[
+	local pendingReads = 10]=],
+				replace = [=[
+	local pendingReads = 11   -- [PvPRestrict158] +1 : restrictions PvP (bloc 11)]=],
+			},
+			{ -- 11_profile
+				find = [=[
+	-- Attendre toutes les lectures (max 8s)]=],
+				replace = [=[
+	-- [PvPRestrict158] 11) ⚔️ restrictions PvP : état, palier effectif (-1 par semaine calme), historique
+	task.spawn(function()
+		if _G.PvPRestrict and type(_G.PvPRestrict.Profile) == "function" then
+			local ok, r = pcall(_G.PvPRestrict.Profile, userId)
+			if ok and type(r) == "table" then profile.pvpRestrict = r end
+		end
+		decrement()
+	end)
+
+	-- Attendre toutes les lectures (max 8s)]=],
+			},
+		} },
+		{ path = { "ServerStorage", "AdminClientScripts.", "Admin client" }, class = "LocalScript", edits = {
+			{ -- 12_ac_system
+				find = [=[
+	{ id = "exploit", label = "🚫 Exploit", color = C.RED, metrics = {
+		{ id = "exploit_infractions", label = "Infractions" },
+	} },
+}]=],
+				replace = [=[
+	{ id = "exploit", label = "🚫 Exploit", color = C.RED, metrics = {
+		{ id = "exploit_infractions", label = "Infractions" },
+	} },
+	-- [PvPRestrict158] ⚔️ restrictions PvP (tap sur un joueur → sa fiche, avec l'historique)
+	{ id = "pvp", label = "⚔️ PvP", color = C.ORANGE, metrics = {
+		{ id = "pvp_restrictions", label = "Restrictions" },
+		{ id = "pvp_last",         label = "Last", isDate = true },
+		{ id = "pvp_bans",         label = "Bans", isDate = true },
+	} },
+}]=],
+			},
+			{ -- 13_profile_card
+				find = [=[
+	-- 🧪 SHADOW / TEST (fly / tp / speed) — agrégats + récent (mode test)]=],
+				replace = [=[
+	-- [PvPRestrict158] ⚔️ PvP RESTRICTIONS : état, palier effectif (1 palier en moins par semaine calme), historique
+	do
+		local pv = profile.pvpRestrict
+		local hasPv = type(pv) == "table"
+		local pvColor = (hasPv and (pv.ban or pv.untilT)) and C.RED
+			or ((hasPv and (tonumber(pv.total) or 0) > 0) and C.ORANGE or C.GREEN)
+		local _, pvRows = statCard(body, 6, "⚔️ PvP RESTRICTIONS", pvColor)
+		local function dur(sec)
+			sec = math.max(0, math.floor(tonumber(sec) or 0))
+			if sec >= 3600 then
+				local h, m = math.floor(sec / 3600), math.floor((sec % 3600) / 60)
+				return m > 0 and string.format("%dh%02d", h, m) or (h .. " h")
+			end
+			return math.max(1, math.ceil(sec / 60)) .. " min"
+		end
+		if not hasPv then
+			statRow(pvRows, 1, "Status", "unavailable (PvPRestrict158 not running)", C.TEXT_DIM)
+		else
+			local status = pv.ban and "🚫 BANNED from PvP"
+				or (pv.untilT and ("⛔ restricted · " .. dur(pv.untilT - os.time()) .. " left")) or "✅ allowed"
+			statRow(pvRows, 1, "Status", status, (pv.ban or pv.untilT) and C.RED or C.GREEN)
+			local lvl, maxL = tonumber(pv.level) or 0, tonumber(pv.maxLevel) or 4
+			statRow(pvRows, 2, "Tier (now)", pv.ban and "ban" or (lvl .. " / " .. maxL .. (lvl >= maxL and "  → next = BAN" or "")),
+				pv.ban and C.RED or (lvl > 0 and C.ORANGE or C.GREEN))
+			statRow(pvRows, 3, "Total restrictions", tostring(pv.total or 0), (tonumber(pv.total) or 0) > 0 and C.ORANGE or C.TEXT_WHITE)
+			if pv.last then statRow(pvRows, 4, "Last restriction", fmtAgo(pv.last), C.TEXT_GREY) end
+			if pv.nextDecay then
+				statRow(pvRows, 5, "Next tier drop (-1)", "in " .. dur(pv.nextDecay - os.time()), C.TEXT_GREY)
+			end
+			if pv.ban and pv.banAt then statRow(pvRows, 6, "Banned", fmtAgo(pv.banAt), C.RED) end
+			local hist = type(pv.hist) == "table" and pv.hist or {}
+			if #hist > 0 then
+				statRow(pvRows, 7, "── History (newest first) ──", "", C.TEXT_DIM)
+				local shown = 0
+				for i = #hist, 1, -1 do
+					local e = hist[i]
+					shown = shown + 1
+					if shown > 10 then break end
+					local what = (e.k == "ban" and "🚫 PvP ban")
+						or (e.k == "cleared" and "🧹 cleared by admin")
+						or ("⛔ restricted " .. (e.d and dur(e.d) or "?"))
+					if e.n and e.k ~= "cleared" then what = what .. "  (tier " .. e.n .. ")" end
+					statRow(pvRows, 10 + shown * 2, what, e.t and fmtAgo(e.t) or "?",
+						e.k == "cleared" and C.GREEN or (e.k == "ban" and C.RED or C.ORANGE))
+					if e.why and e.why ~= "" then
+						local d = Instance.new("Frame")
+						d.Size = UDim2.new(1, 0, 0, IS_MOBILE and 14 or 16)
+						d.BackgroundTransparency = 1
+						d.LayoutOrder = 11 + shown * 2
+						d.ZIndex = 13
+						d.Parent = pvRows
+						label(d, { text = "   " .. e.why, size = UDim2.fromScale(1, 1), xAlign = Enum.TextXAlignment.Left, color = C.TEXT_DIM, textSize = IS_MOBILE and 9 or 11, truncate = true, zIndex = 13 })
+					end
+				end
+			else
+				statRow(pvRows, 7, "No PvP restriction", "clean ✅", C.GREEN)
+			end
+		end
+	end
+
+	-- 🧪 SHADOW / TEST (fly / tp / speed) — agrégats + récent (mode test)]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "ServerScriptService" }, name = "PvPRestrict158", class = "Script",
+			source = [=[
+--[[ [PvPRestrict158] ⛔ RESTRICTION PvP TEMPORAIRE DES TRICHEURS (remplace PvPRestrict152, mêmes données)
+	Basée UNIQUEMENT sur l'anti fly / tp / speed existant (« anti fly/tp server »), qui appelle
+	_G.PvPRestrict.Report() pour chaque détection RETENUE pendant que le joueur est EN ARÈNE.
+
+	🔒 Pour être sûr que ce n'est pas une erreur :
+	  • seules les détections à ≥ 80 % de certitude comptent (le score de l'anti-triche enlève déjà
+	    les grâces, téléports serveur, tapis, tyroliennes, ragdolls, lancers…) ;
+	  • une même glissade ne compte qu'une fois (anti-cascade de l'anti-triche, 4 s) ;
+	  • il en faut 3 en 10 minutes ;
+	  • en mode TEST (shadow) de l'anti-triche : rien n'est appliqué.
+
+	⚖️ Sanctions : 1re fois 15 min, 2e 1 h, 3e 24 h, 4e 24 h ; après 4 restrictions → BAN PvP.
+	   [PvPRestrict158] 📉 1 palier EN MOINS par semaine (7 jours) sans nouvelle restriction
+	   (ex. : 3 restrictions puis 2 semaines calmes → la prochaine compte comme la 2e). Évite les faux bans
+	   définitifs. Un ban PvP déjà tombé reste jusqu'à ce qu'un admin le retire.
+	   [PvPRestrict158] 📜 historique (15 dernières sanctions) gardé dans la fiche du joueur → profil admin ;
+	   classements « PvP » dans l'anti-triche admin (nombre de restrictions, dernière, bans).
+	   Aucun point, aucune arme, aucun achat n'est touché : seulement l'accès au PvP.
+
+	💬 Message au joueur : TOUJOURS la même phrase (on ne dit jamais ce qui a déclenché la restriction),
+	   avec le temps restant, et « si c'est une erreur, envoie-nous un DM avec des preuves (vidéo) ».
+
+	🛠️ Admin (console serveur) : _G.PvPRestrict.Clear(userId)  → retire restriction + ban PvP
+	                             _G.PvPRestrict.Info(userId)   → affiche l'état
+	⚡ Coût : 1 lecture DataStore à l'arrivée du joueur, 1 écriture (+ 2-3 classements) seulement quand une
+	   restriction tombe.
+	   Aucune boucle permanente.
+]]
+local Players = game:GetService("Players")
+local DataStoreService = game:GetService("DataStoreService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local CONFIG = {
+	SureConfidence   = 80,                      -- certitude minimale (%) d'une détection pour compter
+	DetectionsNeeded = 3,                       -- détections sûres…
+	WindowSeconds    = 600,                     -- …en 10 minutes → restriction
+	Durations        = { 15 * 60, 3600, 24 * 3600, 24 * 3600 },   -- 1re, 2e, 3e, 4e restriction
+	BanAfterRestrictions = 4,                   -- après 4 restrictions, la suivante = ban PvP
+	DecayDays        = 7,                       -- [PvPRestrict158] -1 palier par 7 jours sans restriction
+	HistoryMax       = 15,                      -- [PvPRestrict158] sanctions gardées dans l'historique
+	Store            = "PvPRestrict_v1",        -- mêmes données que PvPRestrict152 (rien n'est perdu)
+	-- [PvPRestrict158] classements admin (onglet ⚔️ PvP de l'anti-triche) : écrits SEULEMENT quand une sanction tombe
+	BoardCount       = "PvPRestrict_count",     -- userId → nombre total de restrictions
+	BoardLast        = "PvPRestrict_last",      -- userId → date de la dernière restriction
+	BoardBan         = "PvPRestrict_ban",       -- userId → date du ban PvP (retiré si un admin le lève)
+}
+
+-- 💬 TOUJOURS la même phrase (seul le temps restant change)
+local MSG_RESTRICTED = "Suspicious activity was detected on your account, so you are temporarily restricted from PvP.\n\n"
+	.. "Time left: %s\n\nIf you believe this is a mistake, please DM us and include evidence — a short video of your gameplay is best. We review every appeal by hand."
+local MSG_BANNED = "Suspicious activity was detected on your account several times, so you are banned from PvP.\n\n"
+	.. "If you believe this is a mistake, please DM us and include evidence — a short video of your gameplay is best. We review every appeal by hand."
+
+local notice = ReplicatedStorage:FindFirstChild("PvPRestrictNotice")
+if not notice then
+	notice = Instance.new("RemoteEvent")
+	notice.Name = "PvPRestrictNotice"
+	notice.Parent = ReplicatedStorage
+end
+
+local store
+do
+	local ok, s = pcall(function() return DataStoreService:GetDataStore(CONFIG.Store) end)
+	if ok then store = s end
+end
+-- [PvPRestrict158] classements (OrderedDataStore) pour l'anti-triche admin
+local boards = {}
+for key, name in pairs({ count = CONFIG.BoardCount, last = CONFIG.BoardLast, ban = CONFIG.BoardBan }) do
+	local ok, s = pcall(function() return DataStoreService:GetOrderedDataStore(name) end)
+	if ok then boards[key] = s end
+end
+local function boardSet(key, userId, value)
+	local b = boards[key]
+	if not b then return end
+	task.spawn(function()
+		pcall(function()
+			if value == nil then b:RemoveAsync(tostring(userId)) else b:SetAsync(tostring(userId), value) end
+		end)
+	end)
+end
+
+-- [PvPRestrict158] palier EFFECTIF : 1 palier en moins par semaine passée depuis la dernière restriction
+local function effectiveLevel(d, now)
+	local n = tonumber(d and d.n) or 0
+	local last = tonumber(d and d.last)
+	if n <= 0 or not last then return math.max(0, n) end
+	local weeks = math.floor(math.max(0, now - last) / (CONFIG.DecayDays * 86400))
+	return math.max(0, n - weeks)
+end
+
+-- [PvPRestrict158] historique borné (les plus anciennes sanctions partent en premier)
+local function pushHist(old, entry)
+	local h = {}
+	if type(old) == "table" then
+		for _, e in ipairs(old) do if type(e) == "table" then table.insert(h, e) end end
+	end
+	table.insert(h, entry)
+	while #h > CONFIG.HistoryMax do table.remove(h, 1) end
+	return h
+end
+
+local cache, loaded, recent, applying, lastNotice = {}, {}, {}, {}, {}
+
+local function fmtLeft(sec)
+	sec = math.max(0, math.floor(sec))
+	if sec < 60 then return "less than 1 minute" end
+	local h, m = math.floor(sec / 3600), math.ceil((sec % 3600) / 60)
+	if m == 60 then h, m = h + 1, 0 end
+	if h > 0 then return string.format("%d h %02d min", h, m) end
+	return string.format("%d min", m)
+end
+
+local function state(userId)
+	local d = cache[userId]
+	if not d then return nil end
+	if d.ban then return "ban" end
+	if (d.untilT or 0) > os.time() then return "restricted", d.untilT - os.time() end
+	return nil
+end
+
+local function notify(player)
+	local st, left = state(player.UserId)
+	if not st then return end
+	local now = os.clock()
+	if lastNotice[player] and now - lastNotice[player] < 1 then return end   -- anti double-clic
+	lastNotice[player] = now
+	local text = (st == "ban") and MSG_BANNED or string.format(MSG_RESTRICTED, fmtLeft(left))
+	notice:FireClient(player, st, text)
+end
+
+local function load(player)
+	local uid = player.UserId
+	local data
+	if store then
+		for attempt = 1, 3 do
+			local ok, r = pcall(function() return store:GetAsync(tostring(uid)) end)
+			if ok then data = r break end
+			task.wait(attempt)
+		end
+	end
+	if not player.Parent then return end
+	cache[uid] = type(data) == "table" and data or {}
+	loaded[uid] = true
+end
+
+Players.PlayerAdded:Connect(load)
+for _, p in ipairs(Players:GetPlayers()) do task.spawn(load, p) end
+Players.PlayerRemoving:Connect(function(p)
+	local uid = p.UserId
+	cache[uid], loaded[uid], recent[uid], applying[uid], lastNotice[p] = nil, nil, nil, nil, nil
+end)
+
+local function applyRestriction(player, reasons)
+	local uid = player.UserId
+	if applying[uid] then return end
+	applying[uid] = true
+	local now = os.time()
+	local why = string.sub(table.concat(reasons, ", "), 1, 120)
+	local function transform(old)
+		old = type(old) == "table" and old or {}
+		if old.ban then return old end
+		-- [PvPRestrict158] 1 palier en moins par semaine calme (au lieu de « 0 après 30 jours »)
+		local n = effectiveLevel(old, now) + 1
+		local new = { n = n, last = now, total = (tonumber(old.total) or tonumber(old.n) or 0) + 1 }
+		if n > CONFIG.BanAfterRestrictions then
+			new.ban = true
+			new.banAt = now
+		else
+			new.untilT = now + CONFIG.Durations[math.min(n, #CONFIG.Durations)]
+		end
+		new.hist = pushHist(old.hist, { t = now, k = new.ban and "ban" or "restricted",
+			d = new.untilT and (new.untilT - now) or nil, n = n, why = why })
+		return new
+	end
+	local result
+	if store then
+		local ok, r = pcall(function() return store:UpdateAsync(tostring(uid), transform) end)
+		if ok then result = r end
+	end
+	-- DataStore indisponible → restriction appliquée pour cette session seulement
+	if not result then result = transform(cache[uid]) end
+	cache[uid] = result
+	applying[uid] = nil
+	-- [PvPRestrict158] classements admin (seulement si la sanction vient de tomber MAINTENANT)
+	if result.last == now then
+		boardSet("count", uid, tonumber(result.total) or tonumber(result.n) or 1)
+		boardSet("last", uid, now)
+		if result.ban then boardSet("ban", uid, now) end
+	end
+	warn(string.format("⛔ [PvPRestrict158] %s (%d) %s — détections : %s", player.Name, uid,
+		result.ban and "BANNI DU PvP" or ("restreint " .. fmtLeft((result.untilT or now) - now)
+			.. " (restriction n°" .. tostring(result.n) .. ")"), table.concat(reasons, ", ")))
+	if not player.Parent then return end
+	-- en arène → renvoyé dans l'obby (sortie normale : outils, vie, checkpoint, UI)
+	if _G.PlayersInArena and _G.PlayersInArena[uid] and _G.ForceExitArena then
+		task.spawn(_G.ForceExitArena, player)
+	end
+	lastNotice[player] = nil
+	notify(player)
+end
+
+local API = {}
+
+-- Appelé par l'anti fly/tp pour chaque détection RETENUE pendant que le joueur est en arène
+function API.Report(player, vType, conf)
+	if typeof(player) ~= "Instance" or not player.Parent then return end
+	if (tonumber(conf) or 0) < CONFIG.SureConfidence then return end
+	local uid = player.UserId
+	if state(uid) then return end   -- déjà restreint
+	local now = os.clock()
+	local list = recent[uid] or {}
+	local kept = {}
+	for _, e in ipairs(list) do
+		if now - e.t <= CONFIG.WindowSeconds then table.insert(kept, e) end
+	end
+	table.insert(kept, { t = now, r = string.format("%s %d%%", tostring(vType), math.floor(conf)) })
+	recent[uid] = kept
+	if #kept >= CONFIG.DetectionsNeeded then
+		recent[uid] = nil
+		local reasons = {}
+		for _, e in ipairs(kept) do table.insert(reasons, e.r) end
+		task.spawn(applyRestriction, player, reasons)
+	end
+end
+
+-- true = le joueur ne peut PAS entrer en PvP (le message lui est envoyé)
+-- waitSec : attendre la lecture de ses données (arrivée par téléport), sinon on ne bloque pas
+function API.Blocked(player, waitSec)
+	if typeof(player) ~= "Instance" then return false end
+	local uid = player.UserId
+	if not loaded[uid] and waitSec then
+		local t0 = os.clock()
+		while not loaded[uid] and player.Parent and os.clock() - t0 < waitSec do task.wait(0.2) end
+	end
+	if state(uid) then
+		notify(player)
+		return true
+	end
+	return false
+end
+
+function API.Clear(userId)
+	userId = tonumber(userId)
+	if not userId then return false end
+	recent[userId] = nil
+	-- [PvPRestrict158] on retire restriction + ban + paliers, mais on GARDE l'historique (avec « levée par admin »)
+	local now = os.time()
+	local function transform(old)
+		old = type(old) == "table" and old or {}
+		return { n = 0, total = tonumber(old.total) or tonumber(old.n) or 0,
+			hist = pushHist(old.hist, { t = now, k = "cleared" }) }
+	end
+	local result
+	if store then
+		local ok, r = pcall(function() return store:UpdateAsync(tostring(userId), transform) end)
+		if ok then result = r end
+	end
+	cache[userId] = result or transform(cache[userId])
+	boardSet("ban", userId, nil)
+	print("✅ [PvPRestrict158] restriction / ban PvP retiré pour " .. tostring(userId))
+	return true
+end
+
+function API.Info(userId)
+	userId = tonumber(userId)
+	local d = cache[userId]
+	if not d and store then
+		local ok, r = pcall(function() return store:GetAsync(tostring(userId)) end)
+		if ok then d = r end
+	end
+	d = d or {}
+	print(string.format("ℹ️ [PvPRestrict158] %s : palier %d (effectif), %s", tostring(userId), effectiveLevel(d, os.time()),
+		d.ban and "BANNI DU PvP" or ((d.untilT or 0) > os.time()
+			and ("restreint encore " .. fmtLeft(d.untilT - os.time())) or "pas restreint")))
+	return d
+end
+
+-- [PvPRestrict158] fiche pour le profil admin (lecture seule) : état, palier effectif, historique
+function API.Profile(userId)
+	userId = tonumber(userId)
+	if not userId then return nil end
+	local d = cache[userId]
+	if not d and store then
+		local ok, r = pcall(function() return store:GetAsync(tostring(userId)) end)
+		if ok then d = r end
+	end
+	d = type(d) == "table" and d or {}
+	local now = os.time()
+	local eff = effectiveLevel(d, now)
+	local out = {
+		level = eff,
+		stored = tonumber(d.n) or 0,
+		total = tonumber(d.total) or tonumber(d.n) or 0,
+		last = tonumber(d.last),
+		ban = d.ban == true,
+		banAt = tonumber(d.banAt),
+		untilT = ((tonumber(d.untilT) or 0) > now) and tonumber(d.untilT) or nil,
+		maxLevel = CONFIG.BanAfterRestrictions,
+		hist = {},
+	}
+	-- prochaine baisse de palier
+	if eff > 0 and out.last and not out.ban then
+		local week = CONFIG.DecayDays * 86400
+		local weeks = math.floor(math.max(0, now - out.last) / week)
+		out.nextDecay = out.last + (weeks + 1) * week
+	end
+	if type(d.hist) == "table" then
+		for _, e in ipairs(d.hist) do
+			if type(e) == "table" then
+				table.insert(out.hist, { t = tonumber(e.t), k = tostring(e.k or "?"), d = tonumber(e.d),
+					n = tonumber(e.n), why = e.why and tostring(e.why) or nil })
+			end
+		end
+	end
+	return out
+end
+
+_G.PvPRestrict = API   -- (déjà posé par l'ancienne version 152 : même nom, aucune nouvelle variable globale)]=] },
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "PvPRestrictNotice158", class = "LocalScript",
+			source = [=[
+-- [PvPRestrict158] 💬 Fenêtre affichée quand un joueur restreint essaie d'entrer en PvP.
+--   Le texte vient du serveur (toujours la même phrase + temps restant). Rien d'autre ici :
+--   aucune décision n'est prise par le client. Le nom contient « Notification » → UIFocus
+--   la laisse visible AU-DESSUS des fenêtres ouvertes.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local player = Players.LocalPlayer
+
+local event = ReplicatedStorage:WaitForChild("PvPRestrictNotice")
+local gui, closeToken = nil, 0
+
+local function build()
+	gui = Instance.new("ScreenGui")
+	gui.Name = "PvPRestrictNotification"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 60
+	gui.Enabled = false
+
+	local frame = Instance.new("Frame")
+	frame.Name = "Panel"
+	frame.AnchorPoint = Vector2.new(0.5, 0.5)
+	frame.Position = UDim2.fromScale(0.5, 0.5)
+	frame.Size = UDim2.fromOffset(460, 320)   -- [PvPRestrict158] plus haute : le texte d'appel (DM + preuves) y tient
+	frame.BackgroundColor3 = Color3.fromRGB(30, 34, 48)
+	frame.Parent = gui
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 14)
+	local stroke = Instance.new("UIStroke", frame)
+	stroke.Color = Color3.fromRGB(220, 60, 60)
+	stroke.Thickness = 3
+	local cons = Instance.new("UISizeConstraint", frame)
+	cons.MaxSize = Vector2.new(460, 320)
+	local scale = Instance.new("UIScale", frame)
+	local function fit()
+		local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(800, 600)
+		scale.Scale = math.clamp(math.min(vp.X / 500, vp.Y / 370), 0.55, 1)
+	end
+	fit()
+	if workspace.CurrentCamera then workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fit) end
+
+	local title = Instance.new("TextLabel")
+	title.Name = "Title"
+	title.BackgroundTransparency = 1
+	title.Position = UDim2.fromOffset(16, 12)
+	title.Size = UDim2.new(1, -32, 0, 34)
+	title.Font = Enum.Font.FredokaOne
+	title.TextScaled = true
+	title.TextColor3 = Color3.fromRGB(255, 90, 90)
+	title.Text = "⛔ PvP RESTRICTED"
+	title.Parent = frame
+
+	local body = Instance.new("TextLabel")
+	body.Name = "Body"
+	body.BackgroundTransparency = 1
+	body.Position = UDim2.fromOffset(20, 52)
+	body.Size = UDim2.new(1, -40, 1, -116)
+	body.Font = Enum.Font.GothamMedium
+	body.TextSize = 16
+	body.TextScaled = true   -- [PvPRestrict158] le texte s'adapte à la place (16 max, 9 min)
+	local tsc = Instance.new("UITextSizeConstraint", body)
+	tsc.MaxTextSize = 16
+	tsc.MinTextSize = 9
+	body.TextWrapped = true
+	body.TextYAlignment = Enum.TextYAlignment.Top
+	body.TextColor3 = Color3.fromRGB(235, 235, 245)
+	body.Text = ""
+	body.Parent = frame
+
+	local ok = Instance.new("TextButton")
+	ok.Name = "OkButton"
+	ok.AnchorPoint = Vector2.new(0.5, 1)
+	ok.Position = UDim2.new(0.5, 0, 1, -14)
+	ok.Size = UDim2.fromOffset(140, 42)
+	ok.BackgroundColor3 = Color3.fromRGB(70, 170, 90)
+	ok.Font = Enum.Font.FredokaOne
+	ok.TextScaled = true
+	ok.TextColor3 = Color3.new(1, 1, 1)
+	ok.Text = "OK"
+	ok.AutoButtonColor = true
+	ok.Parent = frame
+	Instance.new("UICorner", ok).CornerRadius = UDim.new(0, 10)
+	local pad = Instance.new("UIPadding", ok)
+	pad.PaddingTop, pad.PaddingBottom = UDim.new(0, 6), UDim.new(0, 6)
+	ok.Activated:Connect(function()
+		closeToken += 1
+		gui.Enabled = false
+	end)
+	gui.Parent = player:WaitForChild("PlayerGui")
+end
+
+event.OnClientEvent:Connect(function(kind, text)
+	if typeof(text) ~= "string" then return end
+	if not gui or not gui.Parent then build() end
+	gui.Panel.Title.Text = (kind == "ban") and "⛔ PvP BANNED" or "⛔ PvP RESTRICTED"
+	gui.Panel.Body.Text = text
+	gui.Enabled = true
+	closeToken += 1
+	local my = closeToken
+	task.delay(12, function()
+		if my == closeToken and gui then gui.Enabled = false end
+	end)
+	-- le bouton PvP avait prévu l'entrée (zone sans shift-lock) : on annule cette prédiction
+	pcall(function()
+		local WSS = require(ReplicatedStorage:WaitForChild("WeaponSystem"):WaitForChild("WeaponSharedState"))
+		if not player:GetAttribute("InArena") then WSS.SetNoShiftLockZone(false) end
+	end)
+end)]=] },
+	},
+	hook = (function()
+-- [PvPRestrict158] vérification avant installation : PvPRestrict152 (l'ancienne version) touche les MÊMES
+-- lignes (anti fly/tp, arène, cross-server) et pose le même système → il doit être retiré d'abord.
+local H = {}
+function H.precheck(reverse)
+	if reverse then return nil end
+	local sss = game:GetService("ServerScriptService")
+	local sps = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
+	if sss:FindFirstChild("PvPRestrict152") or (sps and sps:FindFirstChild("PvPRestrictNotice152")) then
+		return "PvPRestrict152 (l'ancienne version) est installé.\n"
+			.. "   Retire-le d'abord :  require(game.ServerStorage.INSTALLERS_v152.PvPRestrict152)(\"uninstall\")\n"
+			.. "   puis relance cette commande. Rien n'a été modifié. (Les données des joueurs sont gardées.)"
+	end
+	return nil
+end
+function H.prepare(reverse)
+	return { installed = game:GetService("ServerScriptService"):FindFirstChild("PvPRestrict158") ~= nil, lines = {} }
+end
+function H.apply() return {} end
+function H.revert() return {} end
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

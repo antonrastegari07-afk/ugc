@@ -1,0 +1,109 @@
+{
+ "id": "PvPRestrict158",
+ "title": "PvPRestrict158 — restriction PvP : -1 palier/semaine, historique admin, onglet anti-triche, zone PvP fermée aux restreints, notif « joined » fiable",
+ "version": 1,
+ "marker": "[PvPRestrict158]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/ex1",
+ "bundle": "v158",
+ "targets": [
+  {
+   "path": [
+    "ServerScriptService",
+    "anti fly/tp server"
+   ],
+   "class": "Script",
+   "edits": [
+    "01_report"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "tp1v1 new gestion"
+   ],
+   "class": "Script",
+   "edits": [
+    "02_enter",
+    "03_force",
+    "04_exit_fn",
+    "05_exit_end"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "cross-server 1v1"
+   ],
+   "class": "Script",
+   "edits": [
+    "06_join"
+   ]
+  },
+  {
+   "path": [
+    "Workspace",
+    "SpeedZone",
+    "zone 1v1"
+   ],
+   "class": "Script",
+   "edits": [
+    "07_zone_eject"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "1v1 notif player joined and left"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "08_join_notif"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "Admin server"
+   ],
+   "class": "Script",
+   "edits": [
+    "09_board",
+    "10_pending",
+    "11_profile"
+   ]
+  },
+  {
+   "path": [
+    "ServerStorage",
+    "AdminClientScripts.",
+    "Admin client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "12_ac_system",
+    "13_profile_card"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "ServerScriptService"
+   ],
+   "name": "PvPRestrict158",
+   "class": "Script",
+   "file": "PvPRestrict158.new.lua"
+  },
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "PvPRestrictNotice158",
+   "class": "LocalScript",
+   "file": "PvPRestrictNotice158.new.lua"
+  }
+ ],
+ "hook": "pvp158.hook.lua"
+}

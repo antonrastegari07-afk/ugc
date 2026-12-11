@@ -1,0 +1,1 @@
+	-- 🧪 SHADOW / TEST (fly / tp / speed) — agrégats + récent (mode test)

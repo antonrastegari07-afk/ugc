@@ -1,0 +1,1 @@
+	-- Attendre toutes les lectures (max 8s)
