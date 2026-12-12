@@ -1,0 +1,1 @@
+	cards[i] = { buy = buy, b = b, card = card,

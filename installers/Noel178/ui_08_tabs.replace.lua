@@ -1,0 +1,1 @@
+H.recolor(t.grad, t.edge, name == tab and COL.green or COL.dark) end   -- [Noel178] onglet ouvert vert

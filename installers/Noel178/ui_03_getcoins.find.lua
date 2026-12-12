@@ -1,0 +1,1 @@
+H.button3D(rewardsPage, "GET COINS ▶", COL.gold,

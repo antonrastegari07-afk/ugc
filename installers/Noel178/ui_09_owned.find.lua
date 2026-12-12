@@ -1,0 +1,1 @@
+			H.recolor(c.grad, c.edge, COL.goldDim)
