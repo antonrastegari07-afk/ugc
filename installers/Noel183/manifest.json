@@ -1,0 +1,114 @@
+{
+ "id": "Noel183",
+ "title": "Noel183 — rebond armé en l'air : cliqué haut = rebond dès l'atterrissage ; cliqué près du sol = l'animation se finit au sol (AirArmWaitHeight)",
+ "version": 1,
+ "marker": "[N183]",
+ "bundle": "v183",
+ "testroot": "/home/user/work/live180",
+ "baseline": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "HAMMER_CONFIG"
+   ],
+   "folder": "Noel180",
+   "edits": [
+    "cfg_01_stock"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "HAMMER_CONFIG"
+   ],
+   "folder": "Noel181",
+   "edits": [
+    "cfg_01_mode"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ShockwaveHammer_Client"
+   ],
+   "folder": "Noel180",
+   "edits": [
+    "hc_01_helper",
+    "hc_02_can",
+    "hc_03_launch",
+    "hc_04_steer",
+    "hc_05_inair",
+    "hc_06_hop",
+    "hc_07_land",
+    "hc_08_slam",
+    "hc_09_others",
+    "hc_10_reset",
+    "hc_11_landvar",
+    "hc_12_landarm",
+    "hc_13_landsound"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ShockwaveHammer_Client"
+   ],
+   "folder": "Noel181",
+   "edits": [
+    "hc_01_vars",
+    "hc_02_can",
+    "hc_03_unequip",
+    "hc_04_prev",
+    "hc_05_fire",
+    "hc_06_slam",
+    "hc_07_hop",
+    "hc_08_marker",
+    "hc_09_tail",
+    "hc_10_others",
+    "hc_11_delay",
+    "hc_12_dir"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ShockwaveHammer_Client"
+   ],
+   "folder": "Noel182",
+   "edits": [
+    "hc_01_var",
+    "hc_02_guard",
+    "hc_03_marker",
+    "hc_04_net",
+    "hc_05_poll"
+   ]
+  }
+ ],
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "HAMMER_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "cfg_01_height"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ShockwaveHammer_Client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "hc_01_high"
+   ]
+  }
+ ],
+ "creates": []
+}
