@@ -1328,6 +1328,7 @@ do
 		if not cam then return end
 		cam.CameraType = Enum.CameraType.Scriptable
 		cam.FieldOfView = 40
+		cam:SetAttribute("KeepScriptable", true)   -- [Noel179] le gardien de caméra (WeaponDeathWatchdog) ne remet plus Custom : plus de clignotement
 		local s = uiScale.Scale
 		cardScale.Scale, edScale.Scale = s, s
 		local look = STAGE + Vector3.new(0, 4.2 + (L.root and hopY(bt) * 0.45 or 0), 0)
@@ -1385,6 +1386,7 @@ do
 			end)
 		else
 			pcall(function() SVC.RunService:UnbindFromRenderStep("HammerShowroom") end)
+			if cam then cam:SetAttribute("KeepScriptable", nil) end
 			for _, e in ipairs(SR.fx or {}) do pcall(function() e.Enabled = true end) end
 			SR.fx = nil
 			if SR.controls then pcall(function() SR.controls:Enable() end) SR.controls = nil end
