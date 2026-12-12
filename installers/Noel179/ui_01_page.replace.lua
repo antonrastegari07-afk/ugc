@@ -169,15 +169,13 @@ do
 		for k = 1, 24 do
 			local a = k / 24 * math.pi * 2
 			new("Part", { Name = "Bulb", Anchored = true, CanCollide = false, CanTouch = false, CanQuery = false, CastShadow = false,
-				Shape = Enum.PartType.Ball, Size = Vector3.one * 0.7, Material = Enum.Material.Neon, Color = cols[k % 3 + 1],
+				Shape = Enum.PartType.Ball, Size = Vector3.one * 0.7, Material = Enum.Material.SmoothPlastic, Color = cols[k % 3 + 1],
 				CFrame = CFrame.new(STAGE + Vector3.new(math.cos(a) * 23.1, 0.05, math.sin(a) * 23.1)) }, f)
 		end
 		local key = new("Part", { Name = "Light", Anchored = true, CanCollide = false, CanTouch = false, CanQuery = false,
 			Transparency = 1, Size = Vector3.one, CFrame = CFrame.lookAt(STAGE + Vector3.new(9, 14, -14), STAGE + Vector3.new(0, 3, 0)) }, f)
-		new("SpotLight", { Brightness = 3, Range = 40, Angle = 70, Color = Color3.fromRGB(255, 240, 225), Shadows = true }, key)
 		local fill = new("Part", { Name = "Fill", Anchored = true, CanCollide = false, CanTouch = false, CanQuery = false,
 			Transparency = 1, Size = Vector3.one, CFrame = CFrame.new(STAGE + Vector3.new(-8, 9, 10)) }, f)
-		new("PointLight", { Brightness = 1.6, Range = 26, Color = Color3.fromRGB(255, 120, 130) }, fill)
 	end
 
 	-- 🧍 copie de TON perso + le marteau
