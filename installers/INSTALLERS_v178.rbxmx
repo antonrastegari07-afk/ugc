@@ -1782,12 +1782,12 @@ C.RunSpeedRef = 16      -- vitesse (studs/s) pour laquelle l'animation de course
 -- ════════════════════════════════════════════════════════════════
 -- 🔊 SONS : un réglage par mouvement qui fait du bruit. Colle l'ID de ton son dans Id (ex. "rbxassetid://123" ou 123).
 --    Id vide = son intégré de Roblox s'il y en a un (Equip, Swing, Slam, Ready), sinon silence.
---    [v178] déjà remplis avec des sons qui sont DÉJÀ dans ton jeu (nom du son entre parenthèses) ; change-les si tu veux.
+--    [v178] tes sons de la v177 sont gardés (« ton son ») ; les autres sont remplis avec des sons DÉJÀ dans ton jeu (nom entre parenthèses).
 --    Les sons des animations partent pile au bon moment (repères posés dans les animations du marteau).
 -- ════════════════════════════════════════════════════════════════
 C.Sounds = {
 	-- 🧍 SORTIE DU MARTEAU (animation Equip)
-	Equip      = { Id = "", Volume = 0.55 },   -- le marteau sort du dos (début)
+	Equip      = { Id = "133331985238497", Volume = 0.55 },  -- le marteau sort du dos (début) (ton son)
 	EquipSwing = { Id = "132696939822714", Volume = 0.4 },  -- le marteau passe par-dessus l'épaule (WeaponSounds ▸ cloth swish swing m1 miss sfx)
 	EquipThud  = { Id = "131554175554758", Volume = 0.35 }, -- la masse se pose lourdement au sol (SoundService ▸ ImpactSound)
 
@@ -1796,14 +1796,14 @@ C.Sounds = {
 	DragLoop   = { Id = "", Volume = 0.3 },    -- la masse qui racle le sol (son en BOUCLE, joué tant que tu cours)
 
 	-- 🪂 ATTERRISSAGE (marteau en main, après un saut ou un rebond)
-	Land       = { Id = "131554175554758", Volume = 0.3 },  -- (SoundService ▸ ImpactSound, plus doux)
+	Land       = { Id = "128671923914413", Volume = 0.45 },  -- (ton son)
 
 	-- 💥 REBOND (animation Bounce, dans l'ordre)
-	Swing      = { Id = "127747416982963", Volume = 0.5 },  -- 1) la pirouette : le marteau balaie autour de nous (WeaponSounds ▸ combat_melee_whoosh2)
-	Kick       = { Id = "117660523052559", Volume = 0.4 },  -- 2) la jambe lancée en l'air (WeaponSounds ▸ sfx_whoosh_cloth_sh02)
+	Swing      = { Id = "127183292018512", Volume = 0.5 },   -- 1) la pirouette : le marteau balaie autour de nous (ton son)
+	Kick       = { Id = "127183292018512", Volume = 0.45 },  -- 2) la jambe lancée en l'air (ton son)
 	Flip       = { Id = "83073494381864", Volume = 0.45 },  -- 3) le salto arrière, gros souffle (WeaponSounds ▸ Twirl ▸ Whoosh SFX)
-	Slam       = { Id = "131554175554758", Volume = 0.8 },  -- 4) les pieds SUR la masse : onde de choc + rebond (SoundService ▸ ImpactSound)
-	Whoosh     = { Id = "9120709195", Volume = 0.4 },       -- 5) les pieds quittent la masse (WeaponSounds ▸ Whoosh Fast Short Dull)
+	Slam       = { Id = "74149238738530", Volume = 0.7 },    -- 4) les pieds SUR la masse : onde de choc + rebond (ton son)
+	Whoosh     = { Id = "9120769331", Volume = 0.45 },       -- 5) les pieds quittent la masse (ton son)
 	Catch      = { Id = "", Volume = 0.35 },   -- 6) les mains se resserrent sur le manche à la fin
 
 	-- ⏱️ divers

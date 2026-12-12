@@ -7,14 +7,14 @@ Même installeur que `Noel176` (UI du pass + pièce 3D, Shockwave Hammer, vrais 
 ## Nouveau dans v178
 | Demande | Ce qui change |
 |---|---|
-| IDs déjà connus à remplir à la main | `HAMMER_CONFIG` arrive **déjà rempli** : 15 textures (celles de la faux + celles de `Workspace ▸ DonationEffect`) et 8 sons qui sont déjà dans ton jeu (`WeaponSounds`, `SoundService ▸ ImpactSound`, le son « prêt » de la faux) |
+| IDs déjà connus à remplir à la main | `HAMMER_CONFIG` arrive **déjà rempli** : 15 textures (celles de la faux + celles de `Workspace ▸ DonationEffect`) et les sons : **tes sons de la v177 sont gardés** (Equip, Land, Swing, Kick, Slam, Whoosh), les autres sont pris dans ton jeu (`WeaponSounds`, `SoundService ▸ ImpactSound`, le son « prêt » de la faux) |
 | La sortie du marteau finit sur l'ancienne pose de repos | `Hammer_Equip` : la sortie et le coup au sol restent, puis le perso rejoint **exactement** la nouvelle pose de repos |
 | Repos : pieds collés vers l'intérieur | `Hammer_Idle` : jambes droites, légèrement écartées vers l'extérieur, pointes de pieds un peu ouvertes |
 | Impact du rebond = juste des ondes | refait à la main : le sol se soulève (cailloux de la **même matière et couleur que le sol**, penchés vers l'extérieur, qui ressortent puis s'enfoncent), mottes projetées qui retombent, croissants de souffle tout autour en 2 vagues, onde texturée au sol, couronne de poussière / neige, étincelles en traits, colonne de vent sous les pieds, rayons brefs |
 | Effet de rechargement trop simple | des filets d'énergie sont aspirés dans la masse, puis étoile à 4 branches qui tourne, petits rayons, scintillement, et la masse s'illumine un instant |
 | Optimisé | cailloux et mottes coupés quand la qualité baisse (FPS bas, particules coupées, graphismes bas), moins de cailloux pour les autres joueurs, une seule boucle de 1 s pour les mottes |
 
-Encore à faire de ton côté : **les 5 animations** (Save to Roblox). Facultatif : l'icône du marteau (`Icon`) et 4 sons sans équivalent dans ton jeu (`Equip`, `Footstep`, `DragLoop`, `Catch` ; `Equip` a un son Roblox par défaut).
+Encore à faire de ton côté : **les 5 animations** (Save to Roblox). Facultatif : l'icône du marteau (`Icon`) et 3 sons sans équivalent dans ton jeu (`Footstep`, `DragLoop`, `Catch`).
 
 ## Déjà dans v177 (que tu n'as pas encore installée)
 | Demande | Ce qui change |
@@ -34,12 +34,12 @@ Encore à faire de ton côté : **les 5 animations** (Save to Roblox). Facultati
 | Performances | baisse automatique des effets si les images par seconde tombent (`LowEnd.MinFPS = 40`, `VeryLowFPS = 25`), si les particules sont coupées / graphismes bas dans les Settings, et sur mobile |
 | Aperçu dans le pass | carte du marteau : « ▶ VIEW » qui apparaît en fondu + flèche « HAMMER » ; un clic ouvre une page où **ton perso** fait le rebond en boucle avec les effets, marteau normal puis doré |
 
-## Installation (depuis ton jeu actuel, où Noel176 est installé)
-(Si tu avais installé Noel177 entre-temps : désinstalle `INSTALLERS_v177.Noel177` à la place de Noel176 à l'étape 2.)
+## Installation (depuis ton jeu actuel, où Noel177 est installé)
+(Si c'est encore Noel176 qui est installé : désinstalle `INSTALLERS_v176.Noel176` à la place de Noel177 à l'étape 2.)
 1. Mets `INSTALLERS_v178.rbxmx` dans `ServerStorage` (glisser le fichier dans Studio).
-2. Barre de commande, Studio arrêté. D'abord **désinstaller Noel176** :
+2. Barre de commande, Studio arrêté. D'abord **désinstaller Noel177** :
    ```lua
-   require(game.ServerStorage.INSTALLERS_v176.Noel176)("uninstall")
+   require(game.ServerStorage.INSTALLERS_v177.Noel177)("uninstall")
    ```
    (les imports du marteau et du renne retournent dans Workspace, prêts pour v178)
 3. Vérifier puis installer :
