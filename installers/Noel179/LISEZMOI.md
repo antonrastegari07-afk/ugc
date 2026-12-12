@@ -11,6 +11,7 @@ Bundle : `INSTALLERS_v179` · Id : `Noel179` · **à installer PAR-DESSUS `Noel1
 | Couleur du cadre de la quête | dégradé rouge Père Noël lumineux → rouge profond, contour doré (fini le vert boueux au milieu) |
 | Image de récompense = l'icône du marteau | la quête montre le **vrai marteau en 3D** (en diagonale). Pour mettre une image à la place : `QUEST_SYSTEM_CONFIG ▸ C.Images ▸ Hammer = "ID"` |
 | Bouton « View » vert | `ActionColor` de la quête de Noël en vert tant qu'elle n'est pas faite |
+| Emoji 🔒 sur les cartes du pass | remplacé par **ton cadenas** des Playtime / Daily Rewards (`rbxassetid://132134277075459`) |
 | Anti-triche et marteau | un rebond **validé par le serveur** ouvre une marge limitée (hauteur max du rebond + 8 studs, vitesse max du rebond) pendant le vol, et seulement si le joueur tient le marteau. Le vol stationnaire, l'état « Flying », monter plus haut que le rebond ou aller plus vite que le rebond sont toujours attrapés, marteau en main ou pas |
 | | le serveur n'accepte plus qu'**un seul rebond en l'air** avant de retoucher le sol (un tricheur ne peut plus enchaîner les rebonds en l'air pour voler) |
 

@@ -1,6 +1,6 @@
 {
  "id": "Noel179",
- "title": "Noel179 — aperçu du marteau dans le pass avec les vrais effets (scène 3D), médaillon + PBR, quête du marteau (couleurs, icône, bouton vert), anti-triche qui laisse rebondir mais attrape le vol",
+ "title": "Noel179 — aperçu du marteau dans le pass avec les vrais effets (scène 3D), médaillon + PBR, quête du marteau (couleurs, icône, bouton vert), anti-triche qui laisse rebondir mais attrape le vol, ton cadenas sur les cartes du pass",
  "version": 1,
  "marker": "[Noel179]",
  "bundle": "v179",
@@ -43,7 +43,8 @@
    ],
    "class": "LocalScript",
    "edits": [
-    "ui_01_page"
+    "ui_01_page",
+    "ui_02_lock"
    ]
   },
   {

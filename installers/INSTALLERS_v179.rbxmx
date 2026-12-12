@@ -342,7 +342,7 @@ return Core]]></ProtectedString>
 			<Properties>
 				<string name="Name">Noel179</string>
 				<ProtectedString name="Source"><![CDATA[--[[
-	Noel179 — aperçu du marteau dans le pass avec les vrais effets (scène 3D), médaillon + PBR, quête du marteau (couleurs, icône, bouton vert), anti-triche qui laisse rebondir mais attrape le vol  —  installeur v179
+	Noel179 — aperçu du marteau dans le pass avec les vrais effets (scène 3D), médaillon + PBR, quête du marteau (couleurs, icône, bouton vert), anti-triche qui laisse rebondir mais attrape le vol, ton cadenas sur les cartes du pass  —  installeur v179
 
 	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
 		require(game.ServerStorage.INSTALLERS_v179.Noel179)("check")      -- vérifie sans rien changer
@@ -351,7 +351,7 @@ return Core]]></ProtectedString>
 ]]
 local Core = require(script.Parent._Core)
 local SPEC = {
-	id = "Noel179", title = "Noel179 — aperçu du marteau dans le pass avec les vrais effets (scène 3D), médaillon + PBR, quête du marteau (couleurs, icône, bouton vert), anti-triche qui laisse rebondir mais attrape le vol",
+	id = "Noel179", title = "Noel179 — aperçu du marteau dans le pass avec les vrais effets (scène 3D), médaillon + PBR, quête du marteau (couleurs, icône, bouton vert), anti-triche qui laisse rebondir mais attrape le vol, ton cadenas sur les cartes du pass",
 	version = 1, marker = "[Noel179]",
 	targets = {
 		{ path = { "StarterPlayer", "StarterPlayerScripts", "ChristmasEvent_Client" }, class = "LocalScript", edits = {
@@ -1449,6 +1449,16 @@ end
 
 -- ════════════════════════════════════════════════════════════════
 -- 🔄 MISE À JOUR DE LA FENÊTRE]=],
+			},
+			{ -- ui_02_lock
+				find = [=[
+	local lockIcon = label(lock, { Text = "🔒", TextScaled = true, Size = UDim2.fromOffset(34, 34), AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -8, 0, 8), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 9 })]=],
+				replace = [=[
+	-- [Noel179] 🔒 ton cadenas habituel (celui des Playtime / Daily Rewards) à la place de l'emoji
+	local lockIcon = new("ImageLabel", { Name = "LockIcon", Image = "rbxassetid://132134277075459", BackgroundTransparency = 1,
+		ScaleType = Enum.ScaleType.Fit, Size = UDim2.fromOffset(38, 38), AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -8, 0, 8), ZIndex = 9 }, lock)]=],
 			},
 		} },
 		{ path = { "ServerScriptService", "anti fly", "tp server" }, class = "Script", edits = {
