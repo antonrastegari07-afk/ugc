@@ -3,8 +3,8 @@
 Faite à partir de la pièce d'Halloween : **même forme, même taille**. Seul le centre change.
 - La citrouille devient un **flocon cartoon** en relief : blanc → bleu glacier, avec un contour bleu marine épais et un reflet brillant.
 - Le fond du centre est **bleu nuit**, avec des petites étoiles.
-- L'anneau qui brille passe de l'orange au **cyan glacé**.
-- Le bord et la tranche passent en **or**. Ils ne sont pas blancs, donc la pièce reste bien visible sur la neige.
+- L'anneau qui brille passe de l'orange au **blanc**.
+- Le bord et la tranche passent en **bleu ciel**, avec de fins traits bleu foncé. Ce bleu est plus soutenu que la neige, donc la pièce reste bien visible.
 
 ![aperçu](apercu.png)
 

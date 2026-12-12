@@ -63,11 +63,11 @@ def col(*rgb): return np.array(rgb, dtype=float)
 # 1) bord + tranche
 noise = np.asarray(Image.fromarray((rng.random((N // 8, N // 8)) * 255).astype(np.uint8)).resize((N, N), Image.BICUBIC), float) / 255
 brushed = 0.5 + 0.5 * np.sin(ANG * 220 + noise * 3)
-# bord doré (or chaud, brossé) : contraste avec le bleu et ne se perd pas dans la neige
-rimC = mix(col(184, 112, 18), col(255, 204, 72), np.clip(0.55 + 0.35 * np.sin(ANG - 0.8) + 0.10 * brushed, 0, 1))
+# bord bleu ciel (brossé), plus saturé que la neige pour rester visible
+rimC = mix(col(58, 150, 225), col(135, 205, 255), np.clip(0.55 + 0.35 * np.sin(ANG - 0.8) + 0.10 * brushed, 0, 1))   # bleu ciel
 C = rimC.copy()
 gold = np.exp(-((R - 1.03) / 0.008) ** 2) + np.exp(-((R - 1.175) / 0.007) ** 2)
-C = mix(C, col(120, 62, 10), np.clip(gold, 0, 1) * 0.85)          # fins liserés bronze
+C = mix(C, col(22, 74, 150), np.clip(gold, 0, 1) * 0.85)          # fins liserés bleu foncé
 
 # 2) le fond du centre : bleu nuit dégradé, fines lignes rayonnantes
 bg = mix(col(40, 98, 205), col(12, 30, 92), smooth(0.0, 0.9, R))
@@ -94,13 +94,13 @@ bg = mix(bg, col(205, 240, 255), np.clip(star + dust, 0, 1))
 center = R < 0.905
 C[center] = bg[center]
 
-# 3) l'anneau qui brille (cyan glacé) dans la rainure
+# 3) l'anneau qui brille (blanc) dans la rainure
 ring = np.exp(-((R - 0.952) / 0.013) ** 2)
 halo = np.exp(-((R - 0.952) / 0.04) ** 2)
 groove = (R >= 0.905) & (R < 0.995)
 C[groove] = mix(col(10, 26, 70), col(20, 60, 130), 0.5)[None, :].repeat(groove.sum(), 0) if False else col(14, 34, 86)
-C = mix(C, col(70, 200, 255), np.clip(halo * 0.55, 0, 1) * (R < 0.995))
-C = mix(C, col(200, 245, 255), np.clip(ring, 0, 1))
+C = mix(C, col(220, 232, 255), np.clip(halo * 0.45, 0, 1) * (R < 0.995))   # halo blanc
+C = mix(C, col(255, 255, 255), np.clip(ring, 0, 1))                         # anneau lumineux blanc
 
 # 4) le flocon : contour bleu marine épais, intérieur blanc → bleu glacier, reflet brillant en haut à gauche
 grad = np.clip(0.5 + (A - B) * 0.55, 0, 1)
