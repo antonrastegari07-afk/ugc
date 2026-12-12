@@ -19,7 +19,7 @@ Bundle : `INSTALLERS_v180` · Id : `Noel180` · **à installer PAR-DESSUS `Noel1
 3. `require(game.ServerStorage.INSTALLERS_v180.Noel180)()` (installe)
 4. Teste, publie, puis **« Migrate to latest update »** : les serveurs encore sur l'ancien code ne vérifient pas le stock.
 
-Si tu as déjà collé à la main une partie des remplacements Noel180 ou le correctif du Skip Tier : remets ces scripts comme avant (Ctrl+Z ou version de gammeee), sinon le check refuse ou saute le script.
+Le correctif du Skip Tier collé à la main (ChristmasEvent_Server et HalloweenEvent_Server) est accepté tel quel : pas besoin de l'enlever. Si tu as collé à la main d'autres remplacements Noel180, remets ces scripts comme avant, sinon le check refuse ou saute le script.
 
 ## Désinstaller
 `require(game.ServerStorage.INSTALLERS_v180.Noel180)("uninstall")` : remet les 7 scripts comme avant. Toujours désinstaller **Noel180 avant Noel179**.
