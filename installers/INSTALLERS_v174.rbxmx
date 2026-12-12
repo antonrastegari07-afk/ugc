@@ -1,0 +1,2482 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v174</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">ShockwaveHammer174</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	ShockwaveHammer174 — Shockwave Hammer (palier t10 du pass de Noël) : 150 dorés numérotés, rebond au sol avec onde de choc, 5 animations R6, médaillon numéroté  —  installeur v174
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v174.ShockwaveHammer174)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v174.ShockwaveHammer174)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v174.ShockwaveHammer174)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "ShockwaveHammer174", title = "ShockwaveHammer174 — Shockwave Hammer (palier t10 du pass de Noël) : 150 dorés numérotés, rebond au sol avec onde de choc, 5 animations R6, médaillon numéroté",
+	version = 1, marker = "[ShockwaveHammer174]",
+	targets = {
+		{ path = { "ServerScriptService", "ChristmasEvent_Server" }, class = "Script", edits = {
+			{ -- 01_give
+				find = [=[
+local function giveTool(player, name)
+	local tpl = toolTemplate(name)]=],
+				replace = [=[
+local function giveTool(player, name)
+	-- [ShockwaveHammer174] le marteau numéroté est donné par ShockwaveHammer_Server (numéro de série, doré, médaillon).
+	--   Jamais le modèle de ChristmasEventTools (il sert seulement à dire « ce palier existe »).
+	--   Donné en tâche à part : la réservation du numéro (DataStore) ne bloque pas l'achat ; un échec est réessayé à la réapparition.
+	if name == "ShockwaveHammer" then
+		local H = _G.ShockwaveHammer
+		if not (H and type(H.Give) == "function") then
+			warn("⚠️ [ChristmasEvent] ShockwaveHammer_Server pas encore prêt : marteau redonné à la prochaine apparition")
+			return false
+		end
+		task.spawn(function()
+			local ok, res = pcall(H.Give, player)
+			if not ok then warn("⚠️ [ChristmasEvent] marteau : " .. tostring(res)) end
+		end)
+		return true
+	end
+	local tpl = toolTemplate(name)]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "ReplicatedStorage" }, name = "HAMMER_CONFIG", class = "ModuleScript",
+			source = [=[
+--[[
+	🔨 HAMMER_CONFIG — le Shockwave Hammer (dernier palier du pass de Noël, limité et numéroté)
+	📍 ReplicatedStorage ▸ HAMMER_CONFIG   (ModuleScript, placé par l'installeur ShockwaveHammer174)
+
+	Lu par le serveur ET par les clients (rien de secret ici : le serveur revérifie tout).
+	Tout se règle ici : rebond, force, sons, textures, effets, couleurs, numéros dorés, taille.
+--]]
+
+local C = {}
+
+C.Version = 1
+
+-- 🕶️ Interrupteur général : false = personne ne reçoit le marteau et le rebond est coupé
+C.Enabled = true
+
+-- 🏷️ Nom dans la barre d'outils : « Shockwave Hammer #12 »
+C.ToolName = "Shockwave Hammer"
+C.SerialFormat = "#%d"
+C.ToolTip = "Click to bounce!"
+C.Icon = ""                          -- ID de l'icône du marteau (vide = le nom s'affiche)
+
+-- 🥇 Les N premiers numéros reçoivent le marteau DORÉ (même marteau, matières + effets en or)
+C.GoldCount = 150
+
+-- 📏 Taille du marteau (1 = taille de l'installeur : +20 % et manche long). Les animations suivent.
+--    ⚠️ change-la AVANT de lancer l'installeur (il fabrique les outils à cette taille).
+C.Scale = 1
+
+-- ════════════════════════════════════════════════════════════════
+-- 💥 REBOND (vérifié par le serveur : recharge, marteau en main, joueur vivant ; « au sol » vérifié par le client)
+-- ════════════════════════════════════════════════════════════════
+--  Force : "Petit", "Moyen" ou "Grand" (ou ajoute ton propre réglage dans Powers)
+C.Power = "Moyen"
+C.Powers = {
+	Petit = { Height = 14, Forward = 30 },     -- hauteur du saut (studs) et élan vers l'avant (studs/s)
+	Moyen = { Height = 24, Forward = 44 },
+	Grand = { Height = 36, Forward = 56 },
+}
+C.Bounce = {
+	Cooldown = 3.0,                -- secondes entre deux rebonds
+	AirBounce = false,             -- true = on peut aussi rebondir en l'air (1 fois avant de retoucher le sol)
+	MaxSpeed = 112,                -- vitesse totale max (reste sous 120 : au-delà, le pass y voit un téléport)
+	ForwardTime = 0.45,            -- durée pendant laquelle l'élan vers l'avant est gardé (puis on reprend la main)
+	SlamDelay = 0.56,              -- la propulsion part au repère « Slam » (pieds sur la masse) ou après ce délai
+	HopHeight = 5,                 -- le petit saut du salto du début (studs) : l'élan pour retomber sur la masse (0 = pas de saut)
+	HopAt = 0.08,                  -- moment du saut dans l'animation (secondes, repère « Hop »)
+	Keys = { Enum.KeyCode.Q, Enum.KeyCode.ButtonX },   -- en plus du clic / tap / gâchette (outil activé)
+	MobileButton = true,           -- bouton « BOUNCE » à l'écran sur mobile
+	FovKick = 7,                   -- coup de FOV au saut (0 = rien)
+	Shake = 0.45,                  -- secousse caméra à l'impact (0 = rien)
+	-- 🛡️ rebond refusé si le joueur a un de ces attributs à true (ex. { "InPVP", "InArena" })
+	BlockedAttributes = {},
+	-- 🛡️ fenêtre pendant laquelle ton anti-cheat doit ignorer la vitesse (attribut joueur « HammerBounceUntil »)
+	AntiCheatGrace = 1.6,
+}
+
+-- ════════════════════════════════════════════════════════════════
+-- 🎬 ANIMATIONS (vides = en Studio on utilise les KeyframeSequences de l'installeur)
+--    ReplicatedStorage ▸ NpcAnimations ▸ ShockwaveHammer : clic droit ▸ Save to Roblox, colle les IDs ici
+-- ════════════════════════════════════════════════════════════════
+C.Animations = {
+	Idle = "",          -- Hammer_Idle    (garde à deux mains, boucle)
+	Run = "",           -- Hammer_Run     (course, le marteau traîne à droite, boucle)
+	Air = "",           -- Hammer_Air     (en l'air, boucle)
+	Equip = "",         -- Hammer_Equip   (sortie du marteau)
+	Bounce = "",        -- Hammer_Bounce  (tour + slam + salto)
+}
+C.RunSpeedRef = 16      -- vitesse (studs/s) pour laquelle l'animation de course est faite
+
+-- ════════════════════════════════════════════════════════════════
+-- 🔊 SONS : un réglage par mouvement qui fait du bruit. Colle l'ID de ton son dans Id (ex. "rbxassetid://123" ou 123).
+--    Id vide = son intégré de Roblox s'il y en a un (Equip, Swing, Slam, Ready), sinon silence.
+--    Les sons des animations partent pile au bon moment (repères posés dans les animations du marteau).
+-- ════════════════════════════════════════════════════════════════
+C.Sounds = {
+	-- 🧍 SORTIE DU MARTEAU (animation Equip)
+	Equip      = { Id = "", Volume = 0.55 },   -- le marteau sort du dos (début)
+	EquipSwing = { Id = "", Volume = 0.4 },    -- le marteau passe par-dessus l'épaule (souffle)
+	EquipThud  = { Id = "", Volume = 0.5 },    -- la masse se pose lourdement au sol
+
+	-- 🏃 COURSE (animation Run)
+	Footstep   = { Id = "", Volume = 0.25 },   -- chaque pas (2 par cycle)
+	DragLoop   = { Id = "", Volume = 0.3 },    -- la masse qui racle le sol (son en BOUCLE, joué tant que tu cours)
+
+	-- 🪂 ATTERRISSAGE (marteau en main, après un saut ou un rebond)
+	Land       = { Id = "", Volume = 0.45 },
+
+	-- 💥 REBOND (animation Bounce, dans l'ordre)
+	Swing      = { Id = "", Volume = 0.5 },    -- 1) le marteau part devant (élan)
+	Flip       = { Id = "", Volume = 0.45 },   -- 2) le salto avant en tenant le marteau (gros souffle)
+	Slam       = { Id = "", Volume = 0.8 },    -- 3) on atterrit les pieds SUR la masse : onde de choc
+	Kick       = { Id = "", Volume = 0.45 },   -- 4) la propulsion (on monte sur le marteau)
+	Whoosh     = { Id = "", Volume = 0.45 },   -- 5) le marteau quitte nos pieds et revient sur le côté droit
+	Catch      = { Id = "", Volume = 0.35 },   -- 6) les mains se resserrent sur le manche à la fin
+
+	-- ⏱️ divers
+	Ready      = { Id = "", Volume = 0.2 },    -- rebond rechargé
+}
+-- repère de l'animation → nom du son ci-dessus (tu peux changer le son utilisé pour un repère)
+C.MarkerSounds = {
+	Equip = { EquipSwing = "EquipSwing", EquipThud = "EquipThud" },
+	Run = { Footstep = "Footstep" },
+	Bounce = { Flip = "Flip", Kick = "Kick", Whoosh = "Whoosh", Catch = "Catch" },
+}
+C.SoundsForOthers = true          -- les autres joueurs entendent l'impact de ton rebond (plus doux)
+
+-- ════════════════════════════════════════════════════════════════
+-- ✨ TEXTURES VFX : par défaut on reprend celles de la faux (SCYTHE_CONFIG ▸ Textures).
+--    Mets un ID ici pour en changer une seule.
+-- ════════════════════════════════════════════════════════════════
+C.Textures = {
+	Glow = "", Spark = "", Star = "", Ring = "", Smoke4x4 = "", Slash = "", Shard = "",
+	Snow = "",            -- flocon (vide = étoile de la faux)
+}
+
+-- 🎨 couleurs (Normal = Noël rouge + or + vert, un peu de neige ; Gold = or comme la faux dorée)
+C.Colors = {
+	Normal = {
+		Red = Color3.fromRGB(235, 45, 55),
+		Gold = Color3.fromRGB(255, 205, 90),
+		Green = Color3.fromRGB(60, 210, 110),
+		Snow = Color3.fromRGB(240, 248, 255),
+		Core = Color3.fromRGB(255, 246, 230),
+		Number = Color3.fromRGB(255, 246, 230),
+		NumberGlow = Color3.fromRGB(235, 45, 55),
+	},
+	Gold = {
+		Red = Color3.fromRGB(255, 180, 60),
+		Gold = Color3.fromRGB(255, 215, 110),
+		Green = Color3.fromRGB(255, 240, 170),
+		Snow = Color3.fromRGB(255, 250, 225),
+		Core = Color3.fromRGB(255, 252, 235),
+		Number = Color3.fromRGB(255, 248, 225),
+		NumberGlow = Color3.fromRGB(255, 180, 60),
+	},
+}
+
+-- ✨ Effets — true / false
+C.Effects = {
+	HeadTrails = true,            -- petites traînées sur la masse (comme la faux) pendant le tour et le slam
+	GroundSplash = true,          -- grosse éclaboussure au sol au rebond (onde + éclats + neige)
+	SnowFlakes = true,            -- un peu de neige dans l'éclaboussure (marteau normal)
+	GoldStars = true,             -- étoiles qui scintillent sur le marteau doré
+	MedalSwing = true,            -- médaillon numéroté en vrai pendule (comme la faux)
+	MedalSwingSpeed = 0.8,
+	MedalFriction = 0.09,
+	MedalScale = 1.4,             -- taille du médaillon par rapport à celui de la faux
+}
+C.Glow = { Head = 2, NumberBrightness = 2.2 }
+
+-- 📱 Appareils modestes (mobile) : moins de particules
+C.LowEnd = { ParticleScale = 0.5 }
+C.OthersFXDistance = 120          -- studs : effets des autres joueurs visibles en dessous
+
+-- 🧪 Studio : chaque Play repart de zéro (compteur de numéros séparé, le vrai DataStore n'est jamais touché)
+C.StudioFreshStart = true
+C.Debug = true
+
+return C]=] },
+		{ parent = { "ReplicatedStorage" }, name = "HammerFX", class = "ModuleScript",
+			source = [=[
+--[[
+	✨ HammerFX — effets du Shockwave Hammer (LOCAL : chaque joueur les crée chez lui, rien n'est répliqué)
+	📍 ReplicatedStorage ▸ HammerFX   (ModuleScript, placé par l'installeur ShockwaveHammer174)
+
+	  • TRAÎNÉES sur la masse (comme la faux) pendant la sortie, le tour et le slam
+	  • ÉCLABOUSSURE au sol au rebond : onde, éclats rouge + or + vert, étincelles, poussière, un peu de neige
+	    (marteau DORÉ : tout en or, comme la faux dorée)
+	  • MÉDAILLON numéroté en vrai pendule (même simulation que la faux)
+	  • étoiles qui scintillent sur le marteau doré
+	Textures : celles de la faux (SCYTHE_CONFIG ▸ Textures) sauf si HAMMER_CONFIG ▸ Textures en donne une autre.
+	Aucune boucle permanente : la mise à jour par image ne tourne QUE quand au moins un marteau est en main.
+--]]
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService        = game:GetService("RunService")
+local UserInputService  = game:GetService("UserInputService")
+local Debris            = game:GetService("Debris")
+
+local Config = require(ReplicatedStorage:WaitForChild("HAMMER_CONFIG"))
+local FX = {}
+
+local LOW = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local PSCALE = LOW and ((Config.LowEnd or {}).ParticleScale or 0.5) or 1
+local E = Config.Effects or {}
+local G = Config.Glow or {}
+local function opt(name) return E[name] ~= false end
+local function num(t, k, d) local v = t and t[k] ; return type(v) == "number" and v or d end
+
+-- textures de la faux (déjà uploadées) : on les reprend
+local SCY = {}
+pcall(function()
+	local f = ReplicatedStorage:FindFirstChild("JackScythe")
+	local m = f and f:FindFirstChild("SCYTHE_CONFIG")
+	if m then SCY = (require(m).Textures or {}) end
+end)
+local BUILTIN = {
+	Glow = "rbxasset://textures/particles/forcefield_glow_main.dds",
+	Spark = "rbxasset://textures/particles/sparkles_main.dds",
+	Star = "rbxasset://textures/particles/sparkles_main.dds",
+	Ring = "rbxasset://textures/particles/explosion01_shockwave_main.dds",
+	Smoke4x4 = "rbxasset://textures/particles/smoke_main.dds",
+	Slash = "rbxasset://textures/particles/forcefield_glow_main.dds",
+	Shard = "rbxasset://textures/particles/sparkles_main.dds",
+}
+local function idOf(v)
+	if type(v) == "number" then v = tostring(v) end
+	if type(v) == "string" and v ~= "" then return v:find("rbx") and v or ("rbxassetid://" .. v) end
+	return nil
+end
+local function custom(name) return idOf((Config.Textures or {})[name]) or idOf(SCY[name]) end
+local function TEX(name)
+	if name == "Snow" then return custom("Snow") or TEX("Star") end
+	return custom(name) or BUILTIN[name] or ""
+end
+
+local function palette(gold)
+	local key = gold and "Gold" or "Normal"
+	return (Config.Colors and Config.Colors[key]) or {}
+end
+
+-- ── outils ──────────────────────────────────────────────────────
+local function new(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props or {}) do o[k] = v end
+	if parent then o.Parent = parent end
+	return o
+end
+local function setp(o, k, v) pcall(function() o[k] = v end) end
+local function seq(...)
+	local cs = { ... }
+	if #cs == 1 then return ColorSequence.new(cs[1]) end
+	local kp = {}
+	for i, c in ipairs(cs) do table.insert(kp, ColorSequenceKeypoint.new((i - 1) / (#cs - 1), c)) end
+	return ColorSequence.new(kp)
+end
+local function nseq(...)
+	local kp = {}
+	for _, p in ipairs({ ... }) do table.insert(kp, NumberSequenceKeypoint.new(p[1], p[2], p[3] or 0)) end
+	return NumberSequence.new(kp)
+end
+local function emit(e, n) e:Emit(math.max(1, math.floor(n * PSCALE + 0.5))) end
+
+local fxFolder
+local function folder()
+	if fxFolder and fxFolder.Parent then return fxFolder end
+	fxFolder = workspace:FindFirstChild("HammerFX_Local") or new("Folder", { Name = "HammerFX_Local" }, workspace)
+	return fxFolder
+end
+local function anchorAt(cf, life)
+	local p = new("Part", { Name = "FX_Anchor", Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false,
+		Transparency = 1, Size = Vector3.new(0.2, 0.2, 0.2), CFrame = cf, CastShadow = false }, folder())
+	Debris:AddItem(p, life or 3)
+	return p
+end
+
+local SOUND_DEF = { Equip = "rbxasset://sounds/unsheath.wav", Swing = "rbxasset://sounds/swordslash.wav",
+	Slam = "rbxasset://sounds/collide.wav", Ready = "rbxasset://sounds/electronicpingshort.wav" }
+local function sfx(name, parent, volMul)
+	local s = (Config.Sounds or {})[name] or {}
+	local id = idOf(s.Id) or SOUND_DEF[name]
+	if not id then return nil end
+	local snd = new("Sound", { Name = "FX_" .. name, SoundId = id, Volume = (s.Volume or 0.5) * (volMul or 1),
+		RollOffMaxDistance = 90 }, parent)
+	snd:Play()
+	Debris:AddItem(snd, 4)
+	return snd
+end
+FX.Sound = sfx
+
+-- [ShockwaveHammer174] son en boucle (la masse qui racle le sol en courant) : nil si aucun Id dans la config
+function FX.Loop(name, parent)
+	local s = (Config.Sounds or {})[name] or {}
+	local id = idOf(s.Id)
+	if not id or not parent then return nil end
+	return new("Sound", { Name = "FX_" .. name, SoundId = id, Volume = s.Volume or 0.3, Looped = true,
+		RollOffMaxDistance = 60 }, parent)
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🔩 moteur du médaillon : Transform posé à chaque image (après l'Animator, avant la physique)
+-- ════════════════════════════════════════════════════════════════
+local lastT = setmetatable({}, { __mode = "k" })
+local function driveMotor(m, T)
+	if not m or not m.Part1 then return end
+	lastT[m] = T
+	setp(m, "Transform", T)
+end
+
+local handles = {}     -- [tool] = h
+local stepConn, simConn
+
+local function stopLoopIfIdle()
+	if next(handles) == nil then
+		if stepConn then stepConn:Disconnect() ; stepConn = nil end
+		if simConn then simConn:Disconnect() ; simConn = nil end
+	end
+end
+
+local function startLoop()
+	if stepConn then return end
+	local okP, ev = pcall(function() return RunService.PreSimulation end)
+	if not okP or not ev then pcall(function() ev = RunService.Stepped end) end
+	simConn = ev and ev:Connect(function()
+		for m, T in pairs(lastT) do
+			if m.Parent and m.Part1 then setp(m, "Transform", T) end
+		end
+	end)
+	stepConn = RunService.RenderStepped:Connect(function(dt)
+		local now = os.clock()
+		dt = math.min(dt, 1 / 20)
+		for tool, h in pairs(handles) do
+			if not tool.Parent then FX.Detach(tool)
+			else
+				local ok, err = pcall(h.step, h, dt, now)
+				if not ok and Config.Debug then warn("[HammerFX]", err) end
+			end
+		end
+		stopLoopIfIdle()
+	end)
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🧷 POSE DES EFFETS SUR UN MARTEAU
+-- ════════════════════════════════════════════════════════════════
+function FX.Get(tool) return handles[tool] end
+
+function FX.Attach(tool, isLocal)
+	if handles[tool] then return handles[tool] end
+	local handle = tool:FindFirstChild("Handle")
+	if not handle then return nil end
+	local gold = tool:GetAttribute("Gold") == true
+	local P = palette(gold)
+	local made = {}
+	local function keep(o) table.insert(made, o) return o end
+	local h = { tool = tool, gold = gold, P = P, isLocal = isLocal, made = made, trailUntil = -99 }
+
+	-- 💡 lueur de la masse (fixe : la changer à chaque image ferait clignoter la texture)
+	local sa = handle:FindFirstChildOfClass("SurfaceAppearance")
+	if sa then pcall(function() sa.EmissiveStrength = math.max(0, num(G, "Head", 2)) end) end
+
+	-- 🏷️ numéro du médaillon
+	for _, d in ipairs(tool:GetDescendants()) do
+		if d:IsA("SurfaceGui") and d.Name == "PlaqueGui" then
+			setp(d, "LightInfluence", 0)
+			setp(d, "Brightness", num(G, "NumberBrightness", 2.2))
+			local n, s = d:FindFirstChild("Serial"), d:FindFirstChild("SerialShine")
+			if n and P.Number then n.TextColor3 = P.Number end
+			if s and P.NumberGlow then s.TextColor3 = P.NumberGlow end
+			for _, st in ipairs(s and s:GetChildren() or {}) do
+				if st:IsA("UIStroke") and P.NumberGlow then st.Color = P.NumberGlow end
+			end
+		end
+	end
+
+	-- 🌠 traînées de la masse (2 rubans aux 2 bouts de la masse + 1 au centre), allumées pendant les gestes
+	h.trails = {}
+	if opt("HeadTrails") then
+		local pairs_ = { { "TrailA1", "TrailA2" }, { "TrailB1", "TrailB2" } }
+		for i, pr in ipairs(pairs_) do
+			local a0, a1 = handle:FindFirstChild(pr[1]), handle:FindFirstChild(pr[2])
+			if a0 and a1 then
+				local col = gold and seq(P.Core, P.Gold, P.Red) or (i == 1 and seq(P.Core, P.Red, P.Gold) or seq(P.Core, P.Green, P.Gold))
+				local tr = keep(new("Trail", { Name = "FX_HeadTrail" .. i, Attachment0 = a0, Attachment1 = a1, Texture = TEX("Slash"),
+					Lifetime = 0.22, LightEmission = 0.9, LightInfluence = 0, FaceCamera = false, MinLength = 0.05,
+					Color = col, Transparency = nseq({ 0, 0.25 }, { 0.6, 0.7 }, { 1, 1 }), WidthScale = nseq({ 0, 1 }, { 1, 0.2 }),
+					Enabled = false }, handle))
+				setp(tr, "Brightness", gold and 3 or 2)
+				table.insert(h.trails, tr)
+			end
+		end
+	end
+
+	-- ⭐ étoiles qui scintillent sur le marteau doré
+	if gold and opt("GoldStars") then
+		local c = handle:FindFirstChild("HeadCenter")
+		if c then
+			h.stars = keep(new("ParticleEmitter", { Name = "FX_GoldStars", Texture = TEX("Star"), Rate = 5 * PSCALE,
+				Lifetime = NumberRange.new(0.5, 0.9), Speed = NumberRange.new(0), Size = nseq({ 0, 0 }, { 0.5, 0.45 }, { 1, 0 }),
+				Color = seq(P.Core, P.Gold), LightEmission = 1, LightInfluence = 0, Rotation = NumberRange.new(0, 360),
+				RotSpeed = NumberRange.new(-60, 60), Shape = Enum.ParticleEmitterShape.Box,
+				ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume, ZOffset = 0.5 }, c))
+			setp(h.stars, "Brightness", 2.5)
+		end
+	end
+
+	-- 🏅 pendule du médaillon (verlet à pas fixe : vraie gravité + inertie du marteau, comme la faux)
+	h.medalMotor = handle:FindFirstChild("Motor_Medal")
+	local pend = { on = h.medalMotor ~= nil and opt("MedalSwing") }
+
+	function h:step(dt, now)
+		local on = now < self.trailUntil
+		if self._trailOn ~= on then
+			self._trailOn = on
+			for _, tr in ipairs(self.trails) do tr.Enabled = on end
+		end
+		local m = self.medalMotor
+		if m and pend.on and m.Part0 then
+			local pivotCF = m.Part0.CFrame * m.C0
+			local piv = pivotCF.Position
+			local L = m:GetAttribute("Length") or 0.6
+			local H = 1 / 240
+			if not pend.p or (piv - pend.piv).Magnitude > 6 or dt <= 0 or dt > 0.5 then
+				local p0 = piv + Vector3.new(0, -L, 0)
+				pend.p, pend.pp, pend.piv, pend.ps, pend.pvLast, pend.acc = p0, p0, piv, piv, piv, 0
+				pend.spd, pend.still = 0, 1
+			end
+			local spd = math.max(0.05, num(E, "MedalSwingSpeed", 0.8))
+			local g = Vector3.new(0, -workspace.Gravity * 0.5 * spd * spd, 0)
+			local fric = math.max(0, num(E, "MedalFriction", 0.09)) * 40
+			local restC = math.max(fric, 2.2 * math.sqrt(-g.Y / L))
+			local spdK = 1 - math.exp(-H / 0.15)
+			local smoothK = 1 - math.exp(-H / 0.05)
+			local accP = dt < 0.1 and math.min(pend.acc, 0.1 - dt) or 0
+			pend.acc = accP + dt
+			local n = math.floor(pend.acc / H)
+			local from = pend.piv
+			pend.acc -= n * H
+			for k = 1, n do
+				local raw = from:Lerp(piv, (k * H - accP) / dt)
+				pend.ps = pend.ps + (raw - pend.ps) * smoothK
+				local pv = pend.ps
+				local pvVel = pv - pend.pvLast
+				pend.spd += (pvVel.Magnitude / H - pend.spd) * spdK
+				pend.still = pend.spd < 1.5 and pend.still + H or 0
+				local calm = math.clamp((pend.still - 0.4) / 0.5, 0, 1)
+				local keepK = math.exp(-(fric + (restC - fric) * calm * calm * (3 - 2 * calm)) * H)
+				local vel = pvVel + ((pend.p - pend.pp) - pvVel) * keepK
+				local d = pivotCF:VectorToObjectSpace(pend.p + vel + g * H * H - pv)
+				d = d.Magnitude > 1e-6 and d.Unit or Vector3.new(0, -1, 0)
+				if d.X < 0.02 then d = Vector3.new(0.02, d.Y, d.Z).Unit end      -- jamais à travers le manche
+				if d.Y > 0.57 then                                                 -- jamais par-dessus l'anneau
+					local hz = Vector3.new(d.X, 0, d.Z)
+					hz = hz.Magnitude > 1e-6 and hz.Unit or Vector3.new(1, 0, 0)
+					d = hz * 0.8216 + Vector3.new(0, 0.57, 0)
+				end
+				pend.pp, pend.p, pend.pvLast = pend.p, pv + pivotCF:VectorToWorldSpace(d) * L, pv
+			end
+			pend.piv = piv
+			local dl = pivotCF:VectorToObjectSpace(pend.p - pend.pvLast)
+			dl = dl.Magnitude > 1e-6 and dl.Unit or Vector3.new(0, -1, 0)
+			if dl.X < 0.02 then dl = Vector3.new(0.02, dl.Y, dl.Z).Unit end
+			local down = Vector3.new(0, -1, 0)
+			local ax = down:Cross(dl)
+			local ang = math.acos(math.clamp(down:Dot(dl), -1, 1))
+			driveMotor(m, ax.Magnitude > 1e-4 and CFrame.fromAxisAngle(ax.Unit, ang) or CFrame.new())
+		end
+	end
+
+	handles[tool] = h
+	startLoop()
+	return h
+end
+
+function FX.Detach(tool)
+	local h = handles[tool]
+	if not h then return end
+	handles[tool] = nil
+	for _, o in ipairs(h.made) do pcall(function() o:Destroy() end) end
+	if h.medalMotor then lastT[h.medalMotor] = nil ; pcall(function() h.medalMotor.Transform = CFrame.new() end) end
+	stopLoopIfIdle()
+end
+
+-- traînées allumées pendant « sec » secondes
+function FX.Trails(tool, sec)
+	local h = handles[tool]
+	if h then h.trailUntil = math.max(h.trailUntil, os.clock() + (sec or 0.8)) end
+end
+
+function FX.Equip(tool, isLocal)
+	FX.Trails(tool, 0.6)
+	local handle = tool:FindFirstChild("Handle")
+	if handle and isLocal then sfx("Equip", handle) end
+end
+
+function FX.Swing(tool, isLocal)
+	FX.Trails(tool, 1.05)
+	local handle = tool:FindFirstChild("Handle")
+	if handle then sfx("Swing", handle, isLocal and 1 or 0.6) end
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 💥 ÉCLABOUSSURE AU SOL (pos = point d'impact, up = normale du sol)
+-- ════════════════════════════════════════════════════════════════
+function FX.Splash(tool, pos, up, isLocal)
+	if not opt("GroundSplash") then return end
+	local gold = tool and tool:GetAttribute("Gold") == true
+	local P = palette(gold)
+	up = (typeof(up) == "Vector3" and up.Magnitude > 0.1) and up.Unit or Vector3.new(0, 1, 0)
+	local rx = math.abs(up.Y) < 0.95 and up:Cross(Vector3.yAxis).Unit or Vector3.xAxis
+	local cf = CFrame.fromMatrix(pos + up * 0.15, rx, up)
+	local a = anchorAt(cf, 3.2)
+	local at = new("Attachment", { Name = "FX_At" }, a)
+	local list = {}
+	local function pe(props)
+		local e = new("ParticleEmitter", props, at)
+		e.Enabled = false
+		e.LightInfluence = props.LightInfluence or 0
+		table.insert(list, e)
+		return e
+	end
+	-- 1) onde au sol (anneau qui s'élargit, à plat)
+	local ring = pe({ Texture = TEX("Ring"), Lifetime = NumberRange.new(0.45), Speed = NumberRange.new(0.01),
+		Size = nseq({ 0, 1 }, { 1, 26 }), Transparency = nseq({ 0, 0.1 }, { 0.7, 0.6 }, { 1, 1 }),
+		Color = gold and seq(P.Core, P.Gold) or seq(P.Core, P.Red), LightEmission = 1,
+		Orientation = Enum.ParticleOrientation.VelocityPerpendicular, EmissionDirection = Enum.NormalId.Top })
+	setp(ring, "Brightness", 2.5)
+	local ring2 = pe({ Texture = TEX("Ring"), Lifetime = NumberRange.new(0.6), Speed = NumberRange.new(0.01),
+		Size = nseq({ 0, 0.5 }, { 1, 18 }), Transparency = nseq({ 0, 0.3 }, { 1, 1 }),
+		Color = gold and seq(P.Gold) or seq(P.Green), LightEmission = 1,
+		Orientation = Enum.ParticleOrientation.VelocityPerpendicular, EmissionDirection = Enum.NormalId.Top })
+	-- 2) éclats colorés projetés (rouge + or + vert ; doré = or)
+	local shardCols = gold and { P.Gold, P.Core, P.Red } or { P.Red, P.Gold, P.Green }
+	local shards = {}
+	for _, c in ipairs(shardCols) do
+		table.insert(shards, pe({ Texture = TEX("Shard"), Lifetime = NumberRange.new(0.5, 0.9), Speed = NumberRange.new(28, 46),
+			SpreadAngle = Vector2.new(70, 70), Acceleration = Vector3.new(0, -workspace.Gravity * 0.35, 0), Drag = 2.5,
+			Size = nseq({ 0, 0.9 }, { 1, 0 }), Color = seq(c), LightEmission = 0.8, Rotation = NumberRange.new(0, 360),
+			RotSpeed = NumberRange.new(-300, 300), EmissionDirection = Enum.NormalId.Top }))
+	end
+	-- 3) étincelles + flash
+	local sparks = pe({ Texture = TEX("Spark"), Lifetime = NumberRange.new(0.25, 0.5), Speed = NumberRange.new(30, 60),
+		SpreadAngle = Vector2.new(85, 85), Drag = 4, Size = nseq({ 0, 0.6 }, { 1, 0 }),
+		Color = seq(P.Core, P.Gold), LightEmission = 1, EmissionDirection = Enum.NormalId.Top })
+	local flash = pe({ Texture = TEX("Glow"), Lifetime = NumberRange.new(0.18), Speed = NumberRange.new(0),
+		Size = nseq({ 0, 6 }, { 1, 13 }), Transparency = nseq({ 0, 0.2 }, { 1, 1 }), Color = seq(P.Core, gold and P.Gold or P.Red),
+		LightEmission = 1 })
+	setp(flash, "Brightness", 3)
+	-- 4) poussière / neige soulevée (anneau de fumée qui roule au sol)
+	local smoke = pe({ Texture = TEX("Smoke4x4"), Lifetime = NumberRange.new(0.7, 1.1), Speed = NumberRange.new(14, 22),
+		SpreadAngle = Vector2.new(88, 88), Drag = 3.5, Size = nseq({ 0, 2.2 }, { 1, 5 }),
+		Transparency = nseq({ 0, 0.35 }, { 1, 1 }), Color = gold and seq(P.Gold, P.Core) or seq(P.Snow, Color3.fromRGB(200, 215, 230)),
+		Rotation = NumberRange.new(0, 360), RotSpeed = NumberRange.new(-40, 40), EmissionDirection = Enum.NormalId.Top })
+	if custom("Smoke4x4") then
+		setp(smoke, "FlipbookLayout", Enum.ParticleFlipbookLayout.Grid4x4)
+		setp(smoke, "FlipbookMode", Enum.ParticleFlipbookMode.OneShot)
+	end
+	-- 5) un peu de neige (marteau normal) — flocons qui retombent doucement
+	local snow
+	if not gold and opt("SnowFlakes") then
+		snow = pe({ Texture = TEX("Snow"), Lifetime = NumberRange.new(1.0, 1.6), Speed = NumberRange.new(10, 20),
+			SpreadAngle = Vector2.new(60, 60), Acceleration = Vector3.new(0, -9, 0), Drag = 1.5,
+			Size = nseq({ 0, 0.35 }, { 1, 0.2 }), Transparency = nseq({ 0, 0 }, { 0.8, 0.2 }, { 1, 1 }), Color = seq(P.Snow),
+			LightEmission = 0.4, Rotation = NumberRange.new(0, 360), RotSpeed = NumberRange.new(-90, 90),
+			EmissionDirection = Enum.NormalId.Top })
+	end
+	-- étoiles dorées en plus (marteau doré, comme la faux)
+	local stars
+	if gold then
+		stars = pe({ Texture = TEX("Star"), Lifetime = NumberRange.new(0.6, 1.0), Speed = NumberRange.new(12, 24),
+			SpreadAngle = Vector2.new(75, 75), Drag = 2, Size = nseq({ 0, 0.8 }, { 1, 0 }), Color = seq(P.Core, P.Gold),
+			LightEmission = 1, Rotation = NumberRange.new(0, 360), RotSpeed = NumberRange.new(-120, 120),
+			EmissionDirection = Enum.NormalId.Top })
+		setp(stars, "Brightness", 2.5)
+	end
+	-- lumière brève
+	local light = new("PointLight", { Color = gold and P.Gold or P.Red, Brightness = 4, Range = 16, Shadows = false }, at)
+	task.delay(0.25, function() if light.Parent then light:Destroy() end end)
+
+	emit(ring, 1) ; emit(ring2, 1) ; emit(flash, 1)
+	for _, s in ipairs(shards) do emit(s, 9) end
+	emit(sparks, 22) ; emit(smoke, 14)
+	if snow then emit(snow, 18) end
+	if stars then emit(stars, 14) end
+	sfx("Slam", a, isLocal and 1 or 0.6)
+end
+
+return FX]=] },
+		{ parent = { "ServerScriptService" }, name = "ShockwaveHammer_Server", class = "Script",
+			source = [=[
+--[[
+	🔨 ShockwaveHammer_Server — numéros de série, livraison du marteau, validation du rebond
+	📍 ServerScriptService ▸ ShockwaveHammer_Server   (Script, placé par l'installeur ShockwaveHammer174)
+	   Tourne même quand l'event de Noël est fini : les propriétaires gardent leur marteau.
+	   ChristmasEvent_Server (palier t10 acheté) appelle _G.ShockwaveHammer.Give(player).
+
+	🔒 RÈGLES (même principe que la faux de Jack)
+	  • Le numéro est réservé ATOMIQUEMENT (UpdateAsync sur un compteur), puis écrit UNE fois pour le joueur.
+	    Un joueur qui a déjà un numéro le garde à vie : jamais deux numéros, jamais deux marteaux.
+	  • Seul le serveur décide qui reçoit le marteau (palier t10 du pass vérifié par ChristmasEvent_Server).
+	  • Le client ne fait que DEMANDER un rebond : le serveur vérifie la recharge, le marteau en main, le joueur vivant,
+	    puis ouvre une courte fenêtre « HammerBounceUntil » pour l'anti-cheat de vitesse.
+	  • Lecture DataStore ratée → on réessaie ; jamais de marteau donné « à l'aveugle ».
+	  • Aucune boucle permanente : tout passe par des événements (apparition, sac vidé, sortie d'arène).
+--]]
+
+local Players           = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage     = game:GetService("ServerStorage")
+local DataStoreService  = game:GetService("DataStoreService")
+local RunService        = game:GetService("RunService")
+
+local S = {}
+
+-- [ShockwaveHammer174] réglages partagés serveur/client : ReplicatedStorage ▸ HAMMER_CONFIG
+local Config = require(ReplicatedStorage:WaitForChild("HAMMER_CONFIG"))
+local REMOTE_NAME = "ShockwaveHammerEvent"
+local B = Config.Bounce or {}
+
+-- 🛠️ DEVS : marteau DORÉ avec « DEV » à la place du numéro, donné dès la connexion (comme la faux).
+--    Aucun numéro réservé, rien d'écrit dans le DataStore. ⚠️ même liste que ton ADMIN PANEL.
+local ADMIN_IDS = { 3203521470, 11017023724, 8456613930, 8142402169, 10420404767 }
+local IS_DEV = {}
+for _, id in ipairs(ADMIN_IDS) do IS_DEV[id] = true end
+local DEV_REC = { serial = "DEV", gold = true, dev = true }
+
+local function log(...)
+	if Config.Debug then print("🔨 [Hammer]", ...) end
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 💾 STOCKAGE
+-- ════════════════════════════════════════════════════════════════
+local STORE
+pcall(function() STORE = DataStoreService:GetDataStore("ShockwaveHammer_v1") end)
+local memory = {}
+local useMemory = RunService:IsStudio() and Config.StudioFreshStart ~= false
+if useMemory then
+	warn("🧪 [Hammer] Studio : numéros de série en mémoire (compteur séparé, remis à zéro à chaque Play)")
+end
+
+local function get(key)
+	if useMemory then return true, memory[key] end
+	if not STORE then return false, "no datastore" end
+	return pcall(function() return STORE:GetAsync(key) end)
+end
+local function update(key, fn)
+	if useMemory then
+		local v = fn(memory[key])
+		if v ~= nil then memory[key] = v end
+		return true, memory[key]
+	end
+	if not STORE then return false, "no datastore" end
+	return pcall(function() return STORE:UpdateAsync(key, fn) end)
+end
+
+-- owners[uid] = { serial = n, gold = bool } | false (pas propriétaire) | nil (pas encore lu)
+local owners = {}
+local loading = {}
+local granting = {}
+
+local function validRecord(v)
+	return type(v) == "table" and type(v.serial) == "number" and v.serial >= 1 and v.serial == math.floor(v.serial)
+end
+
+function S.IsDev(uid) return IS_DEV[uid] == true end
+function S.IsGold(serial) return type(serial) == "number" and serial <= (Config.GoldCount or 0) end
+
+function S.Load(uid)
+	if owners[uid] ~= nil then return true end
+	if IS_DEV[uid] then owners[uid] = DEV_REC return true end
+	if loading[uid] then
+		while loading[uid] do task.wait(0.1) end
+		return owners[uid] ~= nil
+	end
+	loading[uid] = true
+	local ok, v
+	for attempt = 1, 5 do
+		ok, v = get("owner_" .. uid)
+		if ok then break end
+		warn(("⚠️ [Hammer] lecture %d/5 ratée pour %d : %s"):format(attempt, uid, tostring(v)))
+		task.wait(math.min(1.5 * attempt, 5) + math.random())
+	end
+	loading[uid] = nil
+	if not ok then return false end
+	owners[uid] = validRecord(v) and { serial = v.serial, gold = v.gold == true } or false
+	return true
+end
+
+function S.Owner(uid)
+	local o = owners[uid]
+	if o then return o.serial, o.gold end
+	return nil
+end
+
+-- nouveau numéro (compteur atomique) puis écrit pour ce joueur ; un numéro déjà écrit (autre serveur) est gardé
+local function allocate(player)
+	local uid = player.UserId
+	local n
+	local okC, errC = update("counter", function(old)
+		n = (tonumber(old) or 0) + 1
+		return n
+	end)
+	if okC and tonumber(errC) then n = tonumber(errC) end
+	if not okC or not n then
+		warn("❌ [Hammer] compteur indisponible : " .. tostring(errC))
+		return nil
+	end
+	local final
+	local okO, errO = update("owner_" .. uid, function(old)
+		if validRecord(old) then final = old return nil end
+		final = { serial = n, gold = S.IsGold(n), t = os.time() }
+		return final
+	end)
+	if not okO or not validRecord(final) then
+		warn("❌ [Hammer] écriture du propriétaire ratée (numéro " .. tostring(n) .. " perdu) : " .. tostring(errO))
+		return nil
+	end
+	return final
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🎁 LIVRAISON (sac + StarterGear : revient à chaque réapparition et à chaque connexion)
+-- ════════════════════════════════════════════════════════════════
+local TOOLS = ServerStorage:WaitForChild("ShockwaveHammer", 30)
+
+local function isHammer(t) return t and t:IsA("Tool") and t:GetAttribute("ShockwaveHammer") == true end
+S.IsHammer = isHammer
+
+local function inArena(player)
+	if player:GetAttribute("InArena") == true then return true end
+	local pa = _G.PlayersInArena
+	return type(pa) == "table" and pa[player.UserId] ~= nil and pa[player.UserId] ~= false
+end
+local KEEP_IN_PVP = Config.KeepInPvP ~= false   -- le marteau reste aussi en PvP (KeepInPvP = false pour l'enlever)
+
+local function collect(container, out)
+	if container then
+		for _, c in ipairs(container:GetChildren()) do if isHammer(c) then table.insert(out, c) end end
+	end
+	return out
+end
+
+local function makeTool(rec)
+	local tpl = TOOLS and TOOLS:FindFirstChild(rec.gold and "Hammer_Gold" or "Hammer_Normal")
+	if not tpl then warn("❌ [Hammer] modèle introuvable dans ServerStorage ▸ ShockwaveHammer (lance l'installeur)") return nil end
+	local tool = tpl:Clone()
+	local label = rec.dev and "DEV" or string.format(Config.SerialFormat or "#%d", rec.serial)
+	tool.Name = (Config.ToolName or "Shockwave Hammer") .. " " .. label
+	tool.ToolTip = Config.ToolTip or ""
+	tool.CanBeDropped = false
+	if type(Config.Icon) == "string" and Config.Icon ~= "" then
+		tool.TextureId = Config.Icon:find("rbxassetid://") and Config.Icon or ("rbxassetid://" .. Config.Icon)
+	end
+	-- le marteau ne touche jamais le décor ni les joueurs (sa grosse masse contre un mur ferait rebondir le joueur)
+	for _, p in ipairs(tool:GetDescendants()) do
+		if p:IsA("BasePart") then p.CanCollide = false ; p.CanTouch = false ; p.Massless = true end
+	end
+	tool:SetAttribute("ShockwaveHammer", true)
+	tool:SetAttribute("Serial", rec.serial)
+	tool:SetAttribute("Gold", rec.gold == true)
+	for _, d in ipairs(tool:GetDescendants()) do
+		if d:IsA("TextLabel") and (d.Name == "Serial" or d.Name == "SerialShine") then d.Text = label end
+	end
+	return tool
+end
+
+-- 🛑 anti-boucle : si un AUTRE script retire le marteau sans arrêt, on ne le recrée pas en boucle
+local regive = {}
+local function regiveAllowed(player)
+	local uid = player.UserId
+	local t = os.clock()
+	local r = regive[uid]
+	if not r or t - r.t0 > 60 then r = { n = 0, t0 = t, warned = r and r.warned } regive[uid] = r end
+	if r.pauseUntil and t < r.pauseUntil then return false end
+	r.n += 1
+	if r.n > 4 then
+		r.pauseUntil = t + 30
+		if not r.warned then
+			r.warned = true
+			warn(("⚠️ [Hammer] le marteau de %s disparaît sans arrêt (un autre script le retire ?) : pause 30 s"):format(player.Name))
+		end
+		return false
+	end
+	return true
+end
+
+local spawnedAt = {}
+local ensureQueued = {}
+
+-- exactement UN marteau dans StarterGear et UN dans le sac / en main (les doubles sont retirés)
+function S.Ensure(player)
+	if Config.Enabled == false or not player.Parent then return end
+	local uid = player.UserId
+	local rec = owners[uid]
+	if not rec or (inArena(player) and not KEEP_IN_PVP) then return end
+	local gear = player:FindFirstChild("StarterGear")
+	if gear then
+		local g = collect(gear, {})
+		if #g == 0 then
+			if regiveAllowed(player) then local t = makeTool(rec) if t then t.Parent = gear end end
+		else
+			for i = 2, #g do g[i]:Destroy() end
+		end
+	end
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local bp = player:FindFirstChildOfClass("Backpack")
+	if not (hum and hum.Health > 0 and bp) then return end
+	if os.clock() - (spawnedAt[uid] or 0) < 2 then return end      -- laisse Roblox recopier StarterGear d'abord
+	local held = collect(bp, collect(char, {}))
+	if #held == 0 then
+		if not regiveAllowed(player) then return end
+		local t = makeTool(rec)
+		if t then t.Parent = bp ; log("🔁 marteau rendu à " .. player.Name) end
+	else
+		for i = 2, #held do held[i]:Destroy() end
+	end
+end
+
+-- vérification planifiée UNE fois (regroupe les événements proches : aucune boucle)
+local function queueEnsure(player, delay)
+	local uid = player.UserId
+	if ensureQueued[uid] then return end
+	ensureQueued[uid] = true
+	task.delay(delay or 2.2, function()
+		ensureQueued[uid] = nil
+		if player.Parent then
+			local ok, err = pcall(S.Ensure, player)
+			if not ok then warn("⚠️ [Hammer] vérification du marteau : " .. tostring(err)) end
+		end
+	end)
+end
+S.QueueEnsure = queueEnsure
+
+function S.Deliver(player)
+	if Config.Enabled == false then return false end
+	if not owners[player.UserId] then return false end
+	queueEnsure(player, 0.1)
+	return true
+end
+
+-- 🎁 DONNER (appelé par ChristmasEvent_Server quand le palier t10 est acheté, et à chaque réapparition)
+--    idempotent : rappeler Give ne donne jamais un 2e numéro ni un 2e marteau. Renvoie true si le marteau est (ou sera) là.
+function S.Give(player)
+	if Config.Enabled == false then return false end
+	local uid = player.UserId
+	while granting[uid] do task.wait(0.1) end
+	if not S.Load(uid) then return false end
+	if owners[uid] then S.Deliver(player) return true end
+	granting[uid] = true
+	local rec = allocate(player)
+	granting[uid] = nil
+	if not rec then return false end
+	owners[uid] = { serial = rec.serial, gold = rec.gold == true }
+	log(("🏅 %s reçoit le marteau %s (%s)"):format(player.Name, string.format(Config.SerialFormat or "#%d", rec.serial),
+		rec.gold and "DORÉ" or "normal"))
+	S.Deliver(player)
+	return true
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🦴 TENUE : Motor6D « HammerGrip » (Torso → Handle) pour que les animations bougent le marteau
+-- ════════════════════════════════════════════════════════════════
+local function hookCharacter(player, char)
+	char.ChildAdded:Connect(function(tool)
+		if not isHammer(tool) then return end
+		for _, other in ipairs(char:GetChildren()) do         -- jamais 2 marteaux en main
+			if other ~= tool and isHammer(other) then
+				local bp = player:FindFirstChildOfClass("Backpack")
+				if bp then other.Parent = bp else other:Destroy() end
+			end
+		end
+		local torso = char:FindFirstChild("Torso")
+		local handle = tool:FindFirstChild("Handle")
+		if not torso or not handle then return end
+		local arm = char:FindFirstChild("Right Arm")
+		local t0 = os.clock()
+		while os.clock() - t0 < 1 and tool.Parent == char do
+			local rg = arm and arm:FindFirstChild("RightGrip")
+			if rg then rg:Destroy() break end
+			task.wait()
+		end
+		if tool.Parent ~= char then return end
+		local old = torso:FindFirstChild("HammerGrip")
+		if old then old:Destroy() end
+		local m = Instance.new("Motor6D")
+		m.Name = "HammerGrip"
+		m.C0 = CFrame.new()
+		m.C1 = tool:GetAttribute("GripC1") or CFrame.new()
+		m.Part0 = torso
+		m.Part1 = handle
+		m.Parent = torso
+	end)
+	char.ChildRemoved:Connect(function(tool)
+		if not isHammer(tool) then return end
+		local torso = char:FindFirstChild("Torso")
+		local m = torso and torso:FindFirstChild("HammerGrip")
+		if m and (m.Part1 == nil or not m.Part1:IsDescendantOf(char)) then m:Destroy() end
+		-- le marteau a quitté le joueur (pas juste rangé dans le sac) → on vérifie dans un instant
+		task.defer(function()
+			local bp = player:FindFirstChildOfClass("Backpack")
+			if tool.Parent ~= bp and tool.Parent ~= char then queueEnsure(player) end
+		end)
+	end)
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 💥 REBOND (validation serveur)
+-- ════════════════════════════════════════════════════════════════
+local lastBounce = {}
+
+local function equipped(player)
+	local c = player.Character
+	if not c then return nil end
+	for _, t in ipairs(c:GetChildren()) do if isHammer(t) then return t end end
+	return nil
+end
+
+function S.CanBounce(player)
+	if Config.Enabled == false then return false, "off" end
+	local uid = player.UserId
+	if not owners[uid] then return false, "not_owner" end
+	local c = player.Character
+	local h = c and c:FindFirstChildOfClass("Humanoid")
+	if not h or h.Health <= 0 then return false, "dead" end
+	if not equipped(player) then return false, "not_equipped" end
+	for _, a in ipairs(B.BlockedAttributes or {}) do
+		if player:GetAttribute(a) == true or (c and c:GetAttribute(a) == true) then return false, "blocked_" .. a end
+	end
+	-- petite tolérance réseau (le client compte la recharge de son côté)
+	if lastBounce[uid] and os.clock() - lastBounce[uid] < (B.Cooldown or 3) * 0.85 - 0.1 then return false, "cooldown" end
+	return true
+end
+
+function S.Bounce(player)
+	local ok, why = S.CanBounce(player)
+	if not ok then
+		log("⛔ rebond refusé pour " .. player.Name .. " : " .. tostring(why))
+		if _G.AntiExploit and _G.AntiExploit.NoteBlockedClaim and why == "cooldown" then
+			pcall(function() _G.AntiExploit.NoteBlockedClaim(player, "Hammer_" .. why) end)
+		end
+		return false, why
+	end
+	lastBounce[player.UserId] = os.clock()
+	local untilT = workspace:GetServerTimeNow() + (B.SlamDelay or 0.5) + (B.AntiCheatGrace or 1.6)
+	player:SetAttribute("HammerBounceUntil", untilT)
+	return true
+end
+
+-- pour ton anti-cheat de vitesse :  if _G.ShockwaveHammerIsBouncing and _G.ShockwaveHammerIsBouncing(player) then (ignorer) end
+function S.IsBouncing(player)
+	local u = player:GetAttribute("HammerBounceUntil")
+	return type(u) == "number" and workspace:GetServerTimeNow() < u
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🚀 DÉMARRAGE (appelé une fois par HammerServer)
+-- ════════════════════════════════════════════════════════════════
+local started = false
+
+function S.Start()
+	if started then return end
+	started = true
+	_G.ShockwaveHammer = { Give = S.Give, Owner = S.Owner, IsBouncing = S.IsBouncing }
+	_G.ShockwaveHammerIsBouncing = S.IsBouncing
+	local remote = ReplicatedStorage:FindFirstChild(REMOTE_NAME)
+	if not remote then
+		remote = Instance.new("RemoteEvent")
+		remote.Name = REMOTE_NAME
+		remote.Parent = ReplicatedStorage
+	end
+	local bucket = {}
+	remote.OnServerEvent:Connect(function(player, action, arg)
+		if type(action) ~= "string" then return end
+		local uid = player.UserId
+		local now = os.clock()
+		local b = bucket[uid] or { n = 4, t = now }
+		b.n = math.min(4, b.n + (now - b.t) * 1.5) ; b.t = now ; bucket[uid] = b
+		if b.n < 1 then return end
+		b.n -= 1
+		if action == "Bounce" then
+			local dir = typeof(arg) == "Vector3" and arg or Vector3.zero
+			if dir.Magnitude ~= dir.Magnitude or dir.Magnitude > 2 then dir = Vector3.zero end
+			dir = Vector3.new(dir.X, 0, dir.Z)
+			if S.Bounce(player) then
+				-- les autres joueurs jouent les effets chez eux (rien de physique ni d'effet répliqué par le serveur)
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p ~= player then remote:FireClient(p, "FX", player, dir.Magnitude > 0.1 and dir.Unit or nil) end
+				end
+			else
+				remote:FireClient(player, "Refused")
+			end
+		end
+	end)
+
+	local function onPlayer(player)
+		local uid = player.UserId
+		spawnedAt[uid] = os.clock()
+		player.CharacterAdded:Connect(function(char)
+			spawnedAt[uid] = os.clock()
+			hookCharacter(player, char)
+			queueEnsure(player, 2.5)
+		end)
+		if player.Character then hookCharacter(player, player.Character) end
+		-- sortie du PvP : le marteau revient (l'arène a vidé le sac)
+		player:GetAttributeChangedSignal("InArena"):Connect(function()
+			if player:GetAttribute("InArena") ~= true then queueEnsure(player, 1) end
+		end)
+		-- sac vidé par un autre script (arène, reset d'inventaire…) → vérification dans un instant
+		local function watchBackpack(bp)
+			bp.ChildRemoved:Connect(function(t)
+				if isHammer(t) then
+					task.defer(function()
+						local c = player.Character
+						if not (c and t.Parent == c) then queueEnsure(player) end
+					end)
+				end
+			end)
+		end
+		local bp0 = player:FindFirstChildOfClass("Backpack")
+		if bp0 then watchBackpack(bp0) end
+		player.ChildAdded:Connect(function(c) if c:IsA("Backpack") then watchBackpack(c) end end)
+		task.spawn(function()
+			local backoff = 3
+			while player.Parent and not S.Load(uid) do
+				task.wait(backoff)
+				backoff = math.min(backoff * 2, 30)
+			end
+			if player.Parent and owners[uid] then S.Deliver(player) end
+		end)
+	end
+	Players.PlayerAdded:Connect(onPlayer)
+	for _, p in ipairs(Players:GetPlayers()) do task.spawn(onPlayer, p) end
+	Players.PlayerRemoving:Connect(function(p)
+		local uid = p.UserId
+		owners[uid], lastBounce[uid], bucket[uid], spawnedAt[uid], regive[uid], ensureQueued[uid] = nil, nil, nil, nil, nil, nil
+	end)
+
+	-- 🧪 Studio seulement (Command Bar en vue « Server ») :
+	--    _G.HammerGive("TonPseudo")     → le prochain numéro       _G.HammerGive("TonPseudo", 1) → forcer le n° 1 (doré)
+	--    _G.HammerReset("TonPseudo")    → retire le marteau et le numéro (mémoire Studio)
+	if RunService:IsStudio() then
+		local function find(name)
+			for _, p in ipairs(Players:GetPlayers()) do
+				if not name or p.Name == name or p.DisplayName == name then return p end
+			end
+		end
+		local function wipe(p)
+			for _, c in ipairs({ p:FindFirstChild("StarterGear"), p:FindFirstChildOfClass("Backpack"), p.Character }) do
+				if c then for _, t in ipairs(c:GetChildren()) do if isHammer(t) then t:Destroy() end end end
+			end
+		end
+		_G.HammerGive = function(name, serial)
+			local p = find(name)
+			if not p then warn("[Hammer] joueur introuvable") return end
+			if serial then
+				owners[p.UserId] = { serial = serial, gold = S.IsGold(serial) }
+				memory["owner_" .. p.UserId] = { serial = serial, gold = S.IsGold(serial), t = os.time() }
+				wipe(p)
+				S.Deliver(p)
+			else
+				print(S.Give(p))
+			end
+		end
+		_G.HammerReset = function(name)
+			local p = find(name)
+			if not p then return end
+			owners[p.UserId] = false
+			memory["owner_" .. p.UserId] = nil
+			wipe(p)
+			log("🔄 marteau retiré pour " .. p.Name)
+		end
+	end
+	log("✅ Shockwave Hammer prêt")
+end
+
+S.Start()]=] },
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "ShockwaveHammer_Client", class = "LocalScript",
+			source = [=[
+--[[
+	🔨 ShockwaveHammer_Client — le Shockwave Hammer côté joueur
+	📍 StarterPlayer ▸ StarterPlayerScripts ▸ ShockwaveHammer_Client   (LocalScript, placé par l'installeur ShockwaveHammer174)
+
+	• TON marteau : sortie, garde à deux mains, course (le marteau traîne à droite), en l'air,
+	  REBOND (clic / tap / gâchette / Q / ButtonX / bouton mobile) : tour + slam au sol + saut dans ta direction.
+	• Les marteaux des AUTRES : mêmes effets, créés chez toi (rien n'est répliqué par le serveur).
+	• Aucune boucle permanente : tout est déclenché par des événements (vitesse, état du perso, marqueurs d'animation).
+--]]
+
+local Players               = game:GetService("Players")
+local ReplicatedStorage     = game:GetService("ReplicatedStorage")
+local RunService            = game:GetService("RunService")
+local ContextActionService  = game:GetService("ContextActionService")
+local TweenService          = game:GetService("TweenService")
+local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
+
+-- [ShockwaveHammer174] réglages + effets dans ReplicatedStorage, remote créé par ShockwaveHammer_Server
+local Config = require(ReplicatedStorage:WaitForChild("HAMMER_CONFIG"))
+local FX = require(ReplicatedStorage:WaitForChild("HammerFX"))
+local remote = ReplicatedStorage:WaitForChild("ShockwaveHammerEvent", 60)
+local player = Players.LocalPlayer
+local B = Config.Bounce or {}
+
+local function isHammer(t) return t and t:IsA("Tool") and t:GetAttribute("ShockwaveHammer") == true end
+local function humanoidOf(c) return c and c:FindFirstChildOfClass("Humanoid") end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🎬 animations (IDs de la config, sinon KeyframeSequences en Studio)
+-- ════════════════════════════════════════════════════════════════
+local KEYS = { "Idle", "Run", "Air", "Equip", "Bounce" }
+local PRIO = { Idle = Enum.AnimationPriority.Action, Run = Enum.AnimationPriority.Action, Air = Enum.AnimationPriority.Action,
+	Equip = Enum.AnimationPriority.Action2, Bounce = Enum.AnimationPriority.Action4 }
+local LOOP = { Idle = true, Run = true, Air = true }
+local temp = {}
+local function animId(key)
+	local id = Config.Animations and Config.Animations[key]
+	if type(id) == "number" then id = tostring(id) end
+	if type(id) == "string" and id ~= "" then return id:find("rbxassetid://") and id or ("rbxassetid://" .. id) end
+	if not RunService:IsStudio() then return nil end
+	if temp[key] ~= nil then return temp[key] or nil end
+	local f = ReplicatedStorage:FindFirstChild("NpcAnimations")
+	f = f and f:FindFirstChild("ShockwaveHammer")
+	local kfs = f and f:FindFirstChild("Hammer_" .. key)
+	local ok, res = false, nil
+	if kfs then ok, res = pcall(function() return KeyframeSequenceProvider:RegisterKeyframeSequence(kfs) end) end
+	temp[key] = ok and res or false
+	if not ok then warn("🎬 [Hammer] animation « " .. key .. " » introuvable (colle son ID dans HAMMER_CONFIG ▸ Animations)") end
+	return ok and res or nil
+end
+
+local cur = { tool = nil, tracks = {}, conns = {}, grip = nil, loco = nil, drag = nil }
+local trackCache = setmetatable({}, { __mode = "k" })
+local function tracksFor(char)
+	local t = trackCache[char]
+	if t and next(t) then return t end
+	t = {}
+	local hum = humanoidOf(char)
+	local an = hum and (hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 3))
+	if an then
+		for _, k in ipairs(KEYS) do
+			local id = animId(k)
+			if id then
+				local a = Instance.new("Animation")
+				a.AnimationId = id
+				local ok, tr = pcall(function() return an:LoadAnimation(a) end)
+				if ok and tr then
+					tr.Priority = PRIO[k]
+					tr.Looped = LOOP[k] == true
+					t[k] = tr
+					-- [ShockwaveHammer174] sons des mouvements : chaque repère de l'animation joue son son (HAMMER_CONFIG ▸ MarkerSounds)
+					local ms = (Config.MarkerSounds or {})[k]
+					if type(ms) == "table" then
+						for marker, snd in pairs(ms) do
+							tr:GetMarkerReachedSignal(marker):Connect(function()
+								local tool = cur.tool
+								local h = tool and tool.Parent == char and tool:FindFirstChild("Handle")
+								if h then FX.Sound(snd, h) end
+							end)
+						end
+					end
+				end
+			end
+		end
+	end
+	trackCache[char] = t
+	return t
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🦴 PRISE INSTANTANÉE : moteur local Torso → Handle (celui du serveur et la soudure RightGrip coupés CHEZ MOI)
+-- ════════════════════════════════════════════════════════════════
+local lastBounce = -99
+local airLeft = 1
+local bouncing = false
+
+local function localGrip(tool, char)
+	local torso = char:FindFirstChild("Torso")
+	local handle = tool:FindFirstChild("Handle")
+	if not (torso and handle) then return nil end
+	local g = { conns = {} }
+	local function mute(j)
+		if j:IsA("JointInstance") and j ~= g.motor and (j.Name == "RightGrip" or j.Name == "HammerGrip")
+			and (j.Part1 == handle or j.Part0 == handle) then
+			pcall(function() j.Enabled = false end)
+		end
+	end
+	local arm = char:FindFirstChild("Right Arm")
+	for _, holder in ipairs({ arm, torso }) do
+		if holder then
+			for _, j in ipairs(holder:GetChildren()) do mute(j) end
+			table.insert(g.conns, holder.ChildAdded:Connect(mute))
+		end
+	end
+	local m = Instance.new("Motor6D")
+	m.Name = "HammerGripLocal"
+	m.C0 = CFrame.new()
+	m.C1 = tool:GetAttribute("GripC1") or CFrame.new()
+	m.Part0 = torso
+	m.Part1 = handle
+	m.Parent = torso
+	g.motor = m
+	return g
+end
+local function dropGrip()
+	local g = cur.grip
+	cur.grip = nil
+	if not g then return end
+	for _, c in ipairs(g.conns) do c:Disconnect() end
+	if g.motor then g.motor:Destroy() end
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🏃 GARDE / COURSE / EN L'AIR (changées seulement quand la vitesse ou l'état du perso change)
+-- ════════════════════════════════════════════════════════════════
+local AIR_STATES = { [Enum.HumanoidStateType.Freefall] = true, [Enum.HumanoidStateType.Jumping] = true,
+	[Enum.HumanoidStateType.FallingDown] = true }
+local function setLoco(name, speed)
+	local trs = cur.tracks
+	if name ~= cur.loco then
+		for _, k in ipairs({ "Idle", "Run", "Air" }) do
+			local tr = trs[k]
+			if tr then
+				if k == name then tr:Play(0.2) elseif tr.IsPlaying then tr:Stop(0.2) end
+			end
+		end
+		cur.loco = name
+		-- [ShockwaveHammer174] la masse racle le sol seulement en courant (son en boucle, s'il est réglé)
+		if cur.drag then
+			if name == "Run" then
+				if not cur.drag.IsPlaying then cur.drag:Play() end
+			elseif cur.drag.IsPlaying then cur.drag:Stop() end
+		end
+	end
+	if name == "Run" and trs.Run and speed then
+		trs.Run:AdjustSpeed(math.clamp(speed / (Config.RunSpeedRef or 16), 0.6, 1.8))
+	end
+end
+local function updateLoco(hum, speed)
+	if not cur.tool then return end
+	local st = hum:GetState()
+	if AIR_STATES[st] then setLoco("Air")
+	elseif (speed or hum.MoveDirection.Magnitude * hum.WalkSpeed) > 0.6 then setLoco("Run", speed or hum.WalkSpeed)
+	else setLoco("Idle") end
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 💥 REBOND
+-- ════════════════════════════════════════════════════════════════
+local function power()
+	local p = (Config.Powers or {})[Config.Power or "Moyen"] or (Config.Powers or {}).Moyen or { Height = 24, Forward = 44 }
+	return p.Height or 24, p.Forward or 44
+end
+
+local function kickCamera()
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	if (B.FovKick or 0) > 0 then
+		local base = cam:GetAttribute("UIFocusNormalFOV") or cam.FieldOfView
+		local tw = TweenService:Create(cam, TweenInfo.new(0.12, Enum.EasingStyle.Quad), { FieldOfView = base + B.FovKick })
+		tw:Play()
+		task.delay(0.35, function()
+			if math.abs(cam.FieldOfView - (base + B.FovKick)) < 1 then
+				TweenService:Create(cam, TweenInfo.new(0.45, Enum.EasingStyle.Quad), { FieldOfView = base }):Play()
+			end
+		end)
+	end
+	if (B.Shake or 0) > 0 then
+		local t0 = os.clock()
+		RunService:BindToRenderStep("HammerShake", Enum.RenderPriority.Camera.Value + 1, function()
+			local t = os.clock() - t0
+			if t > 0.45 then RunService:UnbindFromRenderStep("HammerShake") return end
+			local a = B.Shake * math.exp(-t * 8)
+			cam.CFrame = cam.CFrame * CFrame.Angles(math.noise(t * 30, 1) * a * 0.03, math.noise(t * 30, 5) * a * 0.03, 0)
+		end)
+	end
+end
+
+local function canBounce(char)
+	if Config.Enabled == false or not cur.tool or bouncing then return false end
+	if not char or cur.tool.Parent ~= char then return false end
+	if os.clock() - lastBounce < (B.Cooldown or 3) then return false end
+	local hum = humanoidOf(char)
+	if not hum or hum.Health <= 0 or hum.Sit or hum.PlatformStand then return false end
+	local st = hum:GetState()
+	if st == Enum.HumanoidStateType.Climbing or st == Enum.HumanoidStateType.Swimming
+		or st == Enum.HumanoidStateType.Seated or st == Enum.HumanoidStateType.Dead then return false end
+	for _, a in ipairs(B.BlockedAttributes or {}) do
+		if player:GetAttribute(a) == true or char:GetAttribute(a) == true then return false end
+	end
+	if hum.FloorMaterial == Enum.Material.Air then
+		if not B.AirBounce or airLeft <= 0 then return false end
+	end
+	return true
+end
+
+-- point d'impact : sous la masse du marteau (sinon devant les pieds)
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.RespectCanCollide = true
+local function groundPoint(char, tool)
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	local handle = tool and tool:FindFirstChild("Handle")
+	local c = handle and handle:FindFirstChild("HeadCenter")
+	local from = (c and c.WorldPosition) or (hrp and (hrp.Position + hrp.CFrame.LookVector * 3)) or Vector3.zero
+	rayParams.FilterDescendantsInstances = { char, workspace:FindFirstChild("HammerFX_Local") }
+	local hit = workspace:Raycast(from + Vector3.new(0, 3, 0), Vector3.new(0, -12, 0), rayParams)
+	if hit then return hit.Position, hit.Normal end
+	return from - Vector3.new(0, 1, 0), Vector3.new(0, 1, 0)
+end
+
+local function launch(char, hum, hrp, dir)
+	if not hrp.Parent or hum.Health <= 0 then return end
+	local H, F = power()
+	local g = workspace.Gravity
+	local vy = math.sqrt(2 * g * H)
+	local horiz = dir * F
+	local maxS = B.MaxSpeed or 112
+	-- vitesse totale sous la limite : on réduit d'abord l'élan, puis la montée
+	if horiz.Magnitude > 0 and math.sqrt(vy * vy + horiz.Magnitude ^ 2) > maxS then
+		local room = math.sqrt(math.max(0, maxS * maxS - vy * vy))
+		horiz = horiz.Unit * math.min(horiz.Magnitude, room)
+	end
+	vy = math.min(vy, maxS)
+	hum:ChangeState(Enum.HumanoidStateType.Jumping)
+	hrp.AssemblyLinearVelocity = Vector3.new(horiz.X, vy, horiz.Z)
+	-- l'élan vers l'avant tient un court instant (le contrôle en l'air le mangerait sinon), puis on reprend la main
+	if horiz.Magnitude > 1 then
+		local a = Instance.new("Attachment")
+		a.Name = "HammerBounce"
+		a.Parent = hrp
+		local lv = Instance.new("LinearVelocity")
+		lv.Name = "HammerBounce"
+		lv.Attachment0 = a
+		lv.RelativeTo = Enum.ActuatorRelativeTo.World
+		lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Plane
+		lv.PrimaryTangentAxis = Vector3.xAxis
+		lv.SecondaryTangentAxis = Vector3.zAxis
+		lv.PlaneVelocity = Vector2.new(horiz.X, horiz.Z)
+		lv.MaxForce = hrp.AssemblyMass * 1200            -- force FINIE : contre un mur, on s'arrête simplement
+		lv.Parent = hrp
+		task.delay(B.ForwardTime or 0.45, function() lv:Destroy() ; a:Destroy() end)
+	end
+end
+
+local function tryBounce()
+	local char = player.Character
+	if not canBounce(char) then return end
+	local hum = humanoidOf(char)
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return end
+	if hum.FloorMaterial == Enum.Material.Air then airLeft -= 1 end
+	local md = hum.MoveDirection
+	local dir = Vector3.new(md.X, 0, md.Z)
+	dir = dir.Magnitude > 0.1 and dir.Unit or Vector3.zero          -- immobile : saut tout droit
+	lastBounce = os.clock()
+	bouncing = true
+	local tool = cur.tool
+	if remote then remote:FireServer("Bounce", dir) end
+	local tr = cur.tracks.Bounce
+	if tr then tr:Play(0.05) end
+	FX.Swing(tool, true)
+	local done, hopped = false, false
+	local conns = {}
+	local function clear() for _, c in ipairs(conns) do c:Disconnect() end conns = {} end
+	-- [ShockwaveHammer174] 💥 on retombe les pieds SUR la masse : onde de choc + propulsion
+	local function slam()
+		if done then return end
+		done = true
+		clear()
+		local p, n = groundPoint(char, tool)
+		FX.Splash(tool, p, n, true)
+		kickCamera()
+		launch(char, hum, hrp, dir)
+		task.delay(0.9, function() bouncing = false end)
+		task.delay(math.max(0, (B.Cooldown or 3) - (os.clock() - lastBounce)), function()
+			if cur.tool and cur.tool.Parent == player.Character then
+				local h = cur.tool:FindFirstChild("Handle")
+				if h then FX.Sound("Ready", h) end
+			end
+		end)
+	end
+	-- [ShockwaveHammer174] le salto du début : un vrai petit saut (l'élan pour retomber sur la masse)
+	local function hop()
+		if hopped or done then return end
+		hopped = true
+		local hh = B.HopHeight or 5
+		if hh <= 0 or not hrp.Parent or hum.Health <= 0 or hum.FloorMaterial == Enum.Material.Air then return end
+		local v = hrp.AssemblyLinearVelocity
+		hum:ChangeState(Enum.HumanoidStateType.Jumping)
+		hrp.AssemblyLinearVelocity = Vector3.new(v.X, math.sqrt(2 * workspace.Gravity * hh), v.Z)
+		-- on retouche le sol (pieds sur la masse) → l'impact part tout de suite
+		table.insert(conns, hum.StateChanged:Connect(function(_, new)
+			if new == Enum.HumanoidStateType.Landed or new == Enum.HumanoidStateType.Running then slam() end
+		end))
+	end
+	if tr then
+		table.insert(conns, tr:GetMarkerReachedSignal("Hop"):Connect(hop))
+		table.insert(conns, tr:GetMarkerReachedSignal("Slam"):Connect(slam))
+	end
+	task.delay(B.HopAt or 0.08, hop)
+	task.delay((B.SlamDelay or 0.56) + 0.35, slam)      -- filet de sécurité (le saut a été gêné, plafond, etc.)
+end
+
+local function onBounceAction(_, state)
+	if state == Enum.UserInputState.Begin then tryBounce() end
+	return Enum.ContextActionResult.Pass
+end
+
+-- refusé par le serveur (recharge pas finie chez lui) : rien à faire, le saut local est déjà parti ; on note juste
+if remote then
+	remote.OnClientEvent:Connect(function(kind, who, dir)
+		if kind == "FX" and typeof(who) == "Instance" and who:IsA("Player") and who ~= player then
+			local c = who.Character
+			local hrp = c and c:FindFirstChild("HumanoidRootPart")
+			local cam = workspace.CurrentCamera
+			if not hrp or (cam and (hrp.Position - cam.CFrame.Position).Magnitude > (Config.OthersFXDistance or 120)) then return end
+			for _, t in ipairs(c:GetChildren()) do
+				if isHammer(t) then
+					if not FX.Get(t) then FX.Attach(t, false) end
+					FX.Swing(t, false)
+					task.delay(B.SlamDelay or 0.5, function()
+						if t.Parent == c then
+							local p, n = groundPoint(c, t)
+							FX.Splash(t, p, n, false)
+						end
+					end)
+					break
+				end
+			end
+		end
+	end)
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🧍 SORTIR / RANGER MON MARTEAU
+-- ════════════════════════════════════════════════════════════════
+local function unequip()
+	for _, c in ipairs(cur.conns) do c:Disconnect() end
+	cur.conns = {}
+	for _, tr in pairs(cur.tracks) do pcall(function() tr:Stop(0.15) end) end
+	cur.tracks = {}
+	cur.tool = nil
+	cur.loco = nil
+	if cur.drag then cur.drag:Destroy() ; cur.drag = nil end
+	dropGrip()
+	pcall(function() ContextActionService:UnbindAction("HammerBounce") end)
+end
+
+local function ghostTool(tool)
+	for _, p in ipairs(tool:GetDescendants()) do
+		if p:IsA("BasePart") then p.CanCollide = false ; p.Massless = true end
+	end
+end
+
+local function equip(tool, char)
+	unequip()
+	cur.tool = tool
+	ghostTool(tool)
+	cur.grip = localGrip(tool, char)
+	if cur.tool ~= tool then return end
+	cur.tracks = tracksFor(char)
+	if cur.tool ~= tool or tool.Parent ~= char then
+		if cur.tool == tool then unequip() end
+		return
+	end
+	local hum = humanoidOf(char)
+	cur.drag = FX.Loop("DragLoop", tool:FindFirstChild("Handle"))
+	if hum then
+		updateLoco(hum)
+		table.insert(cur.conns, hum.Running:Connect(function(speed) updateLoco(hum, speed) end))
+		table.insert(cur.conns, hum.StateChanged:Connect(function(_, new)
+			-- [ShockwaveHammer174] son d'atterrissage, marteau en main
+			if new == Enum.HumanoidStateType.Landed and cur.tool == tool then
+				local h = tool:FindFirstChild("Handle")
+				if h then FX.Sound("Land", h) end
+			end
+			updateLoco(hum)
+		end))
+	end
+	if cur.tracks.Equip then cur.tracks.Equip:Play(0.05) end
+	FX.Equip(tool, true)
+	table.insert(cur.conns, tool.Activated:Connect(tryBounce))
+	local keys = B.Keys or {}
+	if #keys > 0 or B.MobileButton then
+		ContextActionService:BindAction("HammerBounce", onBounceAction, B.MobileButton == true, table.unpack(keys))
+		pcall(function()
+			ContextActionService:SetTitle("HammerBounce", "BOUNCE")
+			ContextActionService:SetPosition("HammerBounce", UDim2.new(1, -170, 1, -150))
+		end)
+	end
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 👀 TOUS LES MARTEAUX (effets chez moi pour chaque joueur)
+-- ════════════════════════════════════════════════════════════════
+local function watchCharacter(plr, char)
+	local mine = (plr == player)
+	char.ChildAdded:Connect(function(t)
+		if not isHammer(t) then return end
+		-- les pièces d'un marteau d'un autre joueur arrivent par le réseau : on attend la poignée
+		if not t:FindFirstChild("Handle") then t:WaitForChild("Handle", 5) end
+		if t.Parent ~= char then return end
+		FX.Attach(t, mine)
+		if mine then task.spawn(equip, t, char) else FX.Equip(t, false) end
+	end)
+	char.ChildRemoved:Connect(function(t)
+		if not isHammer(t) then return end
+		FX.Detach(t)
+		if mine and cur.tool == t then unequip() end
+	end)
+	for _, t in ipairs(char:GetChildren()) do
+		if isHammer(t) then
+			FX.Attach(t, mine)
+			if mine then task.spawn(equip, t, char) end
+		end
+	end
+	if mine then
+		if cur.tool and cur.tool.Parent ~= char then unequip() end
+		task.spawn(function() if char.Parent and not trackCache[char] then tracksFor(char) end end)
+		local hum = char:WaitForChild("Humanoid", 10)
+		if hum then
+			hum.Died:Connect(function()
+				if cur.tool and cur.tool:IsDescendantOf(char) then unequip() end
+			end)
+			hum.StateChanged:Connect(function(_, new)
+				if new == Enum.HumanoidStateType.Landed or new == Enum.HumanoidStateType.Running then airLeft = 1 end
+			end)
+		end
+	end
+end
+
+local function watchPlayer(plr)
+	plr.CharacterAdded:Connect(function(c) watchCharacter(plr, c) end)
+	if plr.Character then watchCharacter(plr, plr.Character) end
+end
+Players.PlayerAdded:Connect(watchPlayer)
+for _, p in ipairs(Players:GetPlayers()) do task.spawn(watchPlayer, p) end]=] },
+	},
+	hook = (function()
+-- [ShockwaveHammer174] étape spéciale : fabrique les 2 marteaux (normal + doré) et leurs 5 animations
+--  1) Import 3D de ShockwaveHammer.glb dans Workspace (avant de lancer l'installeur)
+--  2) l'installeur range l'import dans ServerStorage ▸ ShockwaveHammer ▸ _Import et fabrique :
+--       ServerStorage ▸ ShockwaveHammer ▸ Hammer_Normal / Hammer_Gold   (Tools : masse + médaillon numéroté de la faux)
+--       ServerStorage ▸ ChristmasEventTools ▸ ShockwaveHammer          (modèle : le palier t10 du pass devient achetable)
+--       ReplicatedStorage ▸ NpcAnimations ▸ ShockwaveHammer ▸ Hammer_Idle / Run / Air / Equip / Bounce (KeyframeSequences)
+-- Désinstallation : tout ce qui a été fabriqué est retiré ; l'import retourne dans Workspace.
+local H = {}
+local ID = "ShockwaveHammer174"
+local SS = game:GetService("ServerStorage")
+local RS = game:GetService("ReplicatedStorage")
+
+-- géométrie du marteau (studs, repère « canon » : centre de la boîte, +Y = vers la masse, +X = largeur de la masse)
+local GEO = {
+	Length = 7.666,                         -- longueur totale (marteau +20 %, manche allongé)
+	GripY = 0.417,                          -- main droite (les animations tiennent le manche ici)
+	HeadY = 2.656, HeadHalfW = 1.72, HeadHalfH = 0.63,
+	MedalPivot = Vector3.new(0.40, -3.29, 0),   -- anneau du médaillon : collier du pommeau (visible en garde)
+}
+
+local ANIMS = {
+	Idle = { Length = 2.4, Loop = true, Priority = "Action",
+		Joints = { "Torso", "Head", "Right Arm", "Left Arm", "Right Leg", "Left Leg", "Handle" },
+		Markers = {  },
+		Frames = {
+			{ 0, {0,0,0.1339,0.3336,-0.2354,-0.8963}, {0,0,0,-0.1797,0.0856,0.589}, {-0.0104,-0.0079,0.1042,0.4295,0.378,1.3274}, {0.0412,-0.0009,0.0739,0.3018,-0.3864,-1.8908}, {0,0,0,-0.3241,0.5244,0.332}, {0,0,0,-0.0148,0.4943,-0.4718}, {0.4712,0.3649,-1.3627,-2.3824,-1.5562,-0.4767} },
+			{ 0.0333, {0,0,0.1377,0.3337,-0.2354,-0.8962}, {0,0,0,-0.1798,0.0856,0.5889}, {-0.0106,-0.0075,0.1042,0.4295,0.378,1.3274}, {0.0414,-0.0005,0.0739,0.3018,-0.3864,-1.8908}, {0,0,0,-0.3241,0.5244,0.3321}, {0,0,0,-0.0148,0.4942,-0.4718}, {0.4711,0.3654,-1.3626,-2.3824,-1.5562,-0.4767} },
+			{ 0.0667, {0,0,0.1372,0.3339,-0.2354,-0.8961}, {0,0,0,-0.18,0.0855,0.5888}, {-0.0107,-0.0073,0.1042,0.4295,0.378,1.3274}, {0.0415,-0.0003,0.0739,0.3018,-0.3864,-1.8908}, {0,0,0,-0.3241,0.5243,0.3323}, {0,0,0,-0.0149,0.4941,-0.472}, {0.4711,0.3655,-1.3625,-2.3824,-1.5562,-0.4767} },
+			{ 0.1, {0,0,0.1365,0.3342,-0.2354,-0.896}, {0,0,0,-0.1803,0.0854,0.5886}, {-0.0108,-0.0071,0.1041,0.4295,0.378,1.3274}, {0.0416,-0.0001,0.0739,0.3018,-0.3864,-1.8908}, {0,0,0,-0.324,0.5241,0.3326}, {0,0,0,-0.0149,0.494,-0.4724}, {0.4711,0.3658,-1.3624,-2.3824,-1.5562,-0.4767} },
+			{ 0.1333, {0,0,0.1357,0.3347,-0.2353,-0.8957}, {0,0,0,-0.1807,0.0853,0.5884}, {-0.0109,-0.0067,0.1041,0.4295,0.378,1.3274}, {0.0417,0.0003,0.0739,0.3018,-0.3864,-1.8908}, {0,0,0,-0.3239,0.5238,0.333}, {0,0,0,-0.015,0.4938,-0.4728}, {0.4711,0.3661,-1.3622,-2.3824,-1.5562,-0.4767} },
+			{ 0.1667, {0,0,0.1347,0.3352,-0.2353,-0.8954}, {0,0,0,-0.1812,0.0852,0.5881}, {-0.0111,-0.0063,0.1041,0.4295,0.378,1.3274}, {0.0419,0.0007,0.074,0.3018,-0.3864,-1.8908}, {0,0,0,-0.3238,0.5235,0.3335}, {0,0,0,-0.0151,0.4935,-0.4733}, {0.4711,0.3666,-1.3621,-2.3824,-1.5562,-0.4767} },
+			{ 0.2, {0,0,0.1337,0.3359,-0.2353,-0.8951}, {0,0,0,-0.1818,0.085,0.5877}, {-0.0113,-0.0058,0.1041,0.4295,0.378,1.3274}, {0.0421,0.0012,0.074,0.3018,-0.3864,-1.8908}, {0,0,0,-0.3237,0.5231,0.3341}, {0,0,0,-0.0153,0.4932,-0.474}, {0.471,0.3671,-1.3619,-2.3824,-1.5562,-0.4767} },
+			{ 0.2333, {0,0,0.1327,0.3366,-0.2353,-0.8947}, {0,0,0,-0.1826,0.0848,0.5873}, {-0.0101,0.004,0.1012,0.433,0.3698,1.3219}, {0.0423,0.0018,0.074,0.3018,-0.3864,-1.8908}, {0,0,0,-0.3235,0.5227,0.3348}, {0,0,0,-0.0154,0.4929,-0.4747}, {0.471,0.3677,-1.3616,-2.3824,-1.5562,-0.4767} },
+			{ 0.2667, {0,0,0.1317,0.3374,-0.2353,-0.8942}, {0,0,0,-0.1833,0.0846,0.5868}, {-0.0118,-0.0045,0.104,0.4295,0.378,1.3274}, {0.0426,0.0025,0.0741,0.3018,-0.3864,-1.8908}, {0,0,0,-0.3233,0.5222,0.3356}, {0,0,0,-0.0156,0.4925,-0.4756}, {0.4709,0.3683,-1.3613,-2.3824,-1.5562,-0.4767} },
+			{ 0.3, {0,0,0.1308,0.3384,-0.2353,-0.8937}, {0,0,0,-0.1842,0.0843,0.5863}, {-0.0107,0.0054,0.1012,0.433,0.3698,1.3219}, {0.0429,0.0032,0.0741,0.3018,-0.3864,-1.8908}, {0,0,0,-0.3231,0.5217,0.3364}, {0,0,0,-0.0158,0.4921,-0.4765}, {0.4709,0.369,-1.361,-2.3824,-1.5562,-0.4767} },
+			{ 0.3333, {0,0,0.1301,0.3393,-0.2352,-0.8932}, {0,0,0,-0.1851,0.0841,0.5857}, {-0.011,0.0062,0.1011,0.433,0.3698,1.3219}, {0.0433,0.004,0.0742,0.3018,-0.3864,-1.8908}, {0,0,0,-0.3229,0.5211,0.3373}, {0,0,0,-0.0159,0.4916,-0.4775}, {0.4708,0.3698,-1.3607,-2.3824,-1.5562,-0.4767} },
+			{ 0.3667, {0,0,0.1293,0.3404,-0.2352,-0.8926}, {0,0,0,-0.1861,0.0838,0.5852}, {-0.0114,0.0071,0.1011,0.433,0.3698,1.3219}, {0.041,-0.003,0.0705,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3227,0.5205,0.3383}, {0,0,0,-0.0161,0.4912,-0.4785}, {0.4708,0.3707,-1.3603,-2.3824,-1.5562,-0.4767} },
+			{ 0.4, {0,0,0.1286,0.3415,-0.2352,-0.892}, {0,0,0,-0.1872,0.0835,0.5845}, {-0.0118,0.0081,0.101,0.433,0.3698,1.3219}, {0.0414,-0.002,0.0706,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3225,0.5198,0.3393}, {0,0,0,-0.0164,0.4906,-0.4796}, {0.4707,0.3717,-1.3599,-2.3824,-1.5562,-0.4767} },
+			{ 0.4333, {0,0,0.1278,0.3426,-0.2352,-0.8914}, {0,0,0,-0.1883,0.0832,0.5839}, {-0.0123,0.0092,0.1009,0.433,0.3698,1.3219}, {0.0419,-0.0009,0.0706,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3222,0.5192,0.3404}, {0,0,0,-0.0166,0.4901,-0.4807}, {0.4707,0.3728,-1.3594,-2.3824,-1.5562,-0.4767} },
+			{ 0.4667, {0,0,0.1271,0.3438,-0.2351,-0.8908}, {0,0,0,-0.1894,0.0828,0.5832}, {-0.0128,0.0103,0.1009,0.433,0.3698,1.3219}, {0.0424,0.0002,0.0707,0.3011,-0.3839,-1.8971}, {0,0,0,-0.322,0.5185,0.3415}, {0,0,0,-0.0168,0.4896,-0.4819}, {0.4706,0.374,-1.3589,-2.3824,-1.5562,-0.4767} },
+			{ 0.5, {0,0,0.1263,0.345,-0.2351,-0.8901}, {0,0,0,-0.1905,0.0825,0.5826}, {-0.0133,0.0115,0.1008,0.433,0.3698,1.3219}, {0.0429,0.0014,0.0708,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3217,0.5177,0.3426}, {0,0,0,-0.0171,0.489,-0.4831}, {0.4705,0.3751,-1.3584,-2.3824,-1.5562,-0.4767} },
+			{ 0.5333, {0,0,0.1256,0.3463,-0.2351,-0.8894}, {0,0,0,-0.1917,0.0822,0.5819}, {-0.0138,0.0126,0.1007,0.433,0.3698,1.3219}, {0.0434,0.0026,0.0708,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3215,0.517,0.3438}, {0,0,0,-0.0173,0.4884,-0.4843}, {0.4705,0.3763,-1.3579,-2.3824,-1.5562,-0.4767} },
+			{ 0.5667, {0,0,0.1248,0.3475,-0.235,-0.8887}, {0,0,0,-0.1929,0.0818,0.5812}, {-0.0142,0.0137,0.1007,0.433,0.3698,1.3219}, {0.0439,0.0037,0.0709,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3212,0.5163,0.3449}, {0,0,0,-0.0176,0.4879,-0.4856}, {0.4704,0.3774,-1.3574,-2.3824,-1.5562,-0.4767} },
+			{ 0.6, {0,0,0.124,0.3488,-0.235,-0.888}, {0,0,0,-0.1941,0.0815,0.5805}, {-0.0147,0.0148,0.1006,0.433,0.3698,1.3219}, {0.0443,0.0047,0.071,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3209,0.5155,0.3461}, {0,0,0,-0.0178,0.4873,-0.4868}, {0.4703,0.3784,-1.357,-2.3824,-1.5562,-0.4767} },
+			{ 0.6333, {0,0,0.1233,0.3501,-0.235,-0.8874}, {0,0,0,-0.1953,0.0811,0.5798}, {-0.0152,0.0159,0.1005,0.433,0.3698,1.3219}, {0.0448,0.0058,0.071,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3207,0.5148,0.3473}, {0,0,0,-0.0181,0.4867,-0.4881}, {0.4703,0.3795,-1.3565,-2.3824,-1.5562,-0.4767} },
+			{ 0.6667, {0,0,0.1225,0.3513,-0.2349,-0.8867}, {0,0,0,-0.1965,0.0808,0.5791}, {-0.0157,0.017,0.1005,0.433,0.3698,1.3219}, {0.0453,0.0069,0.0711,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3204,0.514,0.3484}, {0,0,0,-0.0183,0.4861,-0.4893}, {0.4702,0.3806,-1.356,-2.3824,-1.5562,-0.4767} },
+			{ 0.7, {0,0,0.1216,0.3526,-0.2349,-0.886}, {0,0,0,-0.1977,0.0804,0.5784}, {-0.0162,0.0181,0.1004,0.433,0.3698,1.3219}, {0.0458,0.008,0.0711,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3201,0.5133,0.3496}, {0,0,0,-0.0186,0.4855,-0.4906}, {0.4702,0.3817,-1.3555,-2.3824,-1.5562,-0.4767} },
+			{ 0.7333, {0,0,0.1208,0.3538,-0.2349,-0.8853}, {0,0,0,-0.1989,0.0801,0.5777}, {-0.0167,0.0192,0.1004,0.433,0.3698,1.3219}, {0.0463,0.0091,0.0712,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3199,0.5126,0.3507}, {0,0,0,-0.0188,0.4849,-0.4918}, {0.4701,0.3828,-1.355,-2.3824,-1.5562,-0.4767} },
+			{ 0.7667, {0,0,0.12,0.355,-0.2348,-0.8847}, {0,0,0,-0.2,0.0798,0.577}, {-0.0172,0.0203,0.1003,0.433,0.3698,1.3219}, {0.0468,0.0102,0.0713,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3196,0.5119,0.3518}, {0,0,0,-0.019,0.4844,-0.493}, {0.47,0.3839,-1.3545,-2.3824,-1.5562,-0.4767} },
+			{ 0.8, {0,0,0.1192,0.3561,-0.2348,-0.884}, {0,0,0,-0.2011,0.0795,0.5764}, {-0.0177,0.0213,0.1003,0.433,0.3698,1.3219}, {0.0473,0.0113,0.0713,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3194,0.5112,0.3528}, {0,0,0,-0.0193,0.4839,-0.4941}, {0.47,0.385,-1.354,-2.3824,-1.5562,-0.4767} },
+			{ 0.8333, {0,0,0.1185,0.3572,-0.2348,-0.8834}, {0,0,0,-0.2021,0.0791,0.5758}, {-0.0226,0.0045,0.0962,0.4334,0.3657,1.3354}, {0.0477,0.0123,0.0714,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3191,0.5106,0.3539}, {0,0,0,-0.0195,0.4833,-0.4952}, {0.4699,0.386,-1.3536,-2.3824,-1.5562,-0.4767} },
+			{ 0.8667, {0,0,0.1178,0.3582,-0.2347,-0.8829}, {0,0,0,-0.2031,0.0788,0.5752}, {-0.0264,-0.0089,0.0931,0.4333,0.3633,1.3462}, {0.0482,0.0132,0.0714,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3189,0.5099,0.3548}, {0,0,0,-0.0197,0.4829,-0.4962}, {0.4699,0.3869,-1.3532,-2.3824,-1.5562,-0.4767} },
+			{ 0.9, {0,0,0.1172,0.3592,-0.2347,-0.8823}, {0,0,0,-0.2041,0.0786,0.5747}, {-0.0267,-0.0081,0.0931,0.4333,0.3633,1.3462}, {0.0485,0.014,0.0714,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3187,0.5094,0.3557}, {0,0,0,-0.0199,0.4824,-0.4972}, {0.4699,0.3877,-1.3528,-2.3824,-1.5562,-0.4767} },
+			{ 0.9333, {0,0,0.1166,0.3601,-0.2347,-0.8818}, {0,0,0,-0.205,0.0783,0.5742}, {-0.0271,-0.0074,0.093,0.4333,0.3633,1.3462}, {0.0489,0.0147,0.0715,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3185,0.5088,0.3566}, {0,0,0,-0.0201,0.482,-0.4981}, {0.4698,0.3884,-1.3525,-2.3824,-1.5562,-0.4767} },
+			{ 0.9667, {0,0,0.1161,0.361,-0.2347,-0.8814}, {0,0,0,-0.2058,0.0781,0.5737}, {-0.0274,-0.0067,0.093,0.4333,0.3633,1.3462}, {0.0492,0.0154,0.0715,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3183,0.5083,0.3573}, {0,0,0,-0.0202,0.4816,-0.4989}, {0.4698,0.3891,-1.3521,-2.3824,-1.5562,-0.4767} },
+			{ 1, {0,0,0.1156,0.3617,-0.2346,-0.8809}, {0,0,0,-0.2065,0.0779,0.5733}, {-0.0277,-0.006,0.093,0.4333,0.3633,1.3462}, {0.0495,0.016,0.0715,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3182,0.5079,0.358}, {0,0,0,-0.0204,0.4812,-0.4997}, {0.4698,0.3897,-1.3518,-2.3824,-1.5562,-0.4767} },
+			{ 1.0333, {0,0,0.1152,0.3624,-0.2346,-0.8806}, {0,0,0,-0.2071,0.0777,0.573}, {-0.028,-0.0055,0.093,0.4333,0.3633,1.3462}, {0.0498,0.0166,0.0716,0.3011,-0.3839,-1.8971}, {0,0,0,-0.318,0.5075,0.3586}, {0,0,0,-0.0205,0.4809,-0.5003}, {0.4697,0.3903,-1.3516,-2.3824,-1.5562,-0.4767} },
+			{ 1.0667, {0,0,0.1148,0.3629,-0.2346,-0.8803}, {0,0,0,-0.2076,0.0775,0.5727}, {-0.0282,-0.005,0.0929,0.4333,0.3633,1.3462}, {0.05,0.0171,0.0716,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3179,0.5072,0.3591}, {0,0,0,-0.0206,0.4807,-0.5009}, {0.4697,0.3908,-1.3513,-2.3824,-1.5562,-0.4767} },
+			{ 1.1, {0,0,0.1145,0.3634,-0.2346,-0.88}, {0,0,0,-0.2081,0.0774,0.5724}, {-0.0284,-0.0045,0.0929,0.4333,0.3633,1.3462}, {0.0502,0.0175,0.0716,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3178,0.5069,0.3596}, {0,0,0,-0.0207,0.4805,-0.5013}, {0.4697,0.3912,-1.3511,-2.3824,-1.5562,-0.4767} },
+			{ 1.1333, {0,0,0.1142,0.3637,-0.2346,-0.8799}, {0,0,0,-0.2084,0.0773,0.5722}, {-0.0285,-0.0042,0.0929,0.4333,0.3633,1.3462}, {0.0503,0.0179,0.0716,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3177,0.5067,0.3599}, {0,0,0,-0.0208,0.4803,-0.5016}, {0.4697,0.3916,-1.351,-2.3824,-1.5562,-0.4767} },
+			{ 1.1667, {0,0,0.1141,0.3639,-0.2346,-0.8797}, {0,0,0,-0.2086,0.0772,0.5721}, {-0.0286,-0.004,0.0929,0.4333,0.3633,1.3462}, {0.0504,0.018,0.0716,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3177,0.5066,0.36}, {0,0,0,-0.0208,0.4802,-0.5018}, {0.4697,0.3917,-1.3509,-2.3824,-1.5562,-0.4767} },
+			{ 1.2, {0,0,0.114,0.364,-0.2346,-0.8797}, {0,0,0,-0.2086,0.0772,0.5721}, {-0.0287,-0.004,0.0929,0.4333,0.3633,1.3462}, {0.0505,0.0181,0.0716,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3177,0.5065,0.3601}, {0,0,0,-0.0209,0.4802,-0.5019}, {0.4697,0.3918,-1.3509,-2.3824,-1.5562,-0.4767} },
+			{ 1.2333, {0,0,0.1141,0.3639,-0.2346,-0.8797}, {0,0,0,-0.2086,0.0772,0.5721}, {-0.0286,-0.004,0.0929,0.4333,0.3633,1.3462}, {0.0504,0.018,0.0716,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3177,0.5066,0.36}, {0,0,0,-0.0208,0.4802,-0.5018}, {0.4697,0.3917,-1.3509,-2.3824,-1.5562,-0.4767} },
+			{ 1.2667, {0,0,0.1142,0.3637,-0.2346,-0.8799}, {0,0,0,-0.2084,0.0773,0.5722}, {-0.0285,-0.0042,0.0929,0.4333,0.3633,1.3462}, {0.0503,0.0179,0.0716,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3177,0.5067,0.3599}, {0,0,0,-0.0208,0.4803,-0.5016}, {0.4697,0.3916,-1.351,-2.3824,-1.5562,-0.4767} },
+			{ 1.3, {0,0,0.1145,0.3634,-0.2346,-0.88}, {0,0,0,-0.2081,0.0774,0.5724}, {-0.0284,-0.0045,0.0929,0.4333,0.3633,1.3462}, {0.0502,0.0175,0.0716,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3178,0.5069,0.3596}, {0,0,0,-0.0207,0.4805,-0.5013}, {0.4697,0.3912,-1.3511,-2.3824,-1.5562,-0.4767} },
+			{ 1.3333, {0,0,0.1148,0.3629,-0.2346,-0.8803}, {0,0,0,-0.2076,0.0775,0.5727}, {-0.0282,-0.005,0.0929,0.4333,0.3633,1.3462}, {0.05,0.0171,0.0716,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3179,0.5072,0.3591}, {0,0,0,-0.0206,0.4807,-0.5009}, {0.4697,0.3908,-1.3513,-2.3824,-1.5562,-0.4767} },
+			{ 1.3667, {0,0,0.1152,0.3624,-0.2346,-0.8806}, {0,0,0,-0.2071,0.0777,0.573}, {-0.028,-0.0055,0.093,0.4333,0.3633,1.3462}, {0.0498,0.0166,0.0716,0.3011,-0.3839,-1.8971}, {0,0,0,-0.318,0.5075,0.3586}, {0,0,0,-0.0205,0.4809,-0.5003}, {0.4697,0.3903,-1.3516,-2.3824,-1.5562,-0.4767} },
+			{ 1.4, {0,0,0.1156,0.3617,-0.2346,-0.8809}, {0,0,0,-0.2065,0.0779,0.5733}, {-0.0277,-0.006,0.093,0.4333,0.3633,1.3462}, {0.0495,0.016,0.0715,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3182,0.5079,0.358}, {0,0,0,-0.0204,0.4812,-0.4997}, {0.4698,0.3897,-1.3518,-2.3824,-1.5562,-0.4767} },
+			{ 1.4333, {0,0,0.1161,0.361,-0.2347,-0.8814}, {0,0,0,-0.2058,0.0781,0.5737}, {-0.0274,-0.0067,0.093,0.4333,0.3633,1.3462}, {0.0492,0.0154,0.0715,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3183,0.5083,0.3573}, {0,0,0,-0.0202,0.4816,-0.4989}, {0.4698,0.3891,-1.3521,-2.3824,-1.5562,-0.4767} },
+			{ 1.4667, {0,0,0.1166,0.3601,-0.2347,-0.8818}, {0,0,0,-0.205,0.0783,0.5742}, {-0.0271,-0.0074,0.093,0.4333,0.3633,1.3462}, {0.0489,0.0147,0.0715,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3185,0.5088,0.3566}, {0,0,0,-0.0201,0.482,-0.4981}, {0.4698,0.3884,-1.3525,-2.3824,-1.5562,-0.4767} },
+			{ 1.5, {0,0,0.1172,0.3592,-0.2347,-0.8823}, {0,0,0,-0.2041,0.0786,0.5747}, {-0.0267,-0.0081,0.0931,0.4333,0.3633,1.3462}, {0.0485,0.014,0.0714,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3187,0.5094,0.3557}, {0,0,0,-0.0199,0.4824,-0.4972}, {0.4699,0.3877,-1.3528,-2.3824,-1.5562,-0.4767} },
+			{ 1.5333, {0,0,0.1178,0.3582,-0.2347,-0.8829}, {0,0,0,-0.2031,0.0788,0.5752}, {-0.0264,-0.0089,0.0931,0.4333,0.3633,1.3462}, {0.0482,0.0132,0.0714,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3189,0.5099,0.3548}, {0,0,0,-0.0197,0.4829,-0.4962}, {0.4699,0.3869,-1.3532,-2.3824,-1.5562,-0.4767} },
+			{ 1.5667, {0,0,0.1185,0.3572,-0.2348,-0.8834}, {0,0,0,-0.2021,0.0791,0.5758}, {-0.0259,-0.0098,0.0932,0.4333,0.3633,1.3462}, {0.0477,0.0123,0.0714,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3191,0.5106,0.3539}, {0,0,0,-0.0195,0.4833,-0.4952}, {0.4699,0.386,-1.3536,-2.3824,-1.5562,-0.4767} },
+			{ 1.6, {0,0,0.1192,0.3561,-0.2348,-0.884}, {0,0,0,-0.2011,0.0795,0.5764}, {-0.0255,-0.0108,0.0932,0.4333,0.3633,1.3462}, {0.0473,0.0113,0.0713,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3194,0.5112,0.3528}, {0,0,0,-0.0193,0.4839,-0.4941}, {0.47,0.385,-1.354,-2.3824,-1.5562,-0.4767} },
+			{ 1.6333, {0,0,0.12,0.355,-0.2348,-0.8847}, {0,0,0,-0.2,0.0798,0.577}, {-0.025,-0.0118,0.0933,0.4333,0.3633,1.3462}, {0.0468,0.0102,0.0713,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3196,0.5119,0.3518}, {0,0,0,-0.019,0.4844,-0.493}, {0.47,0.3839,-1.3545,-2.3824,-1.5562,-0.4767} },
+			{ 1.6667, {0,0,0.1208,0.3538,-0.2349,-0.8853}, {0,0,0,-0.1989,0.0801,0.5777}, {-0.0245,-0.0129,0.0933,0.4333,0.3633,1.3462}, {0.0463,0.0091,0.0712,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3199,0.5126,0.3507}, {0,0,0,-0.0188,0.4849,-0.4918}, {0.4701,0.3828,-1.355,-2.3824,-1.5562,-0.4767} },
+			{ 1.7, {0,0,0.1216,0.3526,-0.2349,-0.886}, {0,0,0,-0.1977,0.0804,0.5784}, {-0.024,-0.0141,0.0934,0.4333,0.3633,1.3462}, {0.0458,0.008,0.0711,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3201,0.5133,0.3496}, {0,0,0,-0.0186,0.4855,-0.4906}, {0.4702,0.3817,-1.3555,-2.3824,-1.5562,-0.4767} },
+			{ 1.7333, {0,0,0.1225,0.3513,-0.2349,-0.8867}, {0,0,0,-0.1965,0.0808,0.5791}, {-0.0235,-0.0152,0.0934,0.4333,0.3633,1.3462}, {0.0453,0.0069,0.0711,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3204,0.514,0.3484}, {0,0,0,-0.0183,0.4861,-0.4893}, {0.4702,0.3806,-1.356,-2.3824,-1.5562,-0.4767} },
+			{ 1.7667, {0,0,0.1233,0.3501,-0.235,-0.8874}, {0,0,0,-0.1953,0.0811,0.5798}, {-0.023,-0.0163,0.0935,0.4333,0.3633,1.3462}, {0.0448,0.0058,0.071,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3207,0.5148,0.3473}, {0,0,0,-0.0181,0.4867,-0.4881}, {0.4703,0.3795,-1.3565,-2.3824,-1.5562,-0.4767} },
+			{ 1.8, {0,0,0.124,0.3488,-0.235,-0.888}, {0,0,0,-0.1941,0.0815,0.5805}, {-0.0225,-0.0173,0.0936,0.4333,0.3633,1.3462}, {0.0443,0.0047,0.071,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3209,0.5155,0.3461}, {0,0,0,-0.0178,0.4873,-0.4868}, {0.4703,0.3784,-1.357,-2.3824,-1.5562,-0.4767} },
+			{ 1.8333, {0,0,0.1248,0.3475,-0.235,-0.8887}, {0,0,0,-0.1929,0.0818,0.5812}, {-0.0221,-0.0184,0.0936,0.4333,0.3633,1.3462}, {0.0439,0.0037,0.0709,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3212,0.5163,0.3449}, {0,0,0,-0.0176,0.4879,-0.4856}, {0.4704,0.3774,-1.3574,-2.3824,-1.5562,-0.4767} },
+			{ 1.8667, {0,0,0.1256,0.3463,-0.2351,-0.8894}, {0,0,0,-0.1917,0.0822,0.5819}, {-0.0216,-0.0195,0.0937,0.4333,0.3633,1.3462}, {0.0434,0.0026,0.0708,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3215,0.517,0.3438}, {0,0,0,-0.0173,0.4884,-0.4843}, {0.4705,0.3763,-1.3579,-2.3824,-1.5562,-0.4767} },
+			{ 1.9, {0,0,0.1265,0.345,-0.2351,-0.8901}, {0,0,0,-0.1905,0.0825,0.5826}, {-0.0211,-0.0207,0.0938,0.4333,0.3633,1.3462}, {0.0429,0.0014,0.0708,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3217,0.5177,0.3426}, {0,0,0,-0.0171,0.489,-0.4831}, {0.4705,0.3751,-1.3584,-2.3824,-1.5562,-0.4767} },
+			{ 1.9333, {0,0,0.1273,0.3438,-0.2351,-0.8908}, {0,0,0,-0.1894,0.0828,0.5832}, {-0.0206,-0.0218,0.0938,0.4333,0.3633,1.3462}, {0.0424,0.0003,0.0707,0.3011,-0.3839,-1.8971}, {0,0,0,-0.322,0.5185,0.3415}, {0,0,0,-0.0168,0.4896,-0.4819}, {0.4706,0.374,-1.3589,-2.3824,-1.5562,-0.4767} },
+			{ 1.9667, {0,0,0.1281,0.3426,-0.2352,-0.8914}, {0,0,0,-0.1883,0.0832,0.5839}, {-0.0201,-0.0229,0.0939,0.4333,0.3633,1.3462}, {0.0419,-0.0009,0.0706,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3222,0.5192,0.3404}, {0,0,0,-0.0166,0.4901,-0.4807}, {0.4707,0.3728,-1.3594,-2.3824,-1.5562,-0.4767} },
+			{ 2, {0,0,0.1289,0.3415,-0.2352,-0.892}, {0,0,0,-0.1872,0.0835,0.5845}, {-0.0197,-0.024,0.094,0.4333,0.3633,1.3462}, {0.0415,-0.0019,0.0706,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3225,0.5198,0.3393}, {0,0,0,-0.0164,0.4906,-0.4796}, {0.4707,0.3718,-1.3599,-2.3824,-1.5562,-0.4767} },
+			{ 2.0333, {0,0,0.1296,0.3404,-0.2352,-0.8926}, {0,0,0,-0.1861,0.0838,0.5852}, {-0.0192,-0.025,0.094,0.4333,0.3633,1.3462}, {0.041,-0.003,0.0705,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3227,0.5205,0.3383}, {0,0,0,-0.0161,0.4912,-0.4785}, {0.4708,0.3708,-1.3603,-2.3824,-1.5562,-0.4767} },
+			{ 2.0667, {0,0,0.1303,0.3393,-0.2352,-0.8932}, {0,0,0,-0.1851,0.0841,0.5857}, {-0.0188,-0.026,0.0941,0.4333,0.3633,1.3462}, {0.0406,-0.0039,0.0705,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3229,0.5211,0.3373}, {0,0,0,-0.0159,0.4916,-0.4775}, {0.4708,0.3698,-1.3607,-2.3824,-1.5562,-0.4767} },
+			{ 2.1, {0,0,0.1308,0.3384,-0.2353,-0.8937}, {0,0,0,-0.1842,0.0843,0.5863}, {-0.0151,-0.0124,0.0971,0.4334,0.3657,1.3354}, {0.0403,-0.0047,0.0704,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3231,0.5217,0.3364}, {0,0,0,-0.0158,0.4921,-0.4765}, {0.4709,0.369,-1.361,-2.3824,-1.5562,-0.4767} },
+			{ 2.1333, {0,0,0.1314,0.3374,-0.2353,-0.8942}, {0,0,0,-0.1833,0.0846,0.5868}, {-0.0148,-0.0132,0.0972,0.4334,0.3657,1.3354}, {0.04,-0.0054,0.0704,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3233,0.5222,0.3356}, {0,0,0,-0.0156,0.4925,-0.4756}, {0.4709,0.3683,-1.3614,-2.3824,-1.5562,-0.4767} },
+			{ 2.1667, {0,0,0.1319,0.3366,-0.2353,-0.8947}, {0,0,0,-0.1826,0.0848,0.5873}, {-0.0145,-0.0139,0.0972,0.4334,0.3657,1.3354}, {0.0397,-0.0061,0.0703,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3235,0.5227,0.3348}, {0,0,0,-0.0154,0.4929,-0.4747}, {0.471,0.3676,-1.3616,-2.3824,-1.5562,-0.4767} },
+			{ 2.2, {0,0,0.1324,0.3359,-0.2353,-0.8951}, {0,0,0,-0.1818,0.085,0.5877}, {-0.0142,-0.0145,0.0973,0.4334,0.3657,1.3354}, {0.0394,-0.0068,0.0703,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3237,0.5231,0.3341}, {0,0,0,-0.0153,0.4932,-0.474}, {0.471,0.3669,-1.3619,-2.3824,-1.5562,-0.4767} },
+			{ 2.2333, {0,0,0.1328,0.3352,-0.2353,-0.8954}, {0,0,0,-0.1812,0.0852,0.5881}, {-0.014,-0.0151,0.0973,0.4334,0.3657,1.3354}, {0.0392,-0.0073,0.0702,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3238,0.5235,0.3335}, {0,0,0,-0.0151,0.4935,-0.4733}, {0.4711,0.3664,-1.3621,-2.3824,-1.5562,-0.4767} },
+			{ 2.2667, {0,0,0.1332,0.3347,-0.2353,-0.8957}, {0,0,0,-0.1807,0.0853,0.5884}, {-0.0108,-0.007,0.1041,0.4295,0.378,1.3274}, {0.039,-0.0078,0.0702,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3239,0.5238,0.333}, {0,0,0,-0.015,0.4938,-0.4728}, {0.4711,0.3659,-1.3623,-2.3824,-1.5562,-0.4767} },
+			{ 2.3, {0,0,0.1335,0.3342,-0.2354,-0.896}, {0,0,0,-0.1803,0.0854,0.5886}, {-0.0106,-0.0074,0.1042,0.4295,0.378,1.3274}, {0.0388,-0.0082,0.0702,0.3011,-0.3839,-1.8971}, {0,0,0,-0.324,0.5241,0.3326}, {0,0,0,-0.0149,0.494,-0.4724}, {0.4711,0.3655,-1.3625,-2.3824,-1.5562,-0.4767} },
+			{ 2.3333, {0,0,0.1337,0.3339,-0.2354,-0.8961}, {0,0,0,-0.18,0.0855,0.5888}, {-0.0105,-0.0077,0.1042,0.4295,0.378,1.3274}, {0.0387,-0.0085,0.0702,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3241,0.5243,0.3323}, {0,0,0,-0.0149,0.4941,-0.472}, {0.4711,0.3652,-1.3626,-2.3824,-1.5562,-0.4767} },
+			{ 2.3667, {0,0,0.1339,0.3337,-0.2354,-0.8962}, {0,0,0,-0.1798,0.0856,0.5889}, {-0.0104,-0.0079,0.1042,0.4295,0.378,1.3274}, {0.0386,-0.0087,0.0701,0.3011,-0.3839,-1.8971}, {0,0,0,-0.3241,0.5244,0.3321}, {0,0,0,-0.0148,0.4942,-0.4718}, {0.4712,0.365,-1.3627,-2.3824,-1.5562,-0.4767} },
+			{ 2.4, {0,0,0.1339,0.3336,-0.2354,-0.8963}, {0,0,0,-0.1797,0.0856,0.589}, {-0.0104,-0.0079,0.1042,0.4295,0.378,1.3274}, {0.0412,-0.0009,0.0739,0.3018,-0.3864,-1.8908}, {0,0,0,-0.3241,0.5244,0.332}, {0,0,0,-0.0148,0.4943,-0.4718}, {0.4712,0.3649,-1.3627,-2.3824,-1.5562,-0.4767} },
+		},
+	},
+	Run = { Length = 0.8, Loop = true, Priority = "Action",
+		Joints = { "Torso", "Head", "Right Arm", "Left Arm", "Right Leg", "Left Leg", "Handle" },
+		Markers = { { 0.2, "Footstep" }, { 0.6, "Footstep" } },
+		Frames = {
+			{ 0, {0,0,0.12,0.1745,0,0}, {0,0,0,-0.0698,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6864,-0.0379,-0.3647,1.2552,-0.5952,-0.9505}, {0,0,0,-0.033,-0.014,0.8028}, {0,0,0,-0.0344,-0.0073,0.4188}, {1.4124,-0.616,-0.0462,1.9634,1.3125,1.2232} },
+			{ 0.0333, {0,0,0.1074,0.1679,0,0}, {0,0,0,-0.0665,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.5835,0.0778,-0.4391,1.5542,-0.8413,-1.1445}, {0,0,0,-0.0335,-0.0122,0.6977}, {0,0,0,-0.0346,-0.0059,0.3402}, {1.4545,-0.501,0.0223,2.2161,0.9844,1.4017} },
+			{ 0.0667, {0,0,0.0931,0.1603,0,0}, {0,0,0,-0.0627,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.61,0.0041,-0.4094,1.5267,-0.8102,-1.1519}, {0,0,0,-0.0339,-0.0103,0.5921}, {0,0,0,-0.0347,-0.0046,0.265}, {1.446,-0.5184,0.0085,2.179,1.0415,1.3654} },
+			{ 0.1, {0,0,0.0787,0.1527,0,0}, {0,0,0,-0.0589,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6421,-0.0483,-0.3681,1.4609,-0.7675,-1.1238}, {0,0,0,-0.0342,-0.0085,0.4865}, {0,0,0,-0.0348,-0.0033,0.1898}, {1.4345,-0.5455,-0.0102,2.1208,1.1229,1.3155} },
+			{ 0.1333, {0,0,0.0661,0.1461,0,0}, {0,0,0,-0.0556,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6488,-0.0752,-0.3534,1.3626,-0.6838,-1.067}, {0,0,0,-0.0345,-0.0067,0.3813}, {0,0,0,-0.0349,-0.0019,0.1112}, {1.4225,-0.5799,-0.0298,2.0468,1.216,1.2585} },
+			{ 0.1667, {0,0,0.0572,0.1414,0,0}, {0,0,0,-0.0532,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6718,-0.1112,-0.3575,1.2737,-0.6158,-1.0053}, {0,0,0,-0.0347,-0.0048,0.2772}, {0,0,0,-0.0349,-0.0004,0.0258}, {1.4125,-0.6153,-0.0459,1.9712,1.3024,1.2046} },
+			{ 0.2, {0,0,0.0539,0.1396,0,0}, {0,0,0,-0.0524,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6947,-0.1585,-0.3653,1.2215,-0.5819,-0.9699}, {0,0,0,-0.0348,-0.003,0.1745}, {0,0,0,-0.0349,0.0012,-0.0698}, {1.4068,-0.6406,-0.0552,1.9174,1.3595,1.1685} },
+			{ 0.2333, {0,0,0.0588,0.1422,0,0}, {0,0,0,-0.0537,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6974,-0.1723,-0.3752,1.1954,-0.5713,-0.9592}, {0,0,0,-0.0349,-0.0011,0.0611}, {0,0,0,-0.0348,0.0034,-0.1936}, {1.4049,-0.6498,-0.0582,1.8972,1.3803,1.1574} },
+			{ 0.2667, {0,0,0.071,0.1487,0,0}, {0,0,0,-0.0569,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6945,-0.1632,-0.377,1.1954,-0.5713,-0.9592}, {0,0,0,-0.0349,0.0012,-0.0659}, {0,0,0,-0.0346,0.006,-0.3464}, {1.4053,-0.6481,-0.0577,1.8998,1.3784,1.1634} },
+			{ 0.3, {0,0,0.0869,0.1571,0,0}, {0,0,0,-0.0611,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6976,-0.1196,-0.3727,1.2151,-0.5659,-0.9452}, {0,0,0,-0.0348,0.0034,-0.192}, {0,0,0,-0.0342,0.0088,-0.5061}, {1.407,-0.6396,-0.0549,1.9163,1.3621,1.1798} },
+			{ 0.3333, {0,0,0.1029,0.1655,0,0}, {0,0,0,-0.0653,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6915,-0.0806,-0.3698,1.233,-0.5754,-0.9468}, {0,0,0,-0.0346,0.0053,-0.3025}, {0,0,0,-0.0337,0.0113,-0.6502}, {1.4093,-0.6289,-0.0511,1.9377,1.3401,1.1997} },
+			{ 0.3667, {0,0,0.1151,0.1719,0,0}, {0,0,0,-0.0685,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6935,-0.0388,-0.3654,1.2511,-0.581,-0.9369}, {0,0,0,-0.0345,0.0067,-0.383}, {0,0,0,-0.0332,0.0132,-0.7566}, {1.4114,-0.6198,-0.0477,1.9559,1.3208,1.2163} },
+			{ 0.4, {0,0,0.12,0.1745,0,0}, {0,0,0,-0.0698,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6864,-0.0379,-0.3647,1.2552,-0.5952,-0.9505}, {0,0,0,-0.0344,0.0073,-0.4188}, {0,0,0,-0.033,0.014,-0.8028}, {1.4124,-0.616,-0.0462,1.9634,1.3125,1.2232} },
+			{ 0.4333, {0,0,0.1151,0.1719,0,0}, {0,0,0,-0.0685,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6902,-0.0474,-0.3623,1.2552,-0.5952,-0.9505}, {0,0,0,-0.0344,0.007,-0.4028}, {0,0,0,-0.0331,0.0136,-0.7764}, {1.4119,-0.6178,-0.0469,1.9602,1.316,1.2192} },
+			{ 0.4667, {0,0,0.1029,0.1655,0,0}, {0,0,0,-0.0653,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6926,-0.0732,-0.3607,1.252,-0.5925,-0.9555}, {0,0,0,-0.0346,0.006,-0.3452}, {0,0,0,-0.0335,0.0121,-0.6929}, {1.4109,-0.6222,-0.0486,1.952,1.3247,1.2091} },
+			{ 0.5, {0,0,0.0869,0.1571,0,0}, {0,0,0,-0.0611,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6965,-0.1066,-0.3583,1.2469,-0.5914,-0.9619}, {0,0,0,-0.0347,0.0045,-0.2574}, {0,0,0,-0.034,0.01,-0.5715}, {1.4095,-0.628,-0.0508,1.941,1.336,1.196} },
+			{ 0.5333, {0,0,0.071,0.1487,0,0}, {0,0,0,-0.0569,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.7043,-0.1369,-0.3542,1.2418,-0.5927,-0.9643}, {0,0,0,-0.0348,0.0026,-0.1512}, {0,0,0,-0.0344,0.0075,-0.4318}, {1.4082,-0.634,-0.053,1.9298,1.3473,1.1828} },
+			{ 0.5667, {0,0,0.0588,0.1422,0,0}, {0,0,0,-0.0537,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.7024,-0.1409,-0.3616,1.2287,-0.5789,-0.9572}, {0,0,0,-0.0349,0.0007,-0.0383}, {0,0,0,-0.0347,0.0051,-0.293}, {1.4072,-0.6387,-0.0546,1.9209,1.356,1.1726} },
+			{ 0.6, {0,0,0.0539,0.1396,0,0}, {0,0,0,-0.0524,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6933,-0.1289,-0.3747,1.2142,-0.5627,-0.9505}, {0,0,0,-0.0349,-0.0012,0.0698}, {0,0,0,-0.0348,0.003,-0.1745}, {1.4068,-0.6406,-0.0552,1.9174,1.3595,1.1685} },
+			{ 0.6333, {0,0,0.0572,0.1414,0,0}, {0,0,0,-0.0532,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6971,-0.144,-0.373,1.2102,-0.5655,-0.952}, {0,0,0,-0.0348,-0.0031,0.1778}, {0,0,0,-0.0349,0.0013,-0.0736}, {1.4061,-0.6437,-0.0563,1.9104,1.3668,1.1652} },
+			{ 0.6667, {0,0,0.0661,0.1461,0,0}, {0,0,0,-0.0556,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.7035,-0.162,-0.3744,1.202,-0.5562,-0.9447}, {0,0,0,-0.0347,-0.0052,0.296}, {0,0,0,-0.0349,-0.0005,0.0259}, {1.4049,-0.65,-0.0583,1.896,1.3819,1.1593} },
+			{ 0.7, {0,0,0.0787,0.1527,0,0}, {0,0,0,-0.0589,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.7024,-0.1677,-0.3831,1.1889,-0.5425,-0.9374}, {0,0,0,-0.0344,-0.0073,0.421}, {0,0,0,-0.0349,-0.0022,0.1243}, {1.404,-0.655,-0.0598,1.8843,1.3945,1.1562} },
+			{ 0.7333, {0,0,0.0931,0.1603,0,0}, {0,0,0,-0.0627,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.7089,-0.1411,-0.385,1.1856,-0.5396,-0.9214}, {0,0,0,-0.034,-0.0096,0.5494}, {0,0,0,-0.0348,-0.0039,0.2223}, {1.4042,-0.6537,-0.0595,1.8856,1.394,1.1622} },
+			{ 0.7667, {0,0,0.1074,0.1679,0,0}, {0,0,0,-0.0665,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.7034,-0.0779,-0.3863,1.1884,-0.5596,-0.9176}, {0,0,0,-0.0336,-0.0118,0.6778}, {0,0,0,-0.0346,-0.0056,0.3203}, {1.4065,-0.6418,-0.0556,1.9098,1.3699,1.183} },
+			{ 0.8, {0,0,0.12,0.1745,0,0}, {0,0,0,-0.0698,0,0}, {-0.0319,-0.0054,0.0158,-0.0865,-0.1679,-0.1139}, {-0.6864,-0.0379,-0.3647,1.2552,-0.5952,-0.9505}, {0,0,0,-0.033,-0.014,0.8028}, {0,0,0,-0.0344,-0.0073,0.4188}, {1.4124,-0.616,-0.0462,1.9634,1.3125,1.2232} },
+		},
+	},
+	Air = { Length = 1, Loop = true, Priority = "Action",
+		Joints = { "Torso", "Head", "Right Arm", "Left Arm", "Right Leg", "Left Leg", "Handle" },
+		Markers = {  },
+		Frames = {
+			{ 0, {0,0,0,-0.1382,0.0244,-0.3485}, {0,0,0,-0.0695,0.0085,0.2442}, {-0.2584,-0.0029,0.1617,0.1774,0.3643,1.2899}, {-0.4064,-0.011,-0.0224,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0653,-0.0305,0.8723}, {0,0,0,-0.0682,-0.0183,0.5234}, {0.7876,0.1619,-1.2775,2.0023,1.9683,0.1997} },
+			{ 0.0333, {0,0,0,-0.1375,0.0247,-0.349}, {0,0,0,-0.069,0.0085,0.2447}, {-0.2587,-0.0023,0.162,0.1774,0.3643,1.2899}, {-0.4065,-0.0111,-0.0228,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0656,-0.0305,0.8705}, {0,0,0,-0.0684,-0.0184,0.5252}, {0.7879,0.1624,-1.2773,2.0018,1.9689,0.2004} },
+			{ 0.0667, {0,0,0,-0.1354,0.0257,-0.3503}, {0,0,0,-0.0678,0.0084,0.2459}, {-0.2594,-0.0005,0.1627,0.1774,0.3643,1.2899}, {-0.4067,-0.0114,-0.0238,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0662,-0.0306,0.8655}, {0,0,0,-0.069,-0.0187,0.5302}, {0.7887,0.1636,-1.2768,2.0006,1.9705,0.2022} },
+			{ 0.1, {0,0,0,-0.1321,0.0272,-0.3524}, {0,0,0,-0.0658,0.0082,0.2479}, {-0.2608,0.0006,0.1589,0.1736,0.363,1.2908}, {-0.407,-0.012,-0.0255,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0672,-0.0307,0.8578}, {0,0,0,-0.0699,-0.0193,0.5379}, {0.7899,0.1656,-1.2761,1.9986,1.973,0.2051} },
+			{ 0.1333, {0,0,0,-0.128,0.0292,-0.3551}, {0,0,0,-0.0634,0.008,0.2504}, {-0.2622,0.0042,0.1604,0.1736,0.363,1.2908}, {-0.4074,-0.0127,-0.0276,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0685,-0.0309,0.8478}, {0,0,0,-0.071,-0.02,0.5478}, {0.7915,0.1681,-1.2751,1.9961,1.9763,0.2088} },
+			{ 0.1667, {0,0,0,-0.1231,0.0315,-0.3582}, {0,0,0,-0.0604,0.0077,0.2533}, {-0.2622,0.0151,0.1568,0.1671,0.3652,1.2846}, {-0.4079,-0.0135,-0.0301,0.6709,-0.4306,-1.2522}, {0,0,0,-0.07,-0.0311,0.8361}, {0,0,0,-0.0724,-0.0208,0.5595}, {0.7934,0.1711,-1.2739,1.9931,1.98,0.2132} },
+			{ 0.2, {0,0,0,-0.1177,0.034,-0.3616}, {0,0,0,-0.0572,0.0074,0.2566}, {-0.2641,0.0197,0.1587,0.1671,0.3652,1.2846}, {-0.4084,-0.0144,-0.0329,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0716,-0.0313,0.8231}, {0,0,0,-0.0739,-0.0218,0.5725}, {0.7955,0.1744,-1.2727,1.9898,1.9842,0.2179} },
+			{ 0.2333, {0,0,0,-0.1119,0.0367,-0.3653}, {0,0,0,-0.0538,0.007,0.26}, {-0.2663,0.0224,0.1524,0.1669,0.3556,1.2878}, {-0.409,-0.0154,-0.0358,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0734,-0.0314,0.8094}, {0,0,0,-0.0754,-0.0228,0.5861}, {0.7977,0.1779,-1.2713,1.9863,1.9886,0.2229} },
+			{ 0.2667, {0,0,0,-0.106,0.0394,-0.3689}, {0,0,0,-0.0503,0.0067,0.2635}, {-0.2683,0.0274,0.1544,0.1669,0.3556,1.2878}, {-0.4087,-0.0209,-0.0382,0.6715,-0.4313,-1.2553}, {0,0,0,-0.0752,-0.0316,0.7955}, {0,0,0,-0.077,-0.0238,0.6001}, {0.8,0.1814,-1.2699,1.9826,1.993,0.2279} },
+			{ 0.3, {0,0,0,-0.1003,0.042,-0.3725}, {0,0,0,-0.0469,0.0063,0.2669}, {-0.2669,0.0455,0.1489,0.1599,0.3561,1.277}, {-0.4092,-0.0219,-0.0412,0.6715,-0.4313,-1.2553}, {0,0,0,-0.0769,-0.0317,0.7817}, {0,0,0,-0.0786,-0.0249,0.6137}, {0.8022,0.1849,-1.2686,1.9791,1.9973,0.2328} },
+			{ 0.3333, {0,0,0,-0.0948,0.0444,-0.3759}, {0,0,0,-0.0437,0.0059,0.2702}, {-0.2687,0.0501,0.1508,0.1599,0.3561,1.277}, {-0.4092,-0.0207,-0.0467,0.6709,-0.4284,-1.2544}, {0,0,0,-0.0786,-0.0318,0.7688}, {0,0,0,-0.08,-0.0259,0.6267}, {0.8043,0.1881,-1.2673,1.9757,2.0014,0.2374} },
+			{ 0.3667, {0,0,0,-0.0899,0.0466,-0.3789}, {0,0,0,-0.0408,0.0056,0.2731}, {-0.2714,0.0494,0.1478,0.1571,0.3538,1.2805}, {-0.4096,-0.0215,-0.0493,0.6709,-0.4284,-1.2544}, {0,0,0,-0.0801,-0.0319,0.7571}, {0,0,0,-0.0813,-0.0269,0.6384}, {0.8062,0.1911,-1.2662,1.9726,2.0051,0.2416} },
+			{ 0.4, {0,0,0,-0.0856,0.0485,-0.3815}, {0,0,0,-0.0383,0.0053,0.2756}, {-0.2718,0.0579,0.1539,0.1599,0.3561,1.277}, {-0.41,-0.0222,-0.0515,0.6709,-0.4284,-1.2544}, {0,0,0,-0.0814,-0.0319,0.7471}, {0,0,0,-0.0824,-0.0277,0.6483}, {0.8078,0.1936,-1.2652,1.9699,2.0083,0.245} },
+			{ 0.4333, {0,0,0,-0.0824,0.0499,-0.3835}, {0,0,0,-0.0364,0.0051,0.2775}, {-0.272,0.0629,0.1451,0.1562,0.3492,1.2759}, {-0.4103,-0.0228,-0.0533,0.6709,-0.4284,-1.2544}, {0,0,0,-0.0824,-0.032,0.7394}, {0,0,0,-0.0833,-0.0284,0.656}, {0.8091,0.1956,-1.2644,1.9679,2.0107,0.2477} },
+			{ 0.4667, {0,0,0,-0.0802,0.0509,-0.3848}, {0,0,0,-0.0351,0.0049,0.2788}, {-0.2727,0.0647,0.1458,0.1562,0.3492,1.2759}, {-0.4105,-0.0231,-0.0544,0.6709,-0.4284,-1.2544}, {0,0,0,-0.0831,-0.032,0.7343}, {0,0,0,-0.0838,-0.0288,0.661}, {0.8099,0.1969,-1.2639,1.9665,2.0123,0.2495} },
+			{ 0.5, {0,0,0,-0.0795,0.0512,-0.3852}, {0,0,0,-0.0347,0.0049,0.2792}, {-0.273,0.0653,0.1461,0.1562,0.3492,1.2759}, {-0.4105,-0.0232,-0.0548,0.6709,-0.4284,-1.2544}, {0,0,0,-0.0833,-0.032,0.7326}, {0,0,0,-0.084,-0.0289,0.6628}, {0.8102,0.1973,-1.2637,1.9661,2.0128,0.2501} },
+			{ 0.5333, {0,0,0,-0.0802,0.0509,-0.3848}, {0,0,0,-0.0351,0.0049,0.2788}, {-0.2727,0.0647,0.1458,0.1562,0.3492,1.2759}, {-0.4105,-0.0231,-0.0544,0.6709,-0.4284,-1.2544}, {0,0,0,-0.0831,-0.032,0.7343}, {0,0,0,-0.0838,-0.0288,0.661}, {0.8099,0.1969,-1.2639,1.9665,2.0123,0.2495} },
+			{ 0.5667, {0,0,0,-0.0824,0.0499,-0.3835}, {0,0,0,-0.0364,0.0051,0.2775}, {-0.272,0.0629,0.1451,0.1562,0.3492,1.2759}, {-0.4103,-0.0228,-0.0533,0.6709,-0.4284,-1.2544}, {0,0,0,-0.0824,-0.032,0.7394}, {0,0,0,-0.0833,-0.0284,0.656}, {0.8091,0.1956,-1.2644,1.9679,2.0107,0.2477} },
+			{ 0.6, {0,0,0,-0.0856,0.0485,-0.3815}, {0,0,0,-0.0383,0.0053,0.2756}, {-0.2718,0.0579,0.1539,0.1599,0.3561,1.277}, {-0.41,-0.0222,-0.0515,0.6709,-0.4284,-1.2544}, {0,0,0,-0.0814,-0.0319,0.7471}, {0,0,0,-0.0824,-0.0277,0.6483}, {0.8078,0.1936,-1.2652,1.9699,2.0083,0.245} },
+			{ 0.6333, {0,0,0,-0.0899,0.0466,-0.3789}, {0,0,0,-0.0408,0.0056,0.2731}, {-0.2714,0.0494,0.1478,0.1571,0.3538,1.2805}, {-0.4096,-0.0215,-0.0493,0.6709,-0.4284,-1.2544}, {0,0,0,-0.0801,-0.0319,0.7571}, {0,0,0,-0.0813,-0.0269,0.6384}, {0.8062,0.1911,-1.2662,1.9726,2.0051,0.2416} },
+			{ 0.6667, {0,0,0,-0.0948,0.0444,-0.3759}, {0,0,0,-0.0437,0.0059,0.2702}, {-0.2698,0.0452,0.1461,0.1571,0.3538,1.2805}, {-0.4092,-0.0207,-0.0467,0.6709,-0.4284,-1.2544}, {0,0,0,-0.0786,-0.0318,0.7688}, {0,0,0,-0.08,-0.0259,0.6267}, {0.8043,0.1881,-1.2673,1.9757,2.0014,0.2374} },
+			{ 0.7, {0,0,0,-0.1003,0.042,-0.3725}, {0,0,0,-0.0469,0.0063,0.2669}, {-0.2669,0.0455,0.1489,0.1599,0.3561,1.277}, {-0.4092,-0.0219,-0.0412,0.6715,-0.4313,-1.2553}, {0,0,0,-0.0769,-0.0317,0.7817}, {0,0,0,-0.0786,-0.0249,0.6137}, {0.8022,0.1849,-1.2686,1.9791,1.9973,0.2328} },
+			{ 0.7333, {0,0,0,-0.106,0.0394,-0.3689}, {0,0,0,-0.0503,0.0067,0.2635}, {-0.2676,0.0301,0.1524,0.1644,0.3565,1.2853}, {-0.4087,-0.0209,-0.0382,0.6715,-0.4313,-1.2553}, {0,0,0,-0.0752,-0.0316,0.7955}, {0,0,0,-0.077,-0.0238,0.6001}, {0.8,0.1814,-1.2699,1.9826,1.993,0.2279} },
+			{ 0.7667, {0,0,0,-0.1119,0.0367,-0.3653}, {0,0,0,-0.0538,0.007,0.26}, {-0.2663,0.0224,0.1524,0.1669,0.3556,1.2878}, {-0.409,-0.0154,-0.0358,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0734,-0.0314,0.8094}, {0,0,0,-0.0754,-0.0228,0.5861}, {0.7977,0.1779,-1.2713,1.9863,1.9886,0.2229} },
+			{ 0.8, {0,0,0,-0.1177,0.034,-0.3616}, {0,0,0,-0.0572,0.0074,0.2566}, {-0.2659,0.0115,0.1548,0.1679,0.3592,1.2917}, {-0.4084,-0.0144,-0.0329,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0716,-0.0313,0.8231}, {0,0,0,-0.0739,-0.0218,0.5725}, {0.7955,0.1744,-1.2727,1.9898,1.9842,0.2179} },
+			{ 0.8333, {0,0,0,-0.1231,0.0315,-0.3582}, {0,0,0,-0.0604,0.0077,0.2533}, {-0.2622,0.0151,0.1568,0.1671,0.3652,1.2846}, {-0.4079,-0.0135,-0.0301,0.6709,-0.4306,-1.2522}, {0,0,0,-0.07,-0.0311,0.8361}, {0,0,0,-0.0724,-0.0208,0.5595}, {0.7934,0.1711,-1.2739,1.9931,1.98,0.2132} },
+			{ 0.8667, {0,0,0,-0.128,0.0292,-0.3551}, {0,0,0,-0.0634,0.008,0.2504}, {-0.2588,0.0179,0.1566,0.1718,0.3615,1.2807}, {-0.4074,-0.0127,-0.0276,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0685,-0.0309,0.8478}, {0,0,0,-0.071,-0.02,0.5478}, {0.7915,0.1681,-1.2751,1.9961,1.9763,0.2088} },
+			{ 0.9, {0,0,0,-0.1321,0.0272,-0.3524}, {0,0,0,-0.0658,0.0082,0.2479}, {-0.2575,0.0144,0.16,0.1756,0.3625,1.281}, {-0.407,-0.012,-0.0255,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0672,-0.0307,0.8578}, {0,0,0,-0.0699,-0.0193,0.5379}, {0.7899,0.1656,-1.2761,1.9986,1.973,0.2051} },
+			{ 0.9333, {0,0,0,-0.1354,0.0257,-0.3503}, {0,0,0,-0.0678,0.0084,0.2459}, {-0.2583,0.0042,0.1652,0.1785,0.366,1.2863}, {-0.4067,-0.0114,-0.0238,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0662,-0.0306,0.8655}, {0,0,0,-0.069,-0.0187,0.5302}, {0.7887,0.1636,-1.2768,2.0006,1.9705,0.2022} },
+			{ 0.9667, {0,0,0,-0.1375,0.0247,-0.349}, {0,0,0,-0.069,0.0085,0.2447}, {-0.2576,0.0024,0.1645,0.1785,0.366,1.2863}, {-0.4065,-0.0111,-0.0228,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0656,-0.0305,0.8705}, {0,0,0,-0.0684,-0.0184,0.5252}, {0.7879,0.1624,-1.2773,2.0018,1.9689,0.2004} },
+			{ 1, {0,0,0,-0.1382,0.0244,-0.3485}, {0,0,0,-0.0695,0.0085,0.2442}, {-0.2573,0.0018,0.1642,0.1785,0.366,1.2863}, {-0.4064,-0.011,-0.0224,0.6709,-0.4306,-1.2522}, {0,0,0,-0.0653,-0.0305,0.8723}, {0,0,0,-0.0682,-0.0183,0.5234}, {0.7876,0.1619,-1.2775,2.0023,1.9683,0.1997} },
+		},
+	},
+	Equip = { Length = 0.8, Loop = false, Priority = "Action2",
+		Joints = { "Torso", "Head", "Right Arm", "Left Arm", "Right Leg", "Left Leg", "Handle" },
+		Markers = { { 0.08, "TrailOn" }, { 0.12, "EquipSwing" }, { 0.36, "EquipThud" }, { 0.5, "TrailOff" } },
+		Frames = {
+			{ 0, {0,0,0.0496,0,0,-0.2618}, {0,0,0,0,0,0.1745}, {-0.1673,0.0049,0.0382,-0.5274,-0.2145,2.2364}, {-0.411,0.0291,-0.0483,1.2175,-1.11,-1.3253}, {0,0,0,-0.0522,0.1745,0.0046}, {0,0,0,-0.0522,0.1745,0.0046}, {1.5551,1.2315,-0.6453,1.5675,2.4199,0.2343} },
+			{ 0.0333, {0,0,0.0548,-0.0109,0.0015,-0.276}, {0,0,0,-0.0063,0.0006,0.184}, {-0.1634,-0.0299,-0.0395,-0.4996,-0.1499,2.1846}, {-0.403,-0.0094,0.0602,1.1738,-1.1128,-1.284}, {0,0,0,-0.0539,0.1846,-0.0186}, {0,0,0,-0.0557,0.1839,0.0065}, {1.4308,1.1548,-0.7209,1.5427,2.4689,0.1867} },
+			{ 0.0667, {0,0,0.0674,-0.0376,0.0059,-0.3104}, {0,0,0,-0.0216,0.0022,0.207}, {-0.2691,-0.0381,-0.0516,-0.2532,0.0987,2.0435}, {-0.3784,-0.0358,0.2781,1.0222,-1.1482,-1.1544}, {0,0,0,-0.0581,0.2093,-0.0748}, {0,0,0,-0.0648,0.2067,0.0114}, {1.1327,0.969,-0.9023,1.4782,2.5952,0.0668} },
+			{ 0.1, {0,0,0.083,-0.0705,0.0126,-0.3532}, {0,0,0,-0.0405,0.0048,0.2356}, {-0.2004,-0.0343,0.209,-0.037,0.6188,1.8451}, {-0.3376,-0.0125,0.4118,0.784,-1.1949,-0.9699}, {0,0,0,-0.0633,0.2405,-0.1445}, {0,0,0,-0.0778,0.2347,0.0175}, {0.7716,0.7424,-1.1246,1.3956,2.7613,-0.0872} },
+			{ 0.1333, {0,0,0.0974,-0.1005,0.02,-0.3923}, {0,0,0,-0.0578,0.0076,0.2617}, {0.0332,0.0102,0.1134,0.233,0.6915,1.7087}, {-0.1843,0.0192,0.2394,0.5068,-0.9826,-0.8132}, {0,0,0,-0.0682,0.2695,-0.208}, {0,0,0,-0.0912,0.2601,0.0232}, {0.449,0.5414,-1.3294,-1.2684,-2.789,0.2196} },
+			{ 0.1667, {0,0,0.106,-0.1185,0.025,-0.4159}, {0,0,0,-0.0683,0.0095,0.2775}, {0.2125,0.0278,0.0462,0.3717,0.731,1.6185}, {-0.1929,-0.0232,0.1837,0.3749,-0.955,-0.7373}, {0,0,0,-0.0711,0.2872,-0.2463}, {0,0,0,-0.1,0.2752,0.0267}, {0.2568,0.4235,-1.4552,-1.1757,-2.7402,0.2872} },
+			{ 0.2, {0,0,0.1069,-0.1008,0.0195,-0.4351}, {0,0,0,-0.0754,0.0122,0.2892}, {0.2158,0.0214,0.029,0.3883,0.7097,1.6072}, {-0.1754,-0.0054,0.1814,0.3493,-0.9239,-0.7304}, {0,0,0,-0.0791,0.2976,-0.2272}, {0,0,0,-0.0986,0.2838,0.0066}, {0.2385,0.4077,-1.4609,-1.2086,-2.7011,0.2769} },
+			{ 0.2333, {0,0,0.1071,-0.0012,-0.0171,-0.5222}, {0,0,0,-0.1069,0.0255,0.3412}, {0.1948,0.0288,0.1589,0.4664,0.7197,1.5476}, {-0.0727,0.0594,0.3819,0.3467,-0.9015,-0.8227}, {0,0,0,-0.1217,0.3419,-0.109}, {0,0,0,-0.0845,0.3213,-0.0983}, {0.2467,0.4002,-1.4249,-1.447,-2.5285,0.1883} },
+			{ 0.2667, {0,0,0.1072,0.1404,-0.087,-0.6511}, {0,0,0,-0.1534,0.0481,0.4173}, {0.1089,-0.0094,0.1931,0.4738,0.6539,1.5084}, {0.2147,0.1028,0.2565,0.1236,-0.652,-1.1353}, {0,0,0,-0.1922,0.4063,0.0641}, {0,0,0,-0.0579,0.3812,-0.2502}, {0.2758,0.4235,-1.3816,-1.8345,-2.2312,0.023} },
+			{ 0.3, {0,0,0.1074,0.2786,-0.1787,-0.7832}, {0,0,0,-0.2014,0.0749,0.4949}, {0.0097,-0.0178,0.1735,0.4289,0.5746,1.4523}, {0.2417,0.0871,0.1902,0.0242,-0.5693,-1.5301}, {0,0,0,-0.2736,0.4711,0.2406}, {0,0,0,-0.023,0.4481,-0.4031}, {0.3521,0.4603,-1.3458,-2.1667,-1.8634,-0.2354} },
+			{ 0.3333, {0,0,0.1076,0.3758,-0.2596,-0.8799}, {0,0,0,-0.237,0.0972,0.5521}, {-0.0557,-0.0086,0.1445,0.4154,0.4797,1.4037}, {0.1077,0.0118,0.0428,-0.0093,-0.5149,-1.8408}, {0,0,0,-0.3397,0.5183,0.3707}, {0,0,0,0.0079,0.5009,-0.5144}, {0.4358,0.4696,-1.3188,-2.3048,-1.5916,-0.493} },
+			{ 0.3667, {0,0,0.108,0.4121,-0.2941,-0.9178}, {0,0,0,-0.2502,0.1064,0.5755}, {-0.0785,-0.0385,0.148,0.3874,0.4847,1.4014}, {0.0397,0.0086,0.0562,0.0005,-0.5713,-1.9254}, {0,0,0,-0.3667,0.5366,0.4213}, {0,0,0,0.0208,0.5222,-0.5572}, {0.4729,0.4647,-1.3081,-2.3326,-1.4921,-0.6052} },
+			{ 0.4, {0,0,0.1123,0.4145,-0.2981,-0.9293}, {0,0,0,-0.2445,0.1074,0.5907}, {-0.0717,-0.0513,0.1562,0.3776,0.491,1.3853}, {0.0086,0.0039,0.0652,0.0414,-0.5797,-1.9488}, {0,0,0,-0.3701,0.5413,0.4278}, {0,0,0,0.0193,0.5255,-0.5611}, {0.4891,0.4403,-1.3156,-2.3497,-1.4624,-0.6318} },
+			{ 0.4333, {0,0,0.1178,0.3843,-0.2708,-0.91}, {0,0,0,-0.2244,0.1,0.5894}, {-0.0457,-0.0181,0.1252,0.4065,0.4302,1.3588}, {0.0287,-0.0086,0.0588,0.0598,-0.5419,-1.9102}, {0,0,0,-0.3493,0.5309,0.3896}, {0,0,0,0.0052,0.5102,-0.5268}, {0.4761,0.4143,-1.3359,-2.3556,-1.5107,-0.5618} },
+			{ 0.4667, {0,0,0.121,0.3666,-0.2556,-0.8991}, {0,0,0,-0.2126,0.0956,0.588}, {-0.0285,-0.0094,0.1284,0.4094,0.4355,1.3458}, {0.0408,-0.0113,0.0588,0.0364,-0.5455,-1.8767}, {0,0,0,-0.3377,0.5252,0.3675}, {0,0,0,-0.0026,0.5018,-0.5068}, {0.4687,0.4,-1.3468,-2.3576,-1.5388,-0.522} },
+			{ 0.5, {0,0,0.123,0.3614,-0.252,-0.8983}, {0,0,0,-0.2075,0.0942,0.5892}, {-0.0218,0.0041,0.1249,0.4159,0.4221,1.3327}, {0.0402,-0.0109,0.0593,0.0322,-0.5495,-1.8696}, {0,0,0,-0.3352,0.5248,0.3618}, {0,0,0,-0.0049,0.5002,-0.5012}, {0.4693,0.3928,-1.3504,-2.3617,-1.5417,-0.5146} },
+			{ 0.5333, {0,0,0.1249,0.3564,-0.2487,-0.8977}, {0,0,0,-0.2026,0.0927,0.5899}, {-0.0216,-0.0081,0.1168,0.4219,0.405,1.3393}, {0.0376,-0.0161,0.0589,0.0323,-0.5496,-1.8688}, {0,0,0,-0.3329,0.5245,0.3564}, {0,0,0,-0.007,0.4988,-0.4959}, {0.4697,0.3866,-1.3534,-2.3656,-1.5444,-0.5076} },
+			{ 0.5667, {0,0,0.1267,0.3517,-0.2457,-0.8972}, {0,0,0,-0.1979,0.0913,0.5903}, {-0.019,-0.0135,0.1172,0.4219,0.405,1.3393}, {0.0351,-0.0215,0.0585,0.0323,-0.5496,-1.8688}, {0,0,0,-0.3309,0.5243,0.3513}, {0,0,0,-0.0088,0.4977,-0.4909}, {0.4701,0.3812,-1.3559,-2.3692,-1.5469,-0.501} },
+			{ 0.6, {0,0,0.1284,0.3474,-0.2431,-0.8969}, {0,0,0,-0.1936,0.09,0.5904}, {-0.0166,-0.0146,0.1159,0.4196,0.4057,1.3369}, {0.0416,-0.0036,0.0589,0.0408,-0.5459,-1.8535}, {0,0,0,-0.3291,0.5242,0.3467}, {0,0,0,-0.0104,0.4967,-0.4863}, {0.4704,0.3766,-1.358,-2.3725,-1.5492,-0.495} },
+			{ 0.6333, {0,0,0.13,0.3435,-0.2408,-0.8966}, {0,0,0,-0.1897,0.0888,0.5903}, {-0.015,-0.0184,0.1161,0.4196,0.4057,1.3369}, {0.0398,-0.0082,0.0559,0.0307,-0.5497,-1.8519}, {0,0,0,-0.3276,0.5242,0.3425}, {0,0,0,-0.0117,0.4959,-0.4822}, {0.4707,0.3729,-1.3596,-2.3754,-1.5513,-0.4897} },
+			{ 0.6667, {0,0,0.1313,0.3401,-0.2389,-0.8964}, {0,0,0,-0.1864,0.0877,0.59}, {-0.0137,-0.0214,0.1163,0.4196,0.4057,1.3369}, {0.0386,-0.0112,0.0557,0.0307,-0.5497,-1.8519}, {0,0,0,-0.3263,0.5242,0.339}, {0,0,0,-0.0128,0.4953,-0.4786}, {0.4709,0.3699,-1.3609,-2.3779,-1.553,-0.4851} },
+			{ 0.7, {0,0,0.1324,0.3374,-0.2374,-0.8964}, {0,0,0,-0.1836,0.0868,0.5896}, {-0.0128,-0.0237,0.1164,0.4196,0.4057,1.3369}, {0.0377,-0.0134,0.0556,0.0307,-0.5497,-1.8519}, {0,0,0,-0.3254,0.5243,0.336}, {0,0,0,-0.0137,0.4948,-0.4758}, {0.471,0.3676,-1.3618,-2.3799,-1.5544,-0.4814} },
+			{ 0.7333, {0,0,0.1332,0.3353,-0.2363,-0.8963}, {0,0,0,-0.1815,0.0862,0.5893}, {-0.0123,-0.0252,0.1165,0.4196,0.4057,1.3369}, {0.0371,-0.015,0.0555,0.0307,-0.5497,-1.8519}, {0,0,0,-0.3247,0.5244,0.3339}, {0,0,0,-0.0143,0.4945,-0.4736}, {0.4711,0.366,-1.3624,-2.3814,-1.5555,-0.4786} },
+			{ 0.7667, {0,0,0.1337,0.3341,-0.2356,-0.8963}, {0,0,0,-0.1802,0.0857,0.5891}, {-0.0094,-0.0028,0.1042,0.4276,0.38,1.3236}, {0.0368,-0.0159,0.0554,0.0307,-0.5497,-1.8519}, {0,0,0,-0.3243,0.5244,0.3325}, {0,0,0,-0.0147,0.4943,-0.4722}, {0.4712,0.3651,-1.3627,-2.3823,-1.5561,-0.4769} },
+			{ 0.8, {0,0,0.1339,0.3336,-0.2354,-0.8963}, {0,0,0,-0.1797,0.0856,0.589}, {-0.0093,-0.0031,0.1042,0.4276,0.38,1.3236}, {0.0367,-0.0162,0.0554,0.0307,-0.5497,-1.8519}, {0,0,0,-0.3241,0.5244,0.332}, {0,0,0,-0.0148,0.4943,-0.4718}, {0.4712,0.3648,-1.3628,-2.3826,-1.5564,-0.4763} },
+		},
+	},
+	Bounce = { Length = 1.15, Loop = false, Priority = "Action4",
+		Joints = { "Torso", "Head", "Right Arm", "Left Arm", "Right Leg", "Left Leg", "Handle" },
+		Markers = { { 0, "TrailOn" }, { 0.06, "Swing" }, { 0.08, "Hop" }, { 0.17, "Flip" }, { 0.56, "Slam" }, { 0.62, "Kick" }, { 0.9, "Whoosh" }, { 0.95, "TrailOff" }, { 1.05, "Catch" } },
+		Frames = {
+			{ 0, {0,0,0.1,0.1745,0,0}, {0,0,0,-0.0698,0,0}, {-0.423,0.1165,0.3625,0.1051,1.0916,-0.1997}, {-0.6941,-0.0414,-0.3764,0.8155,-1.1983,-1.1117}, {0,0,0,-0.0682,-0.0183,0.5234}, {0,0,0,-0.0696,-0.0061,0.1745}, {1.4097,-0.6271,-0.0505,1.9398,1.3384,1.2074} },
+			{ 0.0333, {0,0,-0.1072,0.173,0,0}, {0,0,0,-0.1438,0,0}, {0.6537,0.0603,1.2928,1.504,0.4652,-0.1969}, {-0.3965,0.0288,0.0643,1.2419,-1.0164,-1.8046}, {0,0,0,-0.0762,-0.0204,0.5233}, {0,0,0,-0.078,-0.0004,0.0108}, {0.8796,0.1926,-0.3402,2.5316,0.9359,0.3065} },
+			{ 0.0667, {0,0,-0.2856,0.242,0,0}, {0,0,0,-0.2409,0,0}, {0.4016,0.0271,0.3596,1.4664,0.9567,1.5654}, {-0.5694,0.3704,0.1043,1.0816,-1.3035,-2.5224}, {0,0,0,-0.0942,-0.0252,0.5232}, {0,0,0,-0.0958,0.0131,-0.272}, {0.1076,1.2185,-0.9125,-2.7374,-0.5979,0.0253} },
+			{ 0.1, {0,0,0.1856,0.4716,0,0}, {0,0,0,-0.1945,0,0}, {0.5075,0.0271,-0.0325,1.3538,0.8718,1.6116}, {-0.4637,0.1202,0.1284,1.423,-0.8784,-2.1881}, {0,0,0,-0.117,-0.0313,0.5215}, {0,0,0,-0.118,0.0249,-0.4158}, {-0.1476,1.0416,-1.2354,-2.688,-0.3771,0.0825} },
+			{ 0.1333, {0,0,1.1959,0.8252,0,0}, {0,0,0,-0.0375,0,0}, {0.3789,-0.0398,0.0814,0.91,1.135,1.157}, {-0.287,0.5547,0.3988,0.4628,-1.6771,-1.3088}, {0,0,0,-0.1468,-0.0389,0.517}, {0,0,0,-0.1473,0.036,-0.4789}, {-0.0773,-0.0195,-1.2015,-2.6697,-0.2965,1.3695} },
+			{ 0.1667, {0,0,2.033,1.2621,0,0}, {0,0,0,0.0975,0,0}, {0.4946,-0.147,-0.0424,0.7139,1.2289,0.6377}, {-0.4652,0.2312,0.1146,0.6425,-1.518,-0.8648}, {0,0,0,-0.1693,-0.0452,0.5209}, {0,0,0,-0.1693,0.045,-0.518}, {0.0002,-0.9382,-1.0412,2.2249,-0.0264,-2.1809} },
+			{ 0.2, {0,0,2.3095,1.7688,0,0}, {0,0,0,0.1444,0,0}, {0.5662,-0.251,-0.0737,0.5329,1.6246,0.582}, {-0.5273,-0.0924,0.1727,0.8854,-1.2832,-0.8747}, {0,0,0,-0.1755,-0.0494,0.5473}, {0,0,0,-0.1753,0.0507,-0.5611}, {-0.0069,-1.1653,-1.0115,2.1133,-0.1138,-2.277} },
+			{ 0.2333, {0,0,2.3358,2.3354,0,0}, {0,0,0,0.1554,0,0}, {0.5613,-0.211,-0.0766,0.5309,1.6186,0.5849}, {-0.5203,-0.0619,0.1851,0.9008,-1.2677,-0.885}, {0,0,0,-0.1733,-0.0525,0.5866}, {0,0,0,-0.1732,0.0534,-0.5965}, {-0.0048,-1.114,-1.0183,2.137,-0.0943,-2.257} },
+			{ 0.2667, {0,0,2.2839,2.9159,0,0}, {0,0,0,0.1458,0,0}, {0.5562,-0.1269,-0.0742,0.5332,1.6091,0.595}, {-0.4706,0.0094,0.1944,0.8914,-1.2521,-0.9264}, {0,0,0,-0.1695,-0.0536,0.6105}, {0,0,0,-0.1695,0.0537,-0.6117}, {-0.0006,-0.9991,-1.0327,2.1929,-0.0503,-2.2086} },
+			{ 0.3, {0,0,2.2807,-2.8038,0,0}, {0,0,0,0.1255,0,0}, {0.5586,-0.1177,-0.0694,0.5374,1.6095,0.5983}, {-0.4427,0.0365,0.1771,0.8586,-1.2561,-0.9322}, {0,0,0,-0.1693,-0.0521,0.595}, {0,0,0,-0.1693,0.0521,-0.595}, {0,-0.9827,-1.0347,2.2012,-0.044,-2.2012} },
+			{ 0.3333, {0,0,2.2568,-2.2326,0,0}, {0,0,0,0.0862,0,0}, {0.5586,-0.1177,-0.0694,0.5374,1.6095,0.5983}, {-0.4427,0.0365,0.1771,0.8586,-1.2561,-0.9322}, {0,0,0,-0.1701,-0.048,0.5482}, {0,0,0,-0.1701,0.048,-0.5482}, {0,-0.9827,-1.0347,2.2012,-0.044,-2.2012} },
+			{ 0.3667, {0,0,2.2131,-1.6755,0,0}, {0,0,0,0.036,0,0}, {0.5586,-0.1177,-0.0694,0.5374,1.6095,0.5983}, {-0.4427,0.0365,0.1771,0.8586,-1.2561,-0.9322}, {0,0,0,-0.1711,-0.0423,0.4839}, {0,0,0,-0.1711,0.0423,-0.4839}, {0,-0.9827,-1.0347,2.2012,-0.044,-2.2012} },
+			{ 0.4, {0,0,2.164,-1.1556,0,0}, {0,0,0,-0.0155,0,0}, {0.5586,-0.1177,-0.0694,0.5374,1.6095,0.5983}, {-0.4427,0.0365,0.1771,0.8586,-1.2561,-0.9322}, {0,0,0,-0.172,-0.0361,0.4131}, {0,0,0,-0.172,0.0361,-0.4131}, {0,-0.9827,-1.0347,2.2012,-0.044,-2.2012} },
+			{ 0.4333, {0,0,2.1041,-0.6399,0,0}, {0,0,0,-0.0733,0,0}, {0.5586,-0.1177,-0.0694,0.5374,1.6095,0.5983}, {-0.4427,0.0365,0.1771,0.8586,-1.2561,-0.9322}, {0,0,0,-0.173,-0.0284,0.3247}, {0,0,0,-0.173,0.0284,-0.3247}, {0,-0.9827,-1.0347,2.2012,-0.044,-2.2012} },
+			{ 0.4667, {0,0,2.0329,-0.1901,0,0}, {0,0,0,-0.1342,0,0}, {0.5586,-0.1177,-0.0694,0.5374,1.6095,0.5983}, {-0.4427,0.0365,0.1771,0.8586,-1.2561,-0.9322}, {0,0,0,-0.1738,-0.0202,0.2309}, {0,0,0,-0.1738,0.0202,-0.2309}, {0,-0.9827,-1.0347,2.2012,-0.044,-2.2012} },
+			{ 0.5, {0,0,1.968,0.031,0,0}, {0,0,0,-0.1803,0,0}, {0.5586,-0.1177,-0.0694,0.5374,1.6095,0.5983}, {-0.4427,0.0365,0.1771,0.8586,-1.2561,-0.9322}, {0,0,0,-0.1741,-0.0147,0.1683}, {0,0,0,-0.1741,0.0147,-0.1683}, {0,-0.9827,-1.0347,2.2012,-0.044,-2.2012} },
+			{ 0.5333, {0,0,1.844,-0.0122,0,0}, {0,0,0,-0.2452,0,0}, {0.5586,-0.1177,-0.0694,0.5374,1.6095,0.5983}, {-0.4427,0.0365,0.1771,0.8586,-1.2561,-0.9322}, {0,0,0,-0.1744,-0.0091,0.1036}, {0,0,0,-0.1744,0.0091,-0.1036}, {0,-0.9827,-1.0347,2.2012,-0.044,-2.2012} },
+			{ 0.5667, {0,0,1.7729,-0.039,0,0}, {0,0,0,-0.275,0,0}, {0.5578,-0.1195,-0.0696,0.5374,1.6095,0.5983}, {-0.4267,0.0242,0.1729,0.8487,-1.2552,-0.9458}, {0,0,0,-0.1738,-0.0065,0.0745}, {0,0,0,-0.1738,0.0065,-0.0741}, {-0.0005,-0.9852,-1.0334,2.2009,-0.0459,-2.201} },
+			{ 0.6, {0,0,1.8042,-0.0589,0,0}, {0,0,0,-0.2203,0,0}, {0.5374,-0.1587,-0.0757,0.5369,1.6062,0.5989}, {-0.4195,-0.0334,0.172,0.8634,-1.2335,-0.9476}, {0,0,0,-0.1701,-0.0123,0.1438}, {0,0,0,-0.1701,0.0114,-0.134}, {-0.0108,-1.0409,-1.005,2.1948,-0.0872,-2.1946} },
+			{ 0.6333, {0,0,1.8279,-0.0711,0,0}, {0,0,0,-0.1457,0,0}, {0.5277,-0.1804,-0.0769,0.5394,1.6026,0.6002}, {-0.4183,-0.0601,0.1719,0.8706,-1.225,-0.9457}, {0,0,0,-0.1641,-0.0186,0.2258}, {0,0,0,-0.1642,0.0174,-0.2112}, {-0.0163,-1.0694,-0.9901,2.1918,-0.108,-2.191} },
+			{ 0.6667, {0,0,1.695,-0.0674,0,0.0002}, {0,0,0,-0.0993,0,-0.0001}, {0.5683,-0.095,-0.0594,0.5448,1.598,0.6074}, {-0.3868,0.1072,0.132,0.7644,-1.2907,-0.943}, {0,0,0,-0.1538,-0.0183,0.2369}, {0,0,0,-0.1537,0.019,-0.2455}, {0.0067,-0.9373,-1.0581,2.2074,-0.0093,-2.2064} },
+			{ 0.7, {0,0,1.3749,-0.0441,-0.0001,0.0049}, {0,0,0,-0.082,-0.0001,-0.0029}, {0.4975,-0.0039,-0.0315,0.493,1.5201,0.7876}, {-0.3922,0.5102,0.0985,0.5567,-1.5066,-0.8763}, {0,0,0,-0.138,-0.0105,0.1522}, {0,0,0,-0.1376,0.017,-0.2458}, {0.0227,-0.5905,-1.2327,-2.1891,-0.2655,2.1477} },
+			{ 0.7333, {0,0,0.9696,-0.0111,-0.0001,0.011}, {0,0,0,-0.0759,-0.0003,-0.0066}, {0.4613,0.0671,-0.0128,0.4729,1.3965,1.0174}, {-0.3861,0.8595,0.1275,0.5057,-1.5491,-0.8413}, {0,0,0,-0.1191,-0.0016,0.0276}, {0,0,0,-0.1186,0.0137,-0.2302}, {0.0245,-0.1419,-1.4069,-2.1544,-0.5886,1.9241} },
+			{ 0.7667, {0,0,0.5782,0.0194,0.0001,0.0116}, {0,0,0,-0.0742,-0.0003,-0.007}, {0.4362,0.0494,-0.0067,0.4409,1.2804,1.2623}, {-0.3353,0.4943,0.3929,0.3895,-1.7516,-1.3873}, {0,0,0,-0.1008,0.0039,-0.0777}, {0,0,0,-0.1006,0.0099,-0.1958}, {0.0399,0.2543,-1.4952,-2.1734,-0.8107,1.5897} },
+			{ 0.8, {0,0,0.3,0.0349,0,0}, {0,0,0,-0.0698,0,0}, {0.4095,0.0513,0.0409,0.3959,1.2206,1.3665}, {-0.1418,0.2021,0.2868,0.2119,-1.5888,-1.7393}, {0,0,0,-0.0872,0.0046,-0.1047}, {0,0,0,-0.0871,0.0061,-0.1395}, {0.1085,0.4659,-1.4763,-2.2421,-0.9284,1.2723} },
+			{ 0.8333, {0,0,0.1657,0.0314,-0.0004,-0.0284}, {0,0,0,-0.0606,0.0005,0.0165}, {0.3777,0.0523,0.3034,0.4709,1.222,1.2965}, {-0.4167,0.088,0.4834,0.6597,-1.6658,-1.8433}, {0,0,0,-0.0793,0.0009,-0.0221}, {0,0,0,-0.0793,0.0019,-0.0476}, {0.2684,0.4422,-1.3495,-2.4244,-1.0397,0.8947} },
+			{ 0.8667, {0,0,0.1143,0.0165,-0.0006,-0.0687}, {0,0,0,-0.0503,0.001,0.0396}, {0.0917,-0.0337,0.4088,0.3375,1.1138,1.2005}, {-0.42,-0.2062,0.5294,1.5542,-0.9566,-1.5561}, {0,0,0,-0.0745,-0.0049,0.1311}, {0,0,0,-0.0746,-0.0028,0.075}, {0.4718,0.2611,-1.1987,-2.636,-1.2703,0.3308} },
+			{ 0.9, {0,0,0.1081,-0.0044,0.0002,-0.1138}, {0,0,0,-0.0413,0.0014,0.0661}, {-0.0955,0.0458,0.4204,0.2922,0.8577,0.9495}, {-0.0837,-0.0519,0.2984,0.9368,-0.6489,-1.4983}, {0,0,0,-0.0715,-0.0112,0.3092}, {0,0,0,-0.0719,-0.0073,0.2029}, {0.6833,-0.0029,-1.1092,2.6564,1.5997,0.1877} },
+			{ 0.9333, {0,0,0.1088,-0.0257,0.002,-0.1564}, {0,0,0,-0.0357,0.0017,0.0925}, {-0.2147,0.0096,0.2685,0.1065,0.6547,0.8066}, {-0.3296,-0.0657,0.1421,0.7482,-0.6259,-1.2961}, {0,0,0,-0.0693,-0.0165,0.4667}, {0,0,0,-0.07,-0.011,0.3106}, {0.8721,-0.23,-1.0664,2.3524,1.6849,0.4024} },
+			{ 0.9667, {0,0,0.086,-0.0438,0.0042,-0.1919}, {0,0,0,-0.0356,0.0021,0.1172}, {-0.2236,0.0134,0.2401,0.0363,0.596,0.7521}, {-0.4382,-0.0521,-0.0352,0.6491,-0.5448,-1.1847}, {0,0,0,-0.0672,-0.0197,0.5693}, {0,0,0,-0.0683,-0.0131,0.3789}, {0.9552,-0.2964,-1.0669,2.2106,1.7387,0.4419} },
+			{ 1, {0,0,0.0603,-0.065,0.0075,-0.2298}, {0,0,0,-0.0403,0.0029,0.1462}, {-0.2265,0.0488,0.2309,0.0066,0.5851,0.7717}, {-0.5023,-0.0803,-0.0452,0.6456,-0.5382,-1.1601}, {0,0,0,-0.0659,-0.0225,0.6564}, {0,0,0,-0.0674,-0.0147,0.4295}, {0.9665,-0.2575,-1.0981,2.1301,1.7904,0.4191} },
+			{ 1.0333, {0,0,0.0381,-0.0879,0.0119,-0.2683}, {0,0,0,-0.0479,0.0043,0.177}, {-0.2348,0.0893,0.2285,0.0058,0.5838,0.8484}, {-0.5106,-0.0666,-0.0439,0.6351,-0.53,-1.1605}, {0,0,0,-0.0653,-0.0251,0.7338}, {0,0,0,-0.0671,-0.016,0.4683}, {0.9358,-0.1601,-1.1459,2.0767,1.842,0.3677} },
+			{ 1.0667, {0,0,0.0203,-0.1095,0.0167,-0.3033}, {0,0,0,-0.0565,0.0058,0.2059}, {-0.2704,0.0548,0.2197,0.0154,0.5685,1.0076}, {-0.4987,-0.0113,-0.0246,0.6291,-0.528,-1.1592}, {0,0,0,-0.0651,-0.0274,0.7976}, {0,0,0,-0.0674,-0.0171,0.4961}, {0.8832,-0.0373,-1.1986,2.04,1.8925,0.3045} },
+			{ 1.1, {0,0,0.0076,-0.1268,0.0212,-0.3307}, {0,0,0,-0.0641,0.0074,0.229}, {-0.2645,0.045,0.1977,0.0549,0.5248,1.1362}, {-0.4595,0.0176,-0.016,0.6178,-0.524,-1.1889}, {0,0,0,-0.0652,-0.0293,0.844}, {0,0,0,-0.0678,-0.0178,0.5139}, {0.8292,0.0776,-1.2449,2.016,1.9365,0.2446} },
+			{ 1.1333, {0,0,0.0009,-0.1368,0.024,-0.3463}, {0,0,0,-0.0688,0.0084,0.2424}, {-0.25,0.0419,0.1815,0.0855,0.4994,1.2118}, {-0.4205,0.0257,-0.0262,0.6051,-0.5104,-1.2222}, {0,0,0,-0.0653,-0.0303,0.869}, {0,0,0,-0.0682,-0.0182,0.5224}, {0.793,0.1512,-1.2734,2.0038,1.9643,0.2055} },
+		},
+	},
+}
+
+local function findImport()
+	local imp = SS:FindFirstChild("ShockwaveHammer") and SS.ShockwaveHammer:FindFirstChild("_Import")
+	if imp then return imp, true end
+	for _, c in ipairs(workspace:GetChildren()) do
+		if (c:IsA("Model") or c:IsA("Folder")) and c:FindFirstChild("Hammer_Normal", true) and c:FindFirstChild("Hammer_Gold", true) then
+			return c, false
+		end
+	end
+	return nil
+end
+
+local function config()
+	local m = RS:FindFirstChild("HAMMER_CONFIG")
+	local ok, C = pcall(function() return m and require(m) end)
+	return (ok and type(C) == "table") and C or {}
+end
+
+-- repère canon dans la pièce importée : l'axe du manche est celui où se trouve le repère de la masse (Hammer_Marker)
+local function canonFrame(part, marker)
+	local s = part.Size
+	local axes = { { Vector3.xAxis, s.X }, { Vector3.yAxis, s.Y }, { Vector3.zAxis, s.Z } }
+	local shaft, sign = 2, 1
+	if marker then
+		local o = part.CFrame:PointToObjectSpace(marker.Position)
+		local a = { math.abs(o.X), math.abs(o.Y), math.abs(o.Z) }
+		shaft = (a[1] >= a[2] and a[1] >= a[3]) and 1 or ((a[2] >= a[3]) and 2 or 3)
+		sign = ({ o.X, o.Y, o.Z })[shaft] >= 0 and 1 or -1
+	else
+		shaft = (s.X >= s.Y and s.X >= s.Z) and 1 or ((s.Y >= s.Z) and 2 or 3)
+	end
+	local others = {}
+	for i = 1, 3 do if i ~= shaft then table.insert(others, i) end end
+	local w = axes[others[1]][2] >= axes[others[2]][2] and others[1] or others[2]
+	local Y = axes[shaft][1] * sign
+	local X = axes[w][1]
+	local Z = X:Cross(Y)
+	return CFrame.fromMatrix(Vector3.zero, X, Y, Z), axes[shaft][2]
+end
+
+local function att(parent, name, cf)
+	local a = Instance.new("Attachment")
+	a.Name = name
+	a.CFrame = cf
+	a.Parent = parent
+	return a
+end
+
+local function buildTool(variant, src, marker, C)
+	local S = tonumber(C.Scale) or 1
+	local rc, len = canonFrame(src, marker)
+	local handle = src:Clone()
+	for _, ch in ipairs(handle:GetChildren()) do
+		if not (ch:IsA("SurfaceAppearance") or ch:IsA("Decal") or ch:IsA("Texture")) then ch:Destroy() end
+	end
+	handle.Name = "Handle"
+	handle.Size = handle.Size * ((GEO.Length * S) / math.max(len, 1e-3))
+	handle.CFrame = CFrame.new()
+	handle.Anchored, handle.CanCollide, handle.CanTouch, handle.CanQuery, handle.Massless = false, false, false, false, true
+	local tool = Instance.new("Tool")
+	tool.Name = "Hammer_" .. variant
+	tool.CanBeDropped = false
+	tool.RequiresHandle = true
+	handle.Parent = tool
+	local function canon(p) return rc * CFrame.new(p * S) end
+	-- 🌠 points des traînées (2 bouts de la masse) + centre de la masse (éclaboussure, étoiles)
+	att(handle, "HeadCenter", canon(Vector3.new(0, GEO.HeadY, 0)))
+	att(handle, "TrailA1", canon(Vector3.new(GEO.HeadHalfW * 0.95, GEO.HeadY - GEO.HeadHalfH, 0)))
+	att(handle, "TrailA2", canon(Vector3.new(GEO.HeadHalfW * 0.95, GEO.HeadY + GEO.HeadHalfH, 0)))
+	att(handle, "TrailB1", canon(Vector3.new(-GEO.HeadHalfW * 0.95, GEO.HeadY - GEO.HeadHalfH, 0)))
+	att(handle, "TrailB2", canon(Vector3.new(-GEO.HeadHalfW * 0.95, GEO.HeadY + GEO.HeadHalfH, 0)))
+	-- 🏅 médaillon numéroté : celui de la faux (même pièce, même numéro, même pendule), un peu plus grand
+	local scy = SS:FindFirstChild("JackScythe")
+	local stool = scy and (scy:FindFirstChild("JackScythe_" .. variant) or scy:FindFirstChild("JackScythe_Normal"))
+	local smedal = stool and stool:FindFirstChild("Medal")
+	local smotor = stool and stool:FindFirstChild("Handle") and stool.Handle:FindFirstChild("Motor_Medal")
+	local medalOk = false
+	if smedal and smotor then
+		local ms = ((C.Effects or {}).MedalScale or 1.4) * S
+		local medal = smedal:Clone()
+		for _, ch in ipairs(medal:GetChildren()) do if ch:IsA("JointInstance") or ch:IsA("WeldConstraint") then ch:Destroy() end end
+		medal.Size = medal.Size * ms
+		for _, a in ipairs(medal:GetChildren()) do
+			if a:IsA("Attachment") then a.Position = a.Position * ms end
+		end
+		local c1 = smotor.C1
+		c1 = CFrame.new(c1.Position * ms) * c1.Rotation
+		local m = Instance.new("Motor6D")
+		m.Name = "Motor_Medal"
+		m.Part0, m.Part1 = handle, medal
+		m.C0 = canon(GEO.MedalPivot)
+		m.C1 = c1
+		m:SetAttribute("Length", (smotor:GetAttribute("Length") or 0.46) * ms)
+		medal.CFrame = handle.CFrame * m.C0 * c1:Inverse()
+		medal.Anchored, medal.CanCollide, medal.CanTouch, medal.CanQuery, medal.Massless = false, false, false, false, true
+		medal.Parent = tool
+		m.Parent = handle
+		for _, nm in ipairs({ "PlaqueFace", "PlaqueFaceBack" }) do
+			local sf = stool:FindFirstChild(nm)
+			if sf then
+				local rel = smedal.CFrame:ToObjectSpace(sf.CFrame)
+				local f = sf:Clone()
+				for _, ch in ipairs(f:GetChildren()) do if ch:IsA("WeldConstraint") or ch:IsA("JointInstance") then ch:Destroy() end end
+				f.Size = f.Size * ms
+				f.CFrame = medal.CFrame * (CFrame.new(rel.Position * ms) * rel.Rotation)
+				f.Anchored, f.CanCollide, f.CanTouch, f.CanQuery, f.Massless = false, false, false, false, true
+				f.Parent = tool
+				local w = Instance.new("WeldConstraint")
+				w.Name = "Weld_" .. nm
+				w.Part0, w.Part1 = medal, f
+				w.Parent = f
+				for _, d in ipairs(f:GetDescendants()) do
+					if d:IsA("TextLabel") and (d.Name == "Serial" or d.Name == "SerialShine") then d.Text = "#0" end
+				end
+			end
+		end
+		medalOk = true
+	end
+	-- 🦴 moteur « HammerGrip » (Torso → Handle) : C1 = repère canon dans la pièce (+ décalage si Scale ≠ 1)
+	local c1 = rc * CFrame.new(0, GEO.GripY * (S - 1), 0)
+	tool:SetAttribute("GripC1", c1)
+	tool:SetAttribute("ShockwaveHammer", true)
+	tool:SetAttribute("Gold", variant == "Gold")
+	tool:SetAttribute("InstalledBy", ID)
+	-- prise par défaut (une fraction de seconde, avant que le moteur prenne le relais)
+	tool.Grip = rc * CFrame.new(0, GEO.GripY * S, 0)
+	return tool, medalOk
+end
+
+-- 🎬 KeyframeSequence depuis les données (Pose.CFrame = Motor6D.Transform ; Handle = moteur HammerGrip du torse)
+local LIMBS = { "Head", "Right Arm", "Left Arm", "Right Leg", "Left Leg", "Handle" }
+local function poseCF(v)
+	local ax = Vector3.new(v[4], v[5], v[6])
+	local ang = ax.Magnitude
+	local r = ang > 1e-6 and CFrame.fromAxisAngle(ax / ang, ang) or CFrame.new()
+	return CFrame.new(v[1], v[2], v[3]) * r
+end
+local function buildKFS(name, a)
+	local k = Instance.new("KeyframeSequence")
+	k.Name = "Hammer_" .. name
+	k.Loop = a.Loop == true
+	pcall(function() k.Priority = Enum.AnimationPriority[a.Priority] end)
+	local idx = {}
+	for i, j in ipairs(a.Joints) do idx[j] = i end
+	local frames = {}
+	for _, fr in ipairs(a.Frames) do
+		local kf = Instance.new("Keyframe")
+		kf.Time = fr[1]
+		local root = Instance.new("Pose")
+		root.Name = "HumanoidRootPart"
+		root.Weight = 0
+		root.Parent = kf
+		local torso = Instance.new("Pose")
+		torso.Name = "Torso"
+		torso.CFrame = poseCF(fr[1 + idx.Torso])
+		torso.EasingStyle = Enum.PoseEasingStyle.Linear
+		torso.Parent = root
+		for _, j in ipairs(LIMBS) do
+			if idx[j] then
+				local p = Instance.new("Pose")
+				p.Name = j
+				p.CFrame = poseCF(fr[1 + idx[j]])
+				p.EasingStyle = Enum.PoseEasingStyle.Linear
+				p.Parent = torso
+			end
+		end
+		kf.Parent = k
+		table.insert(frames, kf)
+	end
+	for _, mk in ipairs(a.Markers or {}) do
+		local best, bd = nil, math.huge
+		for _, kf in ipairs(frames) do
+			local d = math.abs(kf.Time - mk[1])
+			if d < bd then best, bd = kf, d end
+		end
+		if best then
+			local m = Instance.new("KeyframeMarker")
+			m.Name = mk[2]
+			m.Parent = best
+		end
+	end
+	return k
+end
+
+local function state()
+	local f = SS:FindFirstChild("ShockwaveHammer")
+	local ce = SS:FindFirstChild("ChristmasEventTools")
+	local tpl = ce and ce:FindFirstChild("ShockwaveHammer")
+	local na = RS:FindFirstChild("NpcAnimations")
+	local af = na and na:FindFirstChild("ShockwaveHammer")
+	return f, ce, tpl, na, af
+end
+
+function H.precheck(reverse)
+	return nil
+end
+
+function H.prepare(reverse)
+	local f, ce, tpl, na, af = state()
+	local lines = {}
+	local mine = function(x) return x and x:GetAttribute("InstalledBy") == ID end
+	if reverse then
+		if mine(f) then table.insert(lines, "🔨 ServerStorage ▸ ShockwaveHammer retiré (l'import 3D retourne dans Workspace)") end
+		if mine(tpl) then table.insert(lines, "🎄 ChristmasEventTools ▸ ShockwaveHammer retiré (palier t10 → « COMING SOON »)") end
+		if mine(af) then table.insert(lines, "🎬 NpcAnimations ▸ ShockwaveHammer retiré") end
+		return { installed = mine(f) or mine(tpl) or mine(af), lines = lines }
+	end
+	local imp, stored = findImport()
+	if imp then
+		table.insert(lines, stored and "🔨 refabrique les 2 marteaux depuis ServerStorage ▸ ShockwaveHammer ▸ _Import"
+			or ("🔨 fabrique les 2 marteaux depuis Workspace ▸ " .. imp.Name .. " (rangé ensuite dans ServerStorage ▸ ShockwaveHammer ▸ _Import)"))
+	else
+		table.insert(lines, "⚠️ pas d'import du marteau : fais d'abord Import 3D de ShockwaveHammer.glb dans Workspace")
+	end
+	if not (SS:FindFirstChild("JackScythe") and SS.JackScythe:FindFirstChild("JackScythe_Normal")) then
+		table.insert(lines, "⚠️ ServerStorage ▸ JackScythe introuvable : les marteaux seront faits SANS médaillon")
+	end
+	table.insert(lines, "🎄 ServerStorage ▸ ChristmasEventTools ▸ ShockwaveHammer (le palier t10 devient achetable)")
+	table.insert(lines, "🎬 5 animations : ReplicatedStorage ▸ NpcAnimations ▸ ShockwaveHammer")
+	return { installed = mine(f) or mine(tpl) or mine(af), lines = lines }
+end
+
+function H.apply()
+	local out = {}
+	local C = config()
+	-- 🎬 animations (toujours : elles ne dépendent pas de l'import)
+	local na = RS:FindFirstChild("NpcAnimations")
+	if not na then
+		na = Instance.new("Folder")
+		na.Name = "NpcAnimations"
+		na:SetAttribute("InstalledBy", ID)
+		na.Parent = RS
+	end
+	local old = na:FindFirstChild("ShockwaveHammer")
+	if old then old:Destroy() end
+	local af = Instance.new("Folder")
+	af.Name = "ShockwaveHammer"
+	af:SetAttribute("InstalledBy", ID)
+	local n = 0
+	for _, key in ipairs({ "Idle", "Run", "Air", "Equip", "Bounce" }) do
+		local a = ANIMS[key]
+		if a then buildKFS(key, a).Parent = af ; n += 1 end
+	end
+	af.Parent = na
+	table.insert(out, ("🎬 %d animations : ReplicatedStorage ▸ NpcAnimations ▸ ShockwaveHammer (clic droit ▸ Save to Roblox, puis colle les IDs dans HAMMER_CONFIG)"):format(n))
+
+	-- 🔨 outils
+	local imp = findImport()
+	if not imp then
+		table.insert(out, "⚠️ [ERREUR] pas d'import du marteau : Import 3D de ShockwaveHammer.glb dans Workspace, puis relance l'installeur")
+		return out
+	end
+	local normal = imp:FindFirstChild("Hammer_Normal", true)
+	local gold = imp:FindFirstChild("Hammer_Gold", true)
+	local marker = imp:FindFirstChild("Hammer_Marker", true)
+	if not (normal and normal:IsA("BasePart") and gold and gold:IsA("BasePart")) then
+		table.insert(out, "⚠️ [ERREUR] l'import ne contient pas Hammer_Normal et Hammer_Gold (MeshParts)")
+		return out
+	end
+	-- le repère de la masse doit être mesuré par rapport à la version normale (même origine dans le fichier)
+	local markerN = marker
+	local f = SS:FindFirstChild("ShockwaveHammer")
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = "ShockwaveHammer"
+		f:SetAttribute("InstalledBy", ID)
+		f.Parent = SS
+	end
+	for _, nm in ipairs({ "Hammer_Normal", "Hammer_Gold" }) do
+		local o = f:FindFirstChild(nm)
+		if o then o:Destroy() end
+	end
+	local tN, okN = buildTool("Normal", normal, markerN, C)
+	-- doré : même maillage, même repère (le repère est mesuré sur la normale puis appliqué à la dorée)
+	local tG, okG = buildTool("Gold", gold, markerN and (function()
+		local fake = Instance.new("Part")
+		fake.CFrame = gold.CFrame * normal.CFrame:ToObjectSpace(markerN.CFrame)
+		return fake
+	end)() or nil, C)
+	tN.Parent = f
+	tG.Parent = f
+	if imp.Parent ~= f then
+		imp:SetAttribute("FromWorkspace", true)
+		imp.Name = "_Import"
+		imp.Parent = f
+	end
+	table.insert(out, "🔨 marteaux fabriqués : ServerStorage ▸ ShockwaveHammer ▸ Hammer_Normal / Hammer_Gold"
+		.. ((okN and okG) and " (avec le médaillon numéroté)" or " (⚠️ sans médaillon : ServerStorage ▸ JackScythe introuvable)"))
+	-- 🎄 modèle du palier t10 (le pass vérifie qu'il existe pour vendre le palier ; c'est HammerService qui donne le vrai)
+	local ce = SS:FindFirstChild("ChristmasEventTools")
+	if not ce then
+		ce = Instance.new("Folder")
+		ce.Name = "ChristmasEventTools"
+		ce:SetAttribute("InstalledBy", ID)
+		ce.Parent = SS
+	end
+	local oldT = ce:FindFirstChild("ShockwaveHammer")
+	if oldT then oldT:Destroy() end
+	local tpl = tN:Clone()
+	tpl.Name = "ShockwaveHammer"
+	tpl:SetAttribute("InstalledBy", ID)
+	tpl.Parent = ce
+	table.insert(out, "🎄 ServerStorage ▸ ChristmasEventTools ▸ ShockwaveHammer : le palier t10 du pass est achetable")
+	return out
+end
+
+function H.revert()
+	local out = {}
+	local f, ce, tpl, na, af = state()
+	if tpl and tpl:GetAttribute("InstalledBy") == ID then tpl:Destroy() ; table.insert(out, "🎄 modèle du palier t10 retiré") end
+	if ce and ce:GetAttribute("InstalledBy") == ID and #ce:GetChildren() == 0 then ce:Destroy() end
+	if af and af:GetAttribute("InstalledBy") == ID then af:Destroy() ; table.insert(out, "🎬 animations retirées") end
+	if na and na:GetAttribute("InstalledBy") == ID and #na:GetChildren() == 0 then na:Destroy() end
+	if f and f:GetAttribute("InstalledBy") == ID then
+		local imp = f:FindFirstChild("_Import")
+		if imp and imp:GetAttribute("FromWorkspace") then
+			imp:SetAttribute("FromWorkspace", nil)
+			imp.Name = "ShockwaveHammer"
+			imp.Parent = workspace
+			table.insert(out, "🔨 l'import 3D retourne dans Workspace")
+		end
+		f:Destroy()
+		table.insert(out, "🔨 ServerStorage ▸ ShockwaveHammer retiré")
+	end
+	return out
+end
+
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

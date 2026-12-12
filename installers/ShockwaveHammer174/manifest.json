@@ -1,0 +1,56 @@
+{
+ "id": "ShockwaveHammer174",
+ "title": "ShockwaveHammer174 — Shockwave Hammer (palier t10 du pass de Noël) : 150 dorés numérotés, rebond au sol avec onde de choc, 5 animations R6, médaillon numéroté",
+ "version": 1,
+ "marker": "[ShockwaveHammer174]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v4",
+ "bundle": "v174",
+ "targets": [
+  {
+   "path": [
+    "ServerScriptService",
+    "ChristmasEvent_Server"
+   ],
+   "class": "Script",
+   "edits": [
+    "01_give"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "ReplicatedStorage"
+   ],
+   "name": "HAMMER_CONFIG",
+   "class": "ModuleScript",
+   "file": "HAMMER_CONFIG.new.lua"
+  },
+  {
+   "parent": [
+    "ReplicatedStorage"
+   ],
+   "name": "HammerFX",
+   "class": "ModuleScript",
+   "file": "HammerFX.new.lua"
+  },
+  {
+   "parent": [
+    "ServerScriptService"
+   ],
+   "name": "ShockwaveHammer_Server",
+   "class": "Script",
+   "file": "ShockwaveHammer_Server.new.lua"
+  },
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "ShockwaveHammer_Client",
+   "class": "LocalScript",
+   "file": "ShockwaveHammer_Client.new.lua"
+  }
+ ],
+ "hook": "ham174.hook.lua"
+}
