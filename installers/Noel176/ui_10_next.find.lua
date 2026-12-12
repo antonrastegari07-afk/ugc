@@ -1,0 +1,1 @@
+			H.recolor(c.grad, c.edge, (isNext and afford and v.active) and COL.gold or COL.dark)

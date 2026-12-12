@@ -1,0 +1,1 @@
+		H.recolor(r.pgrad, r.pedge, COL.gold)

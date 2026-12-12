@@ -1,0 +1,99 @@
+{
+ "id": "Noel176",
+ "title": "Noel176 — TOUT Noël en une fois : UI du pass + pièce 3D, Shockwave Hammer (pirouette, salto arrière, pieds sur la masse, rebond), vrais rennes de la quête de Santa",
+ "version": 1,
+ "marker": "[Noel176]",
+ "bundle": "v176",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ChristmasEvent_Client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "ui_01_col",
+    "ui_02_pill",
+    "ui_03_getcoins",
+    "ui_04_skip",
+    "ui_05_qready",
+    "ui_06_qbuy",
+    "ui_07_ok",
+    "ui_08_tabs",
+    "ui_09_owned",
+    "ui_10_next"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "ChristmasEvent_Server"
+   ],
+   "class": "Script",
+   "edits": [
+    "ham_01_give"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "SantaQuest",
+    "SantaQuest_Client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "deer_01_ui",
+    "deer_02_build",
+    "deer_03_prompt",
+    "deer_04_launch",
+    "deer_05_refuse",
+    "deer_06_step"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "ReplicatedStorage"
+   ],
+   "name": "HAMMER_CONFIG",
+   "class": "ModuleScript",
+   "file": "HAMMER_CONFIG.new.lua"
+  },
+  {
+   "parent": [
+    "ReplicatedStorage"
+   ],
+   "name": "HammerFX",
+   "class": "ModuleScript",
+   "file": "HammerFX.new.lua"
+  },
+  {
+   "parent": [
+    "ServerScriptService"
+   ],
+   "name": "ShockwaveHammer_Server",
+   "class": "Script",
+   "file": "ShockwaveHammer_Server.new.lua"
+  },
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "ShockwaveHammer_Client",
+   "class": "LocalScript",
+   "file": "ShockwaveHammer_Client.new.lua"
+  },
+  {
+   "parent": [
+    "ReplicatedStorage"
+   ],
+   "name": "ReindeerIdleAnim",
+   "class": "ModuleScript",
+   "file": "ReindeerIdleAnim.new.lua"
+  }
+ ],
+ "hook": "noel176.hook.lua"
+}
