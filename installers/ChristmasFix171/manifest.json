@@ -1,0 +1,23 @@
+{
+ "id": "ChristmasFix171",
+ "title": "ChristmasFix171 — pass de Noël prêt pour le lancement : coins débloqués, début le 12 déc. 11 h (Montréal), paliers comme Halloween +15 %",
+ "version": 1,
+ "marker": "[ChristmasFix171]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v3",
+ "bundle": "v171",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "CHRISTMAS_EVENT_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_date",
+    "02_max",
+    "03_tiers"
+   ]
+  }
+ ],
+ "creates": []
+}

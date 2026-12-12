@@ -1,0 +1,1 @@
+C.StartUTC = { Year = 2026, Month = 12, Day = 12, Hour = 5 }     -- 12 décembre 2026, minuit (Montréal)

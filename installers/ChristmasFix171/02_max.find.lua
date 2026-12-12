@@ -1,0 +1,1 @@
+	MaxBalance = 0,       -- plafond de sécurité
