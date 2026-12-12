@@ -50,8 +50,7 @@
   {
    "path": [
     "ServerScriptService",
-    "anti fly",
-    "tp server"
+    "anti fly/tp server"
    ],
    "class": "Script",
    "edits": [

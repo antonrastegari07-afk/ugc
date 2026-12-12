@@ -1483,7 +1483,7 @@ end
 		Position = UDim2.new(1, -8, 0, 8), ZIndex = 9 }, lock)]=],
 			},
 		} },
-		{ path = { "ServerScriptService", "anti fly", "tp server" }, class = "Script", edits = {
+		{ path = { "ServerScriptService", "anti fly/tp server" }, class = "Script", edits = {
 			{ -- ac_01_helper
 				find = [=[
 local function allowedHorizontalSpeed(hum, tools, floorSpeed)]=],
