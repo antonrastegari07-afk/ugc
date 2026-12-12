@@ -1,0 +1,1 @@
+			H.recolor(c.grad, c.edge, COL.green)   -- [Noel177] carte à toi : vert comme Halloween
