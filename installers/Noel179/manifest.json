@@ -100,6 +100,39 @@
     "b_02_theme",
     "b_03_model"
    ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "tp1v1 new gestion"
+   ],
+   "class": "Script",
+   "edits": [
+    "pvp_01_hammer"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "CHRISTMAS_EVENT_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "xp_01_note",
+    "xp_02_skip",
+    "xp_03_reroll"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "HalloweenEvent_Server"
+   ],
+   "class": "Script",
+   "edits": [
+    "hw_00_set",
+    "hw_01_receipt"
+   ]
   }
  ],
  "creates": [],

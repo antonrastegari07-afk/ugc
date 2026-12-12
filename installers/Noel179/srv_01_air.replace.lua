@@ -16,7 +16,9 @@ local function grounded(c)
 	local s = h:GetState()
 	if s == Enum.HumanoidStateType.Climbing or s == Enum.HumanoidStateType.Swimming or h.SeatPart then return true end
 	airRay.FilterDescendantsInstances = { c }
-	return workspace:Raycast(hrp.Position, Vector3.new(0, -12, 0), airRay) ~= nil
+	-- le serveur voit le joueur avec un peu de retard : en pleine chute, il compte comme posé un peu plus tôt
+	local fall = math.max(0, -hrp.AssemblyLinearVelocity.Y)
+	return workspace:Raycast(hrp.Position, Vector3.new(0, -math.min(12 + fall * 0.35, 60), 0), airRay) ~= nil
 end
 local function watchAir()
 	if airConn then return end

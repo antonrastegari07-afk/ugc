@@ -385,6 +385,16 @@ do
 				end
 			end
 			root.Visible, dim.Visible = false, false
+			-- l'outil en main est rangé dans le sac (PAS retiré) : un clic dans la scène ne doit pas lancer un vrai rebond / tir
+			SR.unequipped = nil
+			pcall(function()
+				local c = player.Character
+				local h = c and c:FindFirstChildOfClass("Humanoid")
+				local t = c and c:FindFirstChildOfClass("Tool")
+				if h and t then SR.unequipped = t h:UnequipTools() end
+			end)
+			-- réapparition pendant l'aperçu : on ferme la scène (caméra et contrôles rendus)
+			SR.respawn = player.CharacterAdded:Connect(function() task.defer(hammerInfo.close) end)
 			pcall(function()
 				SR.controls = require(player:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule")):GetControls()
 				SR.controls:Disable()
@@ -410,6 +420,18 @@ do
 				end)
 			end
 			SR.cam = nil
+			if SR.respawn then SR.respawn:Disconnect() SR.respawn = nil end
+			-- l'outil qu'on avait rangé revient en main (s'il est toujours dans le sac)
+			local t = SR.unequipped
+			SR.unequipped = nil
+			if t then
+				pcall(function()
+					local c = player.Character
+					local h = c and c:FindFirstChildOfClass("Humanoid")
+					local bp = player:FindFirstChildOfClass("Backpack")
+					if h and h.Health > 0 and bp and t.Parent == bp then h:EquipTool(t) end
+				end)
+			end
 			root.Visible, dim.Visible = true, true
 		end
 	end

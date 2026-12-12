@@ -1363,6 +1363,16 @@ do
 				end
 			end
 			root.Visible, dim.Visible = false, false
+			-- l'outil en main est rangé dans le sac (PAS retiré) : un clic dans la scène ne doit pas lancer un vrai rebond / tir
+			SR.unequipped = nil
+			pcall(function()
+				local c = player.Character
+				local h = c and c:FindFirstChildOfClass("Humanoid")
+				local t = c and c:FindFirstChildOfClass("Tool")
+				if h and t then SR.unequipped = t h:UnequipTools() end
+			end)
+			-- réapparition pendant l'aperçu : on ferme la scène (caméra et contrôles rendus)
+			SR.respawn = player.CharacterAdded:Connect(function() task.defer(hammerInfo.close) end)
 			pcall(function()
 				SR.controls = require(player:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule")):GetControls()
 				SR.controls:Disable()
@@ -1388,6 +1398,18 @@ do
 				end)
 			end
 			SR.cam = nil
+			if SR.respawn then SR.respawn:Disconnect() SR.respawn = nil end
+			-- l'outil qu'on avait rangé revient en main (s'il est toujours dans le sac)
+			local t = SR.unequipped
+			SR.unequipped = nil
+			if t then
+				pcall(function()
+					local c = player.Character
+					local h = c and c:FindFirstChildOfClass("Humanoid")
+					local bp = player:FindFirstChildOfClass("Backpack")
+					if h and h.Health > 0 and bp and t.Parent == bp then h:EquipTool(t) end
+				end)
+			end
 			root.Visible, dim.Visible = true, true
 		end
 	end
@@ -1577,7 +1599,9 @@ local function grounded(c)
 	local s = h:GetState()
 	if s == Enum.HumanoidStateType.Climbing or s == Enum.HumanoidStateType.Swimming or h.SeatPart then return true end
 	airRay.FilterDescendantsInstances = { c }
-	return workspace:Raycast(hrp.Position, Vector3.new(0, -12, 0), airRay) ~= nil
+	-- le serveur voit le joueur avec un peu de retard : en pleine chute, il compte comme posé un peu plus tôt
+	local fall = math.max(0, -hrp.AssemblyLinearVelocity.Y)
+	return workspace:Raycast(hrp.Position, Vector3.new(0, -math.min(12 + fall * 0.35, 60), 0), airRay) ~= nil
 end
 local function watchAir()
 	if airConn then return end
@@ -1725,6 +1749,101 @@ end]=],
 				end)
 			end
 		end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "tp1v1 new gestion" }, class = "Script", edits = {
+			{ -- pvp_01_hammer
+				find = [=[
+local function isArenaTool(t)
+	return t:GetAttribute("ArenaWeapon") == true or t:GetAttribute("JackScythe") ~= nil]=],
+				replace = [=[
+-- [Noel179] 🔨 le Shockwave Hammer reste en PvP comme la faux (HAMMER_CONFIG ▸ KeepInPvP, vrai par défaut).
+--   Avant : l'arène le mettait de côté, le serveur du marteau le redonnait aussitôt, l'arène le reprenait…
+--   (le marteau « disparaissait » et des copies revenaient à la sortie). Avec KeepInPvP = false, l'arène
+--   le met de côté et le rend à la sortie, et le serveur du marteau ne le redonne pas pendant le PvP.
+local hammerPvP = { t = -1000, keep = true }
+local function hammerKeptInPvP()
+	if os.clock() - hammerPvP.t > 30 then
+		hammerPvP.t = os.clock()
+		local m = game:GetService("ReplicatedStorage"):FindFirstChild("HAMMER_CONFIG")
+		local ok, c = pcall(function() return m and require(m) end)
+		hammerPvP.keep = not (ok and type(c) == "table" and c.KeepInPvP == false)
+	end
+	return hammerPvP.keep
+end
+local function isArenaTool(t)
+	if t:GetAttribute("ShockwaveHammer") == true and hammerKeptInPvP() then return true end   -- [Noel179]
+	return t:GetAttribute("ArenaWeapon") == true or t:GetAttribute("JackScythe") ~= nil]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "CHRISTMAS_EVENT_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- xp_01_note
+				find = [=[
+--    ⚠️ Crée de NOUVEAUX produits pour Noël (ne réutilise pas ceux d'Halloween).]=],
+				replace = [=[
+--    [Noel179] MÊMES produits qu'Halloween (mêmes prix) : après la fin d'Halloween, ces achats vont au pass de Noël.]=],
+			},
+			{ -- xp_02_skip
+				find = [=[
+		{ Count = 1, ProductId = 0, Price = 19 },
+		{ Count = 3, ProductId = 0, Price = 54 },
+		{ Count = 5, ProductId = 0, Price = 85 },]=],
+				replace = [=[
+		{ Count = 1, ProductId = 3721719438, Price = 19 },   -- [Noel179] même produit que le pass d'Halloween
+		{ Count = 3, ProductId = 3721719691, Price = 54 },
+		{ Count = 5, ProductId = 3721719778, Price = 85 },]=],
+			},
+			{ -- xp_03_reroll
+				find = [=[
+	RerollQuest = { ProductId = 0, Price = 19 },]=],
+				replace = [=[
+	RerollQuest = { ProductId = 3721719937, Price = 19 },   -- [Noel179] même produit que le pass d'Halloween]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "HalloweenEvent_Server" }, class = "Script", edits = {
+			{ -- hw_00_set
+				find = [=[
+-- appelé par TON ProcessReceiptHandler (bloc fourni) ; nil = pas un produit de l'event
+local function processReceipt(info)]=],
+				replace = [=[
+-- [Noel179] produits du pass de Noël (lus dans sa config, même si son script n'a pas encore démarré)
+local function xmasProduct(id)
+	local m = game:GetService("ReplicatedStorage"):FindFirstChild("CHRISTMAS_EVENT_CONFIG")
+	local ok, X = pcall(function() return m and require(m) end)
+	local R = ok and type(X) == "table" and type(X.Robux) == "table" and X.Robux or {}
+	for _, s in ipairs(R.SkipTier or {}) do if tonumber(s.ProductId) == id then return true end end
+	return type(R.RerollQuest) == "table" and tonumber(R.RerollQuest.ProductId) == id
+end
+-- appelé par TON ProcessReceiptHandler (bloc fourni) ; nil = pas un produit de l'event
+local function processReceipt(info)]=],
+			},
+			{ -- hw_01_receipt
+				find = [=[
+	local uid = player.UserId
+	-- un achat rejoué arrive souvent juste à la connexion : on attend que la sauvegarde soit chargée et posée
+	local tw = os.clock()
+	while player.Parent and not settledOk(uid) and os.clock() - tw < 90 do task.wait(0.5) end
+	if applyProduct(player, prod, tostring(info.PurchaseId), false) then return GRANTED end
+	return NOT_YET
+end
+_G.HalloweenEventReceipt = processReceipt]=],
+				replace = [=[
+	local uid = player.UserId
+	-- un achat rejoué arrive souvent juste à la connexion : on attend que la sauvegarde soit chargée et posée
+	local tw = os.clock()
+	while player.Parent and not settledOk(uid) and os.clock() - tw < 90 do task.wait(0.5) end
+	-- [Noel179] 🎄 le pass de Noël utilise les MÊMES produits : une fois Halloween fini, un achat de ces produits
+	--   est pour Noël (sauf un reçu qu'Halloween a DÉJÀ appliqué, rejoué par Roblox : il reste à Halloween).
+	if not active() and xmasProduct(info.ProductId) then
+		local st = pd(uid)
+		if st and st.d and type(st.d.rc) == "table" and table.find(st.d.rc, tostring(info.PurchaseId)) then return GRANTED end
+		if type(_G.ChristmasEventReceipt) ~= "function" then return NOT_YET end   -- Noël pas encore prêt : Roblox rejouera
+		return nil                                                                -- → bloc « Pass de Noël » juste après
+	end
+	if applyProduct(player, prod, tostring(info.PurchaseId), false) then return GRANTED end
+	return NOT_YET
+end
+_G.HalloweenEventReceipt = processReceipt]=],
 			},
 		} },
 	},
