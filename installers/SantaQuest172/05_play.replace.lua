@@ -1,0 +1,1 @@
+		local M = payload.Cinematic and DV.cineFor(s)        -- [SantaQuest172] le module de la chaîne (Jack ou Santa)

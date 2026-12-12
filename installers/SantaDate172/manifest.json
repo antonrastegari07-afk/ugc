@@ -1,0 +1,21 @@
+{
+ "id": "SantaDate172",
+ "title": "SantaDate172 — Santa annonce le début de l'event de Noël à la bonne heure (12 déc. 11 h Montréal = 16 h UTC, comme le pass)",
+ "version": 1,
+ "marker": "[SantaDate172]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v3",
+ "bundle": "v172",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "NPC_DIALOG_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_date"
+   ]
+  }
+ ],
+ "creates": []
+}

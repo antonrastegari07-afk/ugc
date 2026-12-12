@@ -1,0 +1,74 @@
+{
+ "id": "SantaQuest172",
+ "title": "SantaQuest172 — quêtes de Santa : la hotte de cadeaux sur ton dos + les 6 rennes perdus (le grand sapin s'illumine), coins de Noël",
+ "version": 1,
+ "marker": "[SantaQuest172]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v3",
+ "bundle": "v172",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "NPC_DIALOG_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "01_chain",
+    "02_profile"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "NpcDialog_Client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "03_cinefor",
+    "04_ctx",
+    "05_play",
+    "06_cleanup"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "ServerScriptService",
+    "SantaQuest"
+   ],
+   "name": "SANTA_CONFIG",
+   "class": "ModuleScript",
+   "file": "SANTA_CONFIG.new.lua"
+  },
+  {
+   "parent": [
+    "ServerScriptService",
+    "SantaQuest"
+   ],
+   "name": "SantaQuest_Server",
+   "class": "Script",
+   "file": "SantaQuest_Server.new.lua"
+  },
+  {
+   "parent": [
+    "ServerScriptService",
+    "SantaQuest"
+   ],
+   "name": "SantaQuest_Client",
+   "class": "LocalScript",
+   "file": "SantaQuest_Client.new.lua"
+  },
+  {
+   "parent": [
+    "ServerScriptService",
+    "SantaQuest"
+   ],
+   "name": "SantaCinematics",
+   "class": "ModuleScript",
+   "file": "SantaCinematics.new.lua"
+  }
+ ],
+ "hook": "sq172.hook.lua"
+}

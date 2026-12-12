@@ -1,0 +1,1 @@
+		gift = payload and payload.Gift,                     -- 🎃 la faux : numéro + dorée (scène « ScytheGift »)

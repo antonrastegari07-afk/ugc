@@ -1,0 +1,2 @@
+		gift = payload and payload.Gift,                     -- 🎃 la faux : numéro + dorée (scène « ScytheGift »)
+		tree = payload and payload.Tree,                     -- [SantaQuest172] le sapin à illuminer (réglages du serveur)

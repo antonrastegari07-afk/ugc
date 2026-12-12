@@ -1,0 +1,2 @@
+-- 🔗 place réservée aux futures quêtes de Santa (comme JackQuest) : décommente quand SantaQuest_Server existera
+-- C.Chains.Santa = { State = "SantaState", Action = "SantaAction", Toast = "SantaToast" }

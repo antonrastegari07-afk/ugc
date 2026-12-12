@@ -1,0 +1,1 @@
+	if DV.cineMod and s.profile.Chain then pcall(DV.cineMod.Cleanup, s.inCine == true) end

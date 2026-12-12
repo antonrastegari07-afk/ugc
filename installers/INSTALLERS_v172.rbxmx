@@ -1,0 +1,3788 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v172</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">SantaDate172</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	SantaDate172 — Santa annonce le début de l'event de Noël à la bonne heure (12 déc. 11 h Montréal = 16 h UTC, comme le pass)  —  installeur v172
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v172.SantaDate172)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v172.SantaDate172)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v172.SantaDate172)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "SantaDate172", title = "SantaDate172 — Santa annonce le début de l'event de Noël à la bonne heure (12 déc. 11 h Montréal = 16 h UTC, comme le pass)",
+	version = 1, marker = "[SantaDate172]",
+	targets = {
+		{ path = { "ReplicatedStorage", "NPC_DIALOG_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- 01_date
+				find = [=[
+	Event = {
+		StartUTC = { Year = 2026, Month = 12, Day = 12, Hour = 5 },]=],
+				replace = [=[
+	Event = {
+		StartUTC = { Year = 2026, Month = 12, Day = 12, Hour = 16 },   -- [SantaDate172] 11 h à Montréal (= CHRISTMAS_EVENT_CONFIG ▸ StartUTC)]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX3">
+			<Properties>
+				<string name="Name">SantaQuest172</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	SantaQuest172 — quêtes de Santa : la hotte de cadeaux sur ton dos + les 6 rennes perdus (le grand sapin s'illumine), coins de Noël  —  installeur v172
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v172.SantaQuest172)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v172.SantaQuest172)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v172.SantaQuest172)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "SantaQuest172", title = "SantaQuest172 — quêtes de Santa : la hotte de cadeaux sur ton dos + les 6 rennes perdus (le grand sapin s'illumine), coins de Noël",
+	version = 1, marker = "[SantaQuest172]",
+	targets = {
+		{ path = { "ReplicatedStorage", "NPC_DIALOG_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- 01_chain
+				find = [=[
+-- 🔗 place réservée aux futures quêtes de Santa (comme JackQuest) : décommente quand SantaQuest_Server existera
+-- C.Chains.Santa = { State = "SantaState", Action = "SantaAction", Toast = "SantaToast" }]=],
+				replace = [=[
+-- 🔗 [SantaQuest172] les quêtes de Santa (ServerScriptService ▸ SantaQuest ▸ SantaQuest_Server)
+C.Chains.Santa = { State = "SantaState", Action = "SantaAction", Toast = "SantaToast" }]=],
+			},
+			{ -- 02_profile
+				find = [=[
+	-- Chain = "Santa",          -- (futures quêtes de Santa)]=],
+				replace = [=[
+	Chain = "Santa",             -- [SantaQuest172] ses quêtes : la hotte de cadeaux, les 6 rennes perdus]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "NpcDialog_Client" }, class = "LocalScript", edits = {
+			{ -- 03_cinefor
+				find = [=[
+	DV.cineMod = M
+	M.LoadTrack = DV.loadTrackFor          -- le module charge ses animations (livre tenu) avec nos IDs
+	return M
+end]=],
+				replace = [=[
+	DV.cineMod = M
+	M.LoadTrack = DV.loadTrackFor          -- le module charge ses animations (livre tenu) avec nos IDs
+	return M
+end
+-- [SantaQuest172] chaque chaîne a ses cinématiques : Santa → SantaQuestClient ▸ SantaCinematics (le sapin qui s'illumine)
+function DV.cineFor(s)
+	if not (s and s.profile and s.profile.Chain == "Santa") then return DV.cinematics() end
+	if DV.santaCine then return DV.santaCine end
+	local holder = playerGui:FindFirstChild("SantaQuestClient")
+	local mod = holder and holder:FindFirstChild("SantaCinematics")
+	if not mod then return nil end
+	local ok, M = pcall(require, mod)
+	if not ok then warn("[NpcDialog] SantaCinematics : " .. tostring(M)) return nil end
+	DV.santaCine = M
+	return M
+end]=],
+			},
+			{ -- 04_ctx
+				find = [=[
+		gift = payload and payload.Gift,                     -- 🎃 la faux : numéro + dorée (scène « ScytheGift »)]=],
+				replace = [=[
+		gift = payload and payload.Gift,                     -- 🎃 la faux : numéro + dorée (scène « ScytheGift »)
+		tree = payload and payload.Tree,                     -- [SantaQuest172] le sapin à illuminer (réglages du serveur)]=],
+			},
+			{ -- 05_play
+				find = [=[
+		local M = payload.Cinematic and DV.cinematics()]=],
+				replace = [=[
+		local M = payload.Cinematic and DV.cineFor(s)        -- [SantaQuest172] le module de la chaîne (Jack ou Santa)]=],
+			},
+			{ -- 06_cleanup
+				find = [=[
+	if DV.cineMod and s.profile.Chain then pcall(DV.cineMod.Cleanup, s.inCine == true) end]=],
+				replace = [=[
+	-- [SantaQuest172] on range les effets du module de CETTE chaîne (Santa ou Jack)
+	local cineM = (s.profile.Chain == "Santa") and DV.santaCine or DV.cineMod
+	if cineM and s.profile.Chain then pcall(cineM.Cleanup, s.inCine == true) end]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "ServerScriptService", "SantaQuest" }, name = "SANTA_CONFIG", class = "ModuleScript",
+			source = [=[
+--[[
+	🎅 SANTA_CONFIG — les quêtes de Noël de Santa Claus   [SantaQuest172]
+	📍 ServerScriptService ▸ SantaQuest ▸ SANTA_CONFIG   (ModuleScript)
+
+	Même système que les quêtes de Jack (JackQuest) à Halloween :
+	  1) 🎁 LA HOTTE DE SANTA : Santa te prête sa hotte (sur ton dos). Tu ramasses les cadeaux qui brillent
+	     autour de lui ; hotte pleine → tu viens la vider (bouton « Give Gifts » à côté de Santa).
+	  2) 🦌 LES 6 RENNES PERDUS : ils se sont enfuis. Retrouve-les tous → Santa illumine le grand sapin.
+
+	🔒 Ce module reste côté SERVEUR : les joueurs ne lisent rien à l'avance.
+	🗓️ Les quêtes n'existent que pendant le pass de Noël (CHRISTMAS_EVENT_CONFIG : StartUTC → EndUTC).
+	🖼️ TES MODÈLES (facultatif, sinon des modèles simples sont dessinés en jeu) :
+	     ServerScriptService ▸ SantaQuest ▸ Assets ▸ Gifts     (Folder : un ou plusieurs Models de cadeaux)
+	     ServerScriptService ▸ SantaQuest ▸ Assets ▸ Reindeer  (un Model de renne)
+	     La hotte : ServerStorage ▸ « Santa (ancien) » ▸ « SANTA bag » (Settings ▸ SackPath)
+	📍 Les 6 cachettes des rennes : Workspace ▸ SantaQuest_ReindeerSpots ▸ Reindeer1 … Reindeer6
+	     (6 petites Parts posées par l'installeur autour de Santa : DÉPLACE-LES dans tes cachettes)
+	⚠️ Ne change jamais un Id une fois l'event lancé (c'est la clé de sauvegarde).
+--]]
+
+local C = {}
+
+C.Enabled = true
+
+-- 🧪 Testeurs : ils voient les quêtes même si Enabled = false (et en Studio)
+C.TestUserIds = {
+	11017023724,
+	10420404767,
+	8456613930,
+	3203521470,
+}
+function C.HasTesters() return #C.TestUserIds > 0 end
+function C.IsTester(userId)
+	for _, id in ipairs(C.TestUserIds) do
+		if id == userId then return true end
+	end
+	return false
+end
+
+C.Settings = {
+	Debug = false,                 -- messages 🎅 [Santa] dans l'Output (serveur)
+	-- 🧍 comment reconnaître Santa dans le monde (le même que NPC_DIALOG_CONFIG ▸ Profiles.SantaClaus.Match)
+	SantaMatch = { Name = "Santa Claus", Attribute = "SantaClaus" },
+	-- 🛡️ sécurité (tout est vérifié par le serveur)
+	PickupRadius = 14,            -- distance max (studs) entre toi et un renne pour le ramener
+	TurninRadius = 30,            -- distance max de Santa pour rendre la quête
+	MaxSpeed = 140,               -- plus rapide (studs/s) = téléportation → ramassage refusé 3 s
+	-- 🎒 la hotte que Santa te prête (sur ton dos)
+	SackPath = { "ServerStorage", "Santa (ancien)", "SANTA bag" },
+	SackHeight = 2.6,             -- hauteur de la hotte sur ton dos (studs)
+	-- 🧪 Studio : chaque Play repart de zéro (le vrai DataStore n'est jamais touché) ; _G.SantaReset() pour recommencer
+	StudioFreshStart = true,
+	StudioMemoryFallback = true,
+}
+
+C.Steps = {
+	-- 🎁 1. LA HOTTE DE SANTA
+	{
+		Id = "gifts",
+		Type = "gifts",
+		Title = "Santa's Sack",
+		Reward = { Points = nil, Coins = 1500, Label = "1500 Christmas Coins" },
+		Gifts = {
+			Goal = 300,                -- cadeaux à rapporter à Santa au total
+			SackSize = 30,             -- la hotte en contient … → 10 allers-retours
+			OnGround = 8,              -- cadeaux visibles en même temps autour de Santa
+			RadiusMin = 12,            -- distance autour du Santa le plus proche (studs)
+			RadiusMax = 55,
+			PickupRadius = 10,         -- distance max pour ramasser (vérifiée par le serveur)
+		},
+		-- {TOTAL} = cadeaux à rapporter, {TARGET} = taille de la hotte (ce voyage),
+		-- {FOUND} = dans ta hotte, {COUNT} = déjà rapportés, {LEFT} = il en reste, {NAME} = ton nom
+		Lines = {
+			Offer = {
+				"[wrong]Oh no, oh no... {NAME}! Look at this mess!",
+				"My sleigh hit a bump and my presents fell out EVERYWHERE!",
+				"[sack]Take my sack! It holds <font color=\"#FFD25A\">{TARGET} presents</font>.",
+				"Fill it up and bring it back to me. I need <font color=\"#FFD25A\">{TOTAL} presents</font> for the kids!",
+			},
+			Accept = "Give me the sack!",
+			Decline = "Maybe later.",
+			Pending = {
+				{ "Your sack: <font color=\"#FFD25A\">{FOUND} / {TARGET}</font>. I have {COUNT} of {TOTAL} presents.",
+					"Pick up the glowing presents around me. When the sack is full, bring it back!" },
+				{ "[think]{COUNT} of {TOTAL} presents so far... the elves will be proud!",
+					"When the sack is full, come next to me and press <font color=\"#FFD25A\">Give Gifts</font>." },
+			},
+			Turnin = {
+				"[hoho]{TOTAL} PRESENTS! My sack is full again! Ho ho ho!",
+				"You're the best helper at the North Pole, {NAME}!",
+			},
+			After = {
+				"[laugh]Now every kid gets a present this year.",
+				"Thank you SO much. This one is for you!",
+			},
+		},
+		Replies = { AskActive = "About your sack...", Turnin = "Here are all the presents!" },
+		Hints = {
+			"Look for presents that glow and sparkle. They're always close to me!",
+			"Your sack shows how full it is. When it's full, come back to me.",
+			"Next to me, the button says Give Gifts when your sack is full.",
+		},
+	},
+
+	-- 🦌 2. LES 6 RENNES PERDUS (finale : le grand sapin s'illumine)
+	{
+		Id = "reindeer",
+		Type = "reindeer",
+		Title = "The Lost Reindeer",
+		Cinematic = "TreeLights",              -- la cinématique quand on rend la quête
+		Reward = { Points = nil, Coins = 2500, Label = "2500 Christmas Coins" },
+		-- 6 rennes (un par cachette ▸ Reindeer1…Reindeer6). Icon = emoji affiché quand tu le retrouves.
+		Reindeer = {
+			{ Name = "Dasher", Icon = "🦌" },
+			{ Name = "Dancer", Icon = "💃" },
+			{ Name = "Prancer", Icon = "✨" },
+			{ Name = "Vixen", Icon = "❄️" },
+			{ Name = "Comet", Icon = "☄️" },
+			{ Name = "Cupid", Icon = "💝" },
+		},
+		-- 🎄 le sapin qui s'illumine : le plus proche de Santa dont le nom contient un de ces mots
+		--    (ou mets le tag « SantaTree » sur ton sapin avec le Tag Editor de Studio : c'est alors lui, sans hésiter)
+	Tree = { Names = { "Christmas_Tree_047", "Christmas_Tree_053", "Christmas_Tree", "Christmas Tree", "PineTree" },
+		MaxDistance = 220, MinHeight = 12 },
+		Lines = {
+			Offer = {
+				"[think]Psst... {NAME}. Can I tell you a secret?",
+				"[wrong]My SIX reindeer ran off last night! They got scared by the fireworks...",
+				"Without them, my sleigh can't fly. And the big tree stays dark!",
+				"[point]They're hiding all over the map. Can you find them?",
+			},
+			Accept = "I'll find them!",
+			Decline = "Maybe later.",
+			Pending = {
+				{ "You found <font color=\"#FFD25A\">{FOUND} of {TOTAL}</font> reindeer.",
+					"They glow a little. [pause]Look around!" },
+				{ "[think]{FOUND} of {TOTAL}... I can almost hear their bells!",
+					"Keep looking. They sparkle a little!" },
+			},
+			Turnin = {
+				"[hoho]ALL SIX REINDEER! You found them all!",
+				"Now step back, {NAME}... [pause]watch the big tree!",
+			},
+			After = {
+				"[laugh]Ho ho ho! LOOK at those lights!",
+				"You saved Christmas, {NAME}!",
+				"Thank you SO much for helping me. This is for you!",
+			},
+		},
+		Hints = {
+			"Reindeer love quiet corners. Check the edges of the islands!",
+			"They glow a little. Look for the golden sparkles!",
+			"Look up too! Reindeer can climb higher than you think.",
+		},
+	},
+}
+
+-- 📝 ce que Santa dit quand toute la chaîne est finie
+C.Finished = {
+	"You already saved Christmas, {NAME}! The big tree will shine all night.",
+}
+
+return C]=] },
+		{ parent = { "ServerScriptService", "SantaQuest" }, name = "SantaQuest_Server", class = "Script",
+			source = [=[
+--[[
+	🎅 SantaQuest_Server — le cerveau des quêtes de Noël de Santa Claus   [SantaQuest172]
+	📍 ServerScriptService ▸ SantaQuest   (Script)
+
+	Copie du système de Jack (JackQuest_Server), adaptée à Noël :
+	    ServerScriptService
+	      └ SantaQuest
+	          ├ SantaQuest_Server   (ce script)
+	          ├ SANTA_CONFIG        (ModuleScript : textes, récompenses, réglages)
+	          ├ SantaQuest_Client   (LocalScript, désactivé : copié chez les joueurs)
+	          ├ SantaCinematics     (ModuleScript : la cinématique du sapin)
+	          └ Assets              (facultatif : Folder « Gifts », Model « Reindeer »)
+
+	🔒 RÈGLES DE SÉCURITÉ (les mêmes que Jack)
+	  • Le client ne DÉCLARE jamais rien : il demande, le serveur vérifie (distance réelle, vitesse, quête active…).
+	  • Lecture DataStore ratée → quêtes GELÉES (jamais de départ à vide = jamais re-farmable).
+	  • Sauvegardes en UpdateAsync + fusion (les étapes finies sont une UNION, jamais retirées).
+	  • Rendu de quête = RÉSERVATION ATOMIQUE dans le DataStore AVANT de verser les coins
+	    → impossible de réclamer deux fois, même en changeant de serveur.
+	  • Les coins de Noël passent par _G.ChristmasEvent.SantaCoins (une seule fois par étape, à vie).
+	    Pas versés (pass pas encore chargé…) → gardés « dus » et re-tentés à ta prochaine connexion.
+	  • Les quêtes n'existent que pendant le pass de Noël (CHRISTMAS_EVENT_CONFIG ▸ StartUTC → EndUTC).
+	  • Aucune boucle permanente : la surveillance anti-téléport ne tourne que si quelqu'un a une quête en cours.
+--]]
+
+local Players            = game:GetService("Players")
+local ReplicatedStorage  = game:GetService("ReplicatedStorage")
+local ServerStorage      = game:GetService("ServerStorage")
+local DataStoreService   = game:GetService("DataStoreService")
+local RunService         = game:GetService("RunService")
+
+local ROOT = script.Parent
+local configModule = ROOT:FindFirstChild("SANTA_CONFIG")
+if not configModule then
+	warn("❌ [Santa] SANTA_CONFIG introuvable à côté de SantaQuest_Server")
+	return
+end
+local Config = require(configModule)
+
+-- ════════════════════════════════════════════════════════════════
+-- 🕶️ INTERRUPTEUR MAÎTRE : éteint et sans testeur → ce script n'existe pas
+-- ════════════════════════════════════════════════════════════════
+if Config.Enabled ~= true and not Config.HasTesters() then return end
+local HIDDEN = (Config.Enabled ~= true)
+local S = Config.Settings or {}
+local function log(...)
+	if S.Debug then print("🎅 [Santa]", ...) end
+end
+
+-- 🗓️ [SantaQuest172] les quêtes suivent le pass de Noël (mêmes dates, même mode testeur que ChristmasEvent_Server)
+local XC = nil
+do
+	local m = ReplicatedStorage:WaitForChild("CHRISTMAS_EVENT_CONFIG", 10)
+	local ok, res = false, nil
+	if m then ok, res = pcall(require, m) end
+	if ok and type(res) == "table" then XC = res else warn("⚠️ [Santa] CHRISTMAS_EVENT_CONFIG illisible : quêtes fermées") end
+end
+local function utc(t)
+	if type(t) ~= "table" then return nil end
+	local ok, v = pcall(function()
+		return DateTime.fromUniversalTime(t.Year, t.Month, t.Day, t.Hour or 0, t.Minute or 0, 0).UnixTimestamp
+	end)
+	return ok and v or nil
+end
+local START = XC and utc(XC.StartUTC)
+local FINISH = XC and utc(XC.EndUTC)
+local function eventTester(uid)
+	local TM = XC and XC.TestMode or {}
+	if TM.Enabled ~= true or TM.IgnoreDates ~= true then return false end
+	return RunService:IsStudio() or (type(XC.IsTester) == "function" and XC.IsTester(uid))
+end
+local function openFor(uid)
+	if HIDDEN and not Config.IsTester(uid) then return false end
+	if not (XC and START and FINISH) then return false end
+	if XC.Enabled == false and not (type(XC.IsTester) == "function" and XC.IsTester(uid)) then return false end
+	local t = os.time()
+	return (t >= START and t < FINISH) or eventTester(uid)
+end
+-- le pass de Noël (ChristmasEvent_Server) peut-il verser les coins ?
+local function coinsApi()
+	local CE = _G.ChristmasEvent
+	return (type(CE) == "table" and type(CE.SantaCoins) == "function") and CE or nil
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 💾 STOCKAGE
+-- ════════════════════════════════════════════════════════════════
+local STORE_NAME = "SantaQuest_v1"
+local STORE
+pcall(function() STORE = DataStoreService:GetDataStore(STORE_NAME) end)
+local memoryStore = {}            -- Studio sans accès aux API
+local useMemory = false
+
+local function deep(v)
+	if type(v) ~= "table" then return v end
+	local o = {}
+	for k, x in pairs(v) do o[k] = deep(x) end
+	return o
+end
+
+local function storeGet(key)
+	if useMemory then return true, deep(memoryStore[key]) end
+	return pcall(function() return STORE:GetAsync(key) end)
+end
+local function storeUpdate(key, fn)
+	if useMemory then
+		local new = fn(deep(memoryStore[key]))
+		if new ~= nil then memoryStore[key] = deep(new) end
+		return true
+	end
+	return pcall(function() STORE:UpdateAsync(key, fn) end)
+end
+
+if RunService:IsStudio() and S.StudioFreshStart ~= false then
+	useMemory = true
+	warn("🧪 [Santa] Studio : quêtes remises à zéro à chaque Play (SANTA_CONFIG ▸ Settings ▸ StudioFreshStart)")
+elseif RunService:IsStudio() and S.StudioMemoryFallback ~= false then
+	local ok, err = pcall(function() return STORE:GetAsync("__probe") end)
+	if not ok then
+		useMemory = true
+		warn("🧪 [Santa] Studio sans accès aux API (" .. tostring(err) .. ") → progression gardée en mémoire pour le test")
+	end
+end
+
+-- owe = coins pas encore versés : { [stepId] = { a = montant, n = essais, ok = versé } }
+local state   = {}   -- [userId] = { done = {}, active = id|nil, prog = { [stepId] = { found = {}, n = 0 } }, owe = {} }
+local loaded  = {}
+local dirty   = {}
+local turning = {}   -- [userId] = stepId en cours de réservation
+
+local function blank() return { done = {}, active = nil, prog = {}, owe = {} } end
+local function get(uid) state[uid] = state[uid] or blank() ; return state[uid] end
+local function prog(uid, stepId)
+	local s = get(uid)
+	s.prog[stepId] = s.prog[stepId] or { found = {} }
+	s.prog[stepId].found = s.prog[stepId].found or {}
+	return s.prog[stepId]
+end
+
+-- Fusion : tout ce qui est acquis ne recule JAMAIS
+local function merge(uid, inc, fromStore)
+	if type(inc) ~= "table" then return end
+	local s = get(uid)
+	if type(inc.done) == "table" then
+		for id, v in pairs(inc.done) do if v then s.done[id] = true end end
+	end
+	if type(inc.prog) == "table" then
+		for id, p in pairs(inc.prog) do
+			if type(p) == "table" and type(p.found) == "table" then
+				local cur = prog(uid, id)
+				for k, v in pairs(p.found) do if v then cur.found[tostring(k)] = true end end
+			end
+			if type(p) == "table" and type(p.n) == "number" and p.n == p.n then
+				local cur = prog(uid, id)
+				cur.n = math.max(cur.n or 0, math.max(0, math.floor(p.n)))
+			end
+		end
+	end
+	if type(inc.owe) == "table" then
+		for id, o in pairs(inc.owe) do
+			if type(o) == "table" and type(o.a) == "number" then
+				local cur = s.owe[id]
+				if not cur then
+					s.owe[id] = { a = o.a, n = tonumber(o.n) or 0, ok = o.ok == true }
+				else
+					cur.n = math.max(cur.n or 0, tonumber(o.n) or 0)
+					cur.ok = cur.ok or o.ok == true
+				end
+			end
+		end
+	end
+	if not fromStore and inc.active and not s.active and not s.done[inc.active] then s.active = inc.active end
+	if s.active and s.done[s.active] then s.active = nil end
+end
+
+local function snapshot(uid)
+	local s = state[uid]
+	if not s then return nil end
+	local done = s.done
+	local c = turning[uid]
+	if c and done[c] then done = table.clone(done) ; done[c] = nil end
+	return { done = done, active = s.active, prog = s.prog, owe = s.owe }
+end
+
+-- 💤 [SantaQuest172] pas de boucle de sauvegarde : un retard unique est programmé quand il reste quelque chose à écrire
+local save
+local flushPlanned = false
+local function markDirty(uid)
+	dirty[uid] = true
+	if flushPlanned then return end
+	flushPlanned = true
+	task.delay(45, function()
+		flushPlanned = false
+		for u in pairs(dirty) do save(u) end
+	end)
+end
+
+save = function(uid, now)
+	if not loaded[uid] then return end
+	dirty[uid] = nil
+	local function write()
+		local ok, err = storeUpdate("santa_" .. uid, function(old)
+			if type(old) == "table" then merge(uid, old, true) end
+			return snapshot(uid)
+		end)
+		if not ok then
+			warn("❌ [Santa] Sauvegarde ratée pour " .. uid .. " : " .. tostring(err))
+			if state[uid] then markDirty(uid) end
+		end
+	end
+	if now then write() else task.spawn(write) end
+end
+
+local function load(uid)
+	if loaded[uid] then return true end
+	local data, ok = nil, false
+	for attempt = 1, 3 do
+		local okR, res = storeGet("santa_" .. uid)
+		if okR then data, ok = res, true break end
+		warn(("⚠️ [Santa] Lecture %d/3 ratée pour %d"):format(attempt, uid))
+		task.wait(0.7 * attempt)
+	end
+	if not ok then
+		warn(("🛡️ [Santa] DataStore illisible pour %d — quêtes gelées, nouvel essai bientôt"):format(uid))
+		return false
+	end
+	get(uid)
+	if type(data) == "table" then merge(uid, data) end
+	loaded[uid] = true
+	return true
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🗺️ LA CHAÎNE
+-- ════════════════════════════════════════════════════════════════
+local function stepById(id)
+	for i, st in ipairs(Config.Steps) do if st.Id == id then return st, i end end
+	return nil
+end
+local function frontStep(uid)
+	local s = get(uid)
+	for _, st in ipairs(Config.Steps) do
+		if not s.done[st.Id] then return st end
+	end
+	return nil
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🧍 LES SANTA DANS LE MONDE + 📍 LES CACHETTES DES RENNES
+-- ════════════════════════════════════════════════════════════════
+local santas = {}
+local function isSanta(m)
+	if not m:IsA("Model") then return false end
+	local sm = S.SantaMatch or {}
+	return (sm.Attribute and m:GetAttribute(sm.Attribute) ~= nil) or (sm.Name and m.Name == sm.Name)
+end
+for _, d in ipairs(workspace:GetDescendants()) do
+	if isSanta(d) then santas[d] = true end
+end
+workspace.DescendantAdded:Connect(function(d)
+	if isSanta(d) then santas[d] = true end
+end)
+local function santaRoot(m)
+	return m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart")
+end
+local function nearestSanta(pos)
+	local best, bestD = nil, math.huge
+	for m in pairs(santas) do
+		if m.Parent then
+			local r = santaRoot(m)
+			if r then
+				local d = pos and (r.Position - pos).Magnitude or 0
+				if d < bestD then best, bestD = m, d end
+			end
+		else
+			santas[m] = nil
+		end
+	end
+	return best, bestD
+end
+local function nearestSantaDistance(pos)
+	local _, d = nearestSanta(pos)
+	return d
+end
+
+-- Cachettes : Workspace ▸ SantaQuest_ReindeerSpots ▸ Reindeer1…Reindeer6 (Part, Model ou Attachment).
+-- Lues UNE fois au démarrage, puis rangées dans ServerStorage : aucun client ne les voit à l'avance.
+local SPOTS = {}
+do
+	local folder = workspace:FindFirstChild("SantaQuest_ReindeerSpots")
+	local function cfOf(o)
+		if o:IsA("BasePart") then return o.CFrame end
+		if o:IsA("Model") then return o:GetPivot() end
+		if o:IsA("Attachment") then return o.WorldCFrame end
+		return nil
+	end
+	if folder then
+		local list = {}
+		for _, c in ipairs(folder:GetChildren()) do
+			local n = tonumber(c.Name:match("(%d+)$"))
+			local cf = cfOf(c)
+			if n and cf then table.insert(list, { n = n, cf = cf, h = c:IsA("BasePart") and c.Size.Y or 0 }) end
+		end
+		table.sort(list, function(a, b) return a.n < b.n end)
+		-- le renne se pose SUR la Part (son bas), tourné comme elle
+		for i, it in ipairs(list) do SPOTS[i] = it.cf * CFrame.new(0, -it.h / 2, 0) end
+		folder.Parent = ServerStorage
+	end
+	local want = 0
+	for _, st in ipairs(Config.Steps) do
+		if st.Type == "reindeer" then want = #(st.Reindeer or {}) end
+	end
+	if #SPOTS < want then
+		warn(("⚠️ [Santa] %d cachette(s) de renne sur %d dans Workspace ▸ SantaQuest_ReindeerSpots — les manquantes sont posées autour de Santa")
+			:format(#SPOTS, want))
+		local center = Vector3.new(0, 3, 0)
+		for m in pairs(santas) do
+			local r = santaRoot(m)
+			if r then center = r.Position - Vector3.new(0, 3, 0) break end
+		end
+		for i = #SPOTS + 1, want do
+			local a = i * 2.4
+			SPOTS[i] = CFrame.new(center + Vector3.new(math.cos(a) * 35, 0, math.sin(a) * 35))
+		end
+	end
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🧩 TYPES DE QUÊTES
+-- ════════════════════════════════════════════════════════════════
+local Types = {}
+
+-- 🦌 les 6 rennes perdus
+Types.reindeer = {
+	total = function(step) return #(step.Reindeer or {}) end,
+	count = function(uid, step)
+		local n = 0
+		for i = 1, #(step.Reindeer or {}) do
+			if prog(uid, step.Id).found[tostring(i)] then n += 1 end
+		end
+		return n
+	end,
+	goal = function(self, uid, step)
+		local n, t = self.count(uid, step), self.total(step)
+		return n >= t and t > 0, { FOUND = n, TOTAL = t, LEFT = t - n }
+	end,
+	view = function(self, uid, step, out)
+		local p = prog(uid, step.Id)
+		out.PickupRadius = S.PickupRadius or 14
+		out.Reindeer = {}
+		for i, rd in ipairs(step.Reindeer or {}) do
+			local got = p.found[tostring(i)] == true
+			local e = { I = i, Got = got }
+			if got then
+				e.Name, e.Icon = rd.Name, rd.Icon
+			elseif SPOTS[i] then
+				local cf = SPOTS[i]
+				local x, y, z = cf:ToOrientation()
+				e.P = { cf.X, cf.Y, cf.Z }
+				e.Y = y
+				e.R = { x, z }
+			end
+			table.insert(out.Reindeer, e)
+		end
+		out.Tree = step.Tree
+	end,
+}
+
+local function typeOf(step) return step and Types[step.Type] end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🏃 ANTI-TÉLÉPORT : ne tourne QUE si au moins un joueur a une quête en cours (puis s'arrête tout seul)
+-- ════════════════════════════════════════════════════════════════
+local motion = {}   -- [uid] = { p = Vector3, t = os.clock(), warpUntil = 0 }
+local function hrpOf(player)
+	local c = player.Character
+	local h = c and c:FindFirstChildOfClass("Humanoid")
+	if not h or h.Health <= 0 then return nil end
+	return c:FindFirstChild("HumanoidRootPart")
+end
+local watching = false
+local function watchMotion()
+	if watching then return end
+	watching = true
+	task.spawn(function()
+		while true do
+			task.wait(0.25)
+			local now = os.clock()
+			local any = false
+			for _, pl in ipairs(Players:GetPlayers()) do
+				local uid = pl.UserId
+				local s = state[uid]
+				if s and s.active then
+					any = true
+					local r = hrpOf(pl)
+					if r then
+						local m = motion[uid]
+						if not m then
+							motion[uid] = { p = r.Position, t = now, warpUntil = 0 }
+						else
+							local dt = math.max(now - m.t, 1e-3)
+							local v = (r.Position - m.p).Magnitude / dt
+							if v > (S.MaxSpeed or 140) then
+								m.warpUntil = now + 3
+								log(("🛡️ %s : %.0f studs/s → ramassage bloqué 3 s"):format(pl.Name, v))
+							end
+							m.p, m.t = r.Position, now
+						end
+					end
+				end
+			end
+			if not any then break end            -- [SantaQuest172] plus personne en quête : la boucle s'arrête
+		end
+		watching = false
+	end)
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🎁 QUÊTE « GIFTS » : la hotte de Santa sur ton dos, les cadeaux autour du Santa le plus proche
+--    Tout est décidé ICI : où sont les cadeaux, combien il y en a dans la hotte, ce qui est rapporté.
+-- ════════════════════════════════════════════════════════════════
+local runs = {}      -- [uid] = { items = { [id] = { p = Vector3 } }, nextId, sack, lastPick, santa }
+local function giftCfg(step) return (step and step.Gifts) or {} end
+local function giftRun(uid)
+	runs[uid] = runs[uid] or { items = {}, nextId = 0, sack = 0, lastPick = 0 }
+	return runs[uid]
+end
+local function giftGoal(step) return math.max(1, math.floor(tonumber(giftCfg(step).Goal) or 30)) end
+local function giftCap(step) return math.max(1, math.floor(tonumber(giftCfg(step).SackSize) or 10)) end
+local function giftDelivered(uid, step) return math.min(giftGoal(step), prog(uid, step.Id).n or 0) end
+local function giftNeed(uid, step) return math.min(giftCap(step), giftGoal(step) - giftDelivered(uid, step)) end
+local function giftFull(uid, step)
+	local need = giftNeed(uid, step)
+	return need > 0 and giftRun(uid).sack >= need
+end
+
+-- le sol sous un point (raycast) ; nil = mauvais endroit, false = raycast indisponible
+local function groundAt(x, z, jy, ignore)
+	local ok, y = pcall(function()
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Exclude
+		rp.FilterDescendantsInstances = ignore
+		local hit = workspace:Raycast(Vector3.new(x, jy + 8, z), Vector3.new(0, -40, 0), rp)
+		if not hit or hit.Material == Enum.Material.Water then return nil end
+		if hit.Position.Y < jy - 15 or hit.Position.Y > jy + 6 then return nil end
+		local op = OverlapParams.new()
+		op.FilterType = Enum.RaycastFilterType.Exclude
+		op.FilterDescendantsInstances = ignore
+		for _, p in ipairs(workspace:GetPartBoundsInRadius(Vector3.new(x, hit.Position.Y + 1.6, z), 1.1, op)) do
+			if p.CanCollide and p.Transparency < 1 then return nil end
+		end
+		return hit.Position.Y
+	end)
+	if ok then return y end
+	return false
+end
+
+-- garde OnGround cadeaux autour du Santa le plus proche du joueur
+local function giftTopUp(player, step)
+	local uid = player.UserId
+	local run = giftRun(uid)
+	if giftNeed(uid, step) <= 0 then table.clear(run.items) return end
+	local r = hrpOf(player)
+	local santa = run.santa
+	local curRoot = santa and santa.Parent and santaRoot(santa)
+	if not curRoot then
+		santa = nearestSanta(r and r.Position)
+	elseif r then
+		local other, dOther = nearestSanta(r.Position)
+		if other ~= santa and dOther < (curRoot.Position - r.Position).Magnitude - 25 then santa = other end
+	end
+	if not santa then return end
+	local sr = santaRoot(santa)
+	if not sr then return end
+	if run.santa ~= santa then
+		table.clear(run.items)
+		run.santa = santa
+	end
+	local cfg = giftCfg(step)
+	local want = math.clamp(math.floor(tonumber(cfg.OnGround) or 8), 1, 20)
+	local rMin = math.max(4, tonumber(cfg.RadiusMin) or 12)
+	local rMax = math.max(rMin + 2, tonumber(cfg.RadiusMax) or 55)
+	local n = 0
+	for _ in pairs(run.items) do n += 1 end
+	if n >= want then return end
+	local ignore = {}
+	for _, pl in ipairs(Players:GetPlayers()) do if pl.Character then table.insert(ignore, pl.Character) end end
+	for m in pairs(santas) do table.insert(ignore, m) end
+	local sp = sr.Position
+	local sy = sp.Y - 2.5
+	for _ = n + 1, want do
+		local pos
+		for try = 1, 24 do
+			local a = math.random() * math.pi * 2
+			local d = rMin + math.random() * (rMax - rMin)
+			local x, z = sp.X + math.cos(a) * d, sp.Z + math.sin(a) * d
+			local gy = groundAt(x, z, sy, ignore)
+			if gy == false then gy = sy end
+			if gy then
+				local p = Vector3.new(x, gy + 1.6, z)
+				local free = true
+				for _, it in pairs(run.items) do
+					if (it.p - p).Magnitude < 7 then free = false break end
+				end
+				if free or try == 24 then pos = p break end
+			end
+		end
+		if pos then
+			run.nextId += 1
+			run.items[run.nextId] = { p = pos }
+		end
+	end
+end
+
+local function giftView(uid, step)
+	local run = giftRun(uid)
+	local items = {}
+	if giftNeed(uid, step) > 0 and not giftFull(uid, step) then
+		for id, it in pairs(run.items) do table.insert(items, { Id = id, P = { it.p.X, it.p.Y, it.p.Z } }) end
+	end
+	return {
+		Sack = run.sack, Need = math.max(0, giftNeed(uid, step)), Cap = giftCap(step),
+		Count = giftDelivered(uid, step), Total = giftGoal(step), Full = giftFull(uid, step),
+		PickupRadius = tonumber(giftCfg(step).PickupRadius) or 10, Items = items,
+	}
+end
+
+Types.gifts = {
+	total = function(step) return giftGoal(step) end,
+	count = function(uid, step) return giftDelivered(uid, step) end,
+	goal = function(self, uid, step)
+		local n, t = giftDelivered(uid, step), giftGoal(step)
+		local need = math.max(0, giftNeed(uid, step))
+		return n >= t, { COUNT = n, TOTAL = t, FOUND = math.min(giftRun(uid).sack, need), TARGET = need, LEFT = t - n }
+	end,
+	prepare = function(self, player, step) giftTopUp(player, step) end,
+	view = function(self, uid, step, out) out.Gifts = giftView(uid, step) end,
+}
+
+-- répliques : {TOTAL} et {TARGET} déjà remplis pour l'offre et la fin ; « Pending » garde ses tags
+local function stepLines(step)
+	local L = step.Lines
+	if type(L) ~= "table" then return L end
+	local total, target
+	if step.Type == "gifts" then total, target = giftGoal(step), giftCap(step)
+	elseif step.Type == "reindeer" then total, target = #(step.Reindeer or {}), #(step.Reindeer or {})
+	else return L end
+	local function fill(v)
+		if type(v) == "string" then
+			return (v:gsub("{TOTAL}", tostring(total)):gsub("{TARGET}", tostring(target)))
+		end
+		if type(v) == "table" then
+			local o = {}
+			for k, x in pairs(v) do o[k] = fill(x) end
+			return o
+		end
+		return v
+	end
+	local out = {}
+	for k, v in pairs(L) do out[k] = (k == "Pending") and v or fill(v) end
+	return out
+end
+
+-- ── 🎒 la hotte de Santa sur le dos du joueur (tout le monde la voit) ──
+local SACK_NAME = "SantaQuestSack"
+local sackTpl = nil
+local function findPath(path)
+	local cur = game
+	for i, n in ipairs(path or {}) do
+		if i == 1 then
+			local ok, svc = pcall(function() return game:GetService(n) end)
+			cur = ok and svc or nil
+		else
+			cur = cur and cur:FindFirstChild(n)
+		end
+		if not cur then return nil end
+	end
+	return cur
+end
+local function sackSource()
+	local src = findPath(S.SackPath)
+	if src then return src end
+	-- sinon : le sac du Santa du monde (MeshPart « SantaBag »)
+	for m in pairs(santas) do
+		local b = m.Parent and m:FindFirstChild("SantaBag")
+		if b and b:IsA("BasePart") then return b end
+	end
+	return nil
+end
+local function buildSack()
+	local model = Instance.new("Model")
+	model.Name = SACK_NAME
+	local handle = Instance.new("Part")
+	handle.Name = "Handle"
+	handle.Size = Vector3.new(0.2, 0.2, 0.2)
+	handle.Transparency = 1
+	handle.CFrame = CFrame.new()
+	handle.Parent = model
+	model.PrimaryPart = handle
+	local src = sackSource()
+	local parts = {}
+	if src then
+		local c = src:Clone()
+		for _, d in ipairs(c:GetDescendants()) do
+			if d:IsA("JointInstance") or d:IsA("WeldConstraint") or d:IsA("LuaSourceContainer") or d:IsA("ProximityPrompt")
+				or d:IsA("Sound") or d:IsA("BillboardGui") or d:IsA("ClickDetector") or d:IsA("Highlight") then d:Destroy() end
+		end
+		if c:IsA("BasePart") then
+			table.insert(parts, c)
+		else
+			for _, d in ipairs(c:GetDescendants()) do if d:IsA("BasePart") then table.insert(parts, d) end end
+		end
+		if #parts > 0 then
+			-- mise à l'échelle : la hotte fait SackHeight studs de haut, centrée sur la poignée
+			local okB, bcf, bsz = pcall(function()
+				if c:IsA("Model") then return c:GetBoundingBox() end
+				return c.CFrame, c.Size
+			end)
+			if not okB then bcf, bsz = parts[1].CFrame, parts[1].Size end
+			local scale = math.clamp((tonumber(S.SackHeight) or 2.6) / math.max(0.1, bsz.Y), 0.05, 5)
+			local center = CFrame.new(bcf.Position)
+			for _, p in ipairs(parts) do
+				local rel = center:ToObjectSpace(p.CFrame)
+				p.Size = p.Size * scale
+				p.CFrame = rel.Rotation + rel.Position * scale
+				for _, d in ipairs(p:GetDescendants()) do
+					if d:IsA("SpecialMesh") then d.Scale = d.Scale * scale end
+				end
+				p.Parent = model
+			end
+		end
+		if c:IsA("Model") then c:Destroy() end
+	end
+	if #parts == 0 then
+		-- (pas de modèle trouvé) petite hotte rouge de secours
+		local h = tonumber(S.SackHeight) or 2.6
+		local body = Instance.new("Part")
+		body.Name = "Sack"
+		body.Shape = Enum.PartType.Ball
+		body.Size = Vector3.new(h * 0.85, h, h * 0.75)
+		body.Color = Color3.fromRGB(170, 30, 40)
+		body.Material = Enum.Material.Fabric
+		body.CFrame = CFrame.new()
+		body.Parent = model
+		local tie = Instance.new("Part")
+		tie.Name = "Tie"
+		tie.Shape = Enum.PartType.Cylinder
+		tie.Size = Vector3.new(0.25, h * 0.32, h * 0.32)
+		tie.Color = Color3.fromRGB(230, 190, 70)
+		tie.Material = Enum.Material.SmoothPlastic
+		tie.CFrame = CFrame.new(0, h * 0.48, 0) * CFrame.Angles(0, 0, math.rad(90))
+		tie.Parent = model
+	end
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") then
+			d.Anchored, d.CanCollide, d.CanQuery, d.CanTouch, d.Massless, d.CastShadow = false, false, false, false, true, false
+			if d ~= handle then
+				local wc = Instance.new("WeldConstraint")
+				wc.Part0, wc.Part1 = handle, d
+				wc.Parent = handle
+			end
+		end
+	end
+	return model
+end
+
+local function takeSack(player)
+	local c = player.Character
+	local b = c and c:FindFirstChild(SACK_NAME)
+	if b then b:Destroy() end
+end
+local function giveSack(player)
+	local ok, err = pcall(function()
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 or char:FindFirstChild(SACK_NAME) then return end
+		local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+		if not torso then return end
+		if not sackTpl then sackTpl = buildSack() end
+		local b = sackTpl:Clone()
+		local h = b.PrimaryPart
+		-- 🎒 dans le dos : derrière le torse (+Z = l'arrière du perso), un peu plus haut que le milieu
+		local okE, ext = pcall(function() return b:GetExtentsSize() end)
+		local depth = (okE and ext) and ext.Z or 2
+		local off = (typeof(S.SackOffset) == "Vector3") and S.SackOffset or Vector3.new(0, 0.35, 0)
+		local rot = (typeof(S.SackRotation) == "Vector3") and S.SackRotation or Vector3.new(0, 180, 0)
+		local c0 = CFrame.new(off.X, off.Y, torso.Size.Z / 2 + depth * 0.42 + off.Z)
+			* CFrame.Angles(math.rad(rot.X), math.rad(rot.Y), math.rad(rot.Z))
+		local target = torso.CFrame * c0
+		local base = h.CFrame
+		for _, d in ipairs(b:GetDescendants()) do
+			if d:IsA("BasePart") then d.CFrame = target * base:ToObjectSpace(d.CFrame) end
+		end
+		local w = Instance.new("Weld")
+		w.Name = "SackBack"
+		w.Part0, w.Part1, w.C0, w.C1 = torso, h, c0, CFrame.new()
+		w.Parent = h
+		b.Parent = char
+	end)
+	if not ok then warn("⚠️ [Santa] hotte : " .. tostring(err)) end
+end
+local function activeGiftStep(uid)
+	local s = state[uid]
+	local step = s and s.active and stepById(s.active)
+	return (step and step.Type == "gifts") and step or nil
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 📡 REMOTES (dans ReplicatedStorage : le dialogue de Santa s'y branche, NPC_DIALOG_CONFIG ▸ Chains.Santa)
+-- ════════════════════════════════════════════════════════════════
+local function remote(name, class)
+	local r = ReplicatedStorage:FindFirstChild(name)
+	if r and not r:IsA(class) then r:Destroy() ; r = nil end
+	if not r then
+		r = Instance.new(class)
+		r.Name = name
+		r.Parent = ReplicatedStorage
+	end
+	return r
+end
+local SantaState  = remote("SantaState", "RemoteFunction")
+local SantaAction = remote("SantaAction", "RemoteEvent")
+local SantaToast  = remote("SantaToast", "RemoteEvent")
+
+local buckets = {}
+local function rateOk(uid, tag, perSec, burst)
+	local key = uid .. "_" .. tag
+	local b = buckets[key]
+	local now = os.clock()
+	if not b then b = { n = burst, t = now } ; buckets[key] = b end
+	b.n = math.min(burst, b.n + (now - b.t) * perSec)
+	b.t = now
+	if b.n < 1 then return false end
+	b.n -= 1
+	return true
+end
+
+local function refuse(player, tag)
+	log("⛔", player.Name, tag)
+	if _G.AntiExploit and _G.AntiExploit.NoteBlockedClaim then
+		pcall(function() _G.AntiExploit.NoteBlockedClaim(player, "Santa_" .. tostring(tag)) end)
+	end
+end
+
+local function rewardView(step)
+	local r = step.Reward or {}
+	if type(r.Coins) == "number" and r.Coins > 0 then
+		return { Kind = "gift", Label = r.Label or ("%d Christmas Coins"):format(r.Coins) }
+	end
+	return { Kind = "gift", Label = r.Label or "A Christmas reward" }
+end
+
+local function buildView(player)
+	local uid = player.UserId
+	if not openFor(uid) then return { hidden = true } end
+	if not loaded[uid] then return { loading = true } end
+	local s = get(uid)
+	local view = { offers = {}, active = nil, finished = false, Finished = Config.Finished, SantaMatch = S.SantaMatch }
+	-- 🎄 les rennes déjà rendus → le grand sapin reste illuminé chez toi
+	for _, st in ipairs(Config.Steps) do
+		if st.Type == "reindeer" and s.done[st.Id] then view.TreeLit = true ; view.Tree = st.Tree end
+	end
+	if s.active then
+		local step = stepById(s.active)
+		local ty = typeOf(step)
+		if step and ty then
+			if ty.prepare then ty:prepare(player, step) end
+			local ok, tags = ty:goal(uid, step)
+			local a = {
+				Id = step.Id, Title = step.Title, Lines = stepLines(step), Hints = step.Hints, Replies = step.Replies,
+				Goal = { Type = step.Type, Total = ty.total(step) }, Tags = tags, CanTurnin = ok,
+				Reward = rewardView(step), SantaMatch = S.SantaMatch,
+			}
+			ty:view(uid, step, a)
+			view.active = a
+			watchMotion()
+		else
+			s.active = nil
+		end
+	end
+	if not view.active then
+		local st = frontStep(uid)
+		if st and typeOf(st) then
+			table.insert(view.offers, { Id = st.Id, Title = st.Title, Lines = stepLines(st), Reward = rewardView(st) })
+		elseif not st then
+			view.finished = true
+		end
+	end
+	return view
+end
+
+-- 🎄 résumé de la chaîne pour l'onglet « Quests » du pass de Noël (lu par ChristmasEvent_Server)
+_G.SantaQuestSummary = function(player)
+	local uid = player.UserId
+	if not openFor(uid) or not loaded[uid] then return nil end
+	local s = get(uid)
+	local front = frontStep(uid)
+	local out = {}
+	for _, st in ipairs(Config.Steps) do
+		local r = st.Reward or {}
+		local e = { Id = st.Id, Title = st.Title, Coins = tonumber(r.Coins) or 0, Points = 0 }
+		if s.done[st.Id] then
+			e.Done = true
+		elseif s.active == st.Id then
+			e.Active = true
+			local ty = typeOf(st)
+			if ty and ty.count and ty.total then
+				local okN, n = pcall(ty.count, uid, st)
+				if okN and type(n) == "number" then e.Count, e.Total = n, ty.total(st) end
+			end
+		elseif front and front.Id == st.Id then
+			e.Available = true
+		end
+		table.insert(out, e)
+	end
+	return out
+end
+
+local lastView = {}
+SantaState.OnServerInvoke = function(player)
+	local uid = player.UserId
+	if not openFor(uid) then return { hidden = true } end
+	if not rateOk(uid, "state", 3, 8) then return lastView[uid] or { loading = true } end
+	local ok, res = pcall(buildView, player)
+	if not ok then
+		warn("❌ [Santa] buildView :", res)
+		return { loading = true }
+	end
+	if not res.loading then lastView[uid] = res end
+	return res
+end
+
+-- ── Prendre la quête ─────────────────────────────────────────────
+local function actionAccept(player, stepId)
+	local uid = player.UserId
+	local s = get(uid)
+	if s.active then refuse(player, "accept_busy") return end
+	local st = frontStep(uid)
+	if not st or st.Id ~= stepId then refuse(player, "accept_locked") return end
+	if not typeOf(st) then refuse(player, "accept_notype") return end
+	s.active = st.Id
+	markDirty(uid)
+	save(uid)
+	watchMotion()
+	if st.Type == "gifts" then
+		giveSack(player)                 -- 🎒 Santa te prête sa hotte
+		giftTopUp(player, st)
+	end
+	SantaToast:FireClient(player, { Refresh = true, Accepted = st.Id })
+	log(("📜 %s prend « %s »"):format(player.Name, st.Title or st.Id))
+end
+
+local function actionAbandon(player)
+	local s = get(player.UserId)
+	if not s.active then return end
+	s.active = nil                      -- la progression (rennes trouvés, cadeaux rapportés) est GARDÉE
+	takeSack(player)
+	if runs[player.UserId] then table.clear(runs[player.UserId].items) ; runs[player.UserId].santa = nil end
+	markDirty(player.UserId)
+	save(player.UserId)
+	SantaToast:FireClient(player, { Refresh = true })
+end
+
+-- ── 🦌 Retrouver un renne ────────────────────────────────────────
+local function actionReindeer(player, index)
+	local uid = player.UserId
+	local s = get(uid)
+	index = tonumber(index)
+	if not index or index ~= math.floor(index) then return end
+	local step = s.active and stepById(s.active)
+	if not step or step.Type ~= "reindeer" then refuse(player, "deer_noquest") return end
+	local rd = step.Reindeer and step.Reindeer[index]
+	local spot = SPOTS[index]
+	if not rd or not spot then refuse(player, "deer_bad") return end
+	local p = prog(uid, step.Id)
+	if p.found[tostring(index)] then return end
+	local r = hrpOf(player)
+	if not r then refuse(player, "deer_dead") return end
+	local m = motion[uid]
+	if m and os.clock() < m.warpUntil then
+		refuse(player, "deer_warp")
+		SantaToast:FireClient(player, { DeerRefused = index })
+		return
+	end
+	local d = (r.Position - spot.Position).Magnitude
+	if d > (S.PickupRadius or 14) + 3 then             -- (+3 : le renne est posé au sol, toi un peu plus haut)
+		refuse(player, ("deer_far_%.0f"):format(d))
+		SantaToast:FireClient(player, { DeerRefused = index })
+		return
+	end
+	p.found[tostring(index)] = true
+	markDirty(uid)
+	save(uid)
+	local ty = Types.reindeer
+	local n, t = ty.count(uid, step), ty.total(step)
+	log(("🦌 %s : renne %d (%d/%d)"):format(player.Name, index, n, t))
+	SantaToast:FireClient(player, { Deer = index, Count = n, Total = t, Name = rd.Name, Icon = rd.Icon, AllFound = (n >= t) })
+end
+
+-- ── 🎁 Ramasser un cadeau (il va dans la hotte) ─────────────────
+local function actionGift(player, id)
+	local uid = player.UserId
+	id = tonumber(id)
+	if not id or id ~= math.floor(id) then return end
+	local step = activeGiftStep(uid)
+	if not step then refuse(player, "gift_noquest") return end
+	local run = giftRun(uid)
+	local it = run.items[id]
+	if not it then SantaToast:FireClient(player, { GiftRefused = id, Gifts = giftView(uid, step) }) return end
+	if giftFull(uid, step) or giftNeed(uid, step) <= 0 then
+		SantaToast:FireClient(player, { GiftRefused = id, SackFull = true, Gifts = giftView(uid, step) })
+		return
+	end
+	local r = hrpOf(player)
+	if not r then refuse(player, "gift_dead") return end
+	local now = os.clock()
+	local m = motion[uid]
+	if (m and now < m.warpUntil) or now - run.lastPick < 0.2 then
+		refuse(player, "gift_fast")
+		SantaToast:FireClient(player, { GiftRefused = id })
+		return
+	end
+	local d = (r.Position - it.p).Magnitude
+	if d > (tonumber(giftCfg(step).PickupRadius) or 10) then
+		refuse(player, ("gift_far_%.0f"):format(d))
+		SantaToast:FireClient(player, { GiftRefused = id })
+		return
+	end
+	run.lastPick = now
+	run.items[id] = nil
+	run.sack = math.min(giftNeed(uid, step), run.sack + 1)
+	if not giftFull(uid, step) then giftTopUp(player, step) end
+	local v = giftView(uid, step)
+	SantaToast:FireClient(player, { GiftGot = id, Gifts = v })
+	log(("🎁 %s : hotte %d/%d (rapportés %d/%d)"):format(player.Name, v.Sack, v.Need, v.Count, v.Total))
+end
+
+-- ── 🎁 Vider la hotte à côté de Santa ────────────────────────────
+local function actionGive(player)
+	local uid = player.UserId
+	local step = activeGiftStep(uid)
+	if not step then refuse(player, "give_noquest") return end
+	if not giftFull(uid, step) then
+		refuse(player, "give_notfull")
+		SantaToast:FireClient(player, { Gifts = giftView(uid, step) })
+		return
+	end
+	local r = hrpOf(player)
+	if not r or nearestSantaDistance(r.Position) > (S.TurninRadius or 30) then refuse(player, "give_far") return end
+	local run = giftRun(uid)
+	local amount = run.sack
+	local p = prog(uid, step.Id)
+	p.n = math.min(giftGoal(step), (p.n or 0) + amount)
+	run.sack = 0
+	markDirty(uid)
+	save(uid)
+	local done = p.n >= giftGoal(step)
+	if done then table.clear(run.items) else giftTopUp(player, step) end
+	SantaToast:FireClient(player, { GiftGive = amount, AllGifts = done, Gifts = giftView(uid, step) })
+	log(("🎁 %s rapporte %d cadeaux (%d/%d)"):format(player.Name, amount, p.n, giftGoal(step)))
+	if done then
+		task.delay(2.4, function()
+			if player.Parent and activeGiftStep(uid) == step then SantaToast:FireClient(player, { Open = true }) end
+		end)
+	end
+end
+
+-- 🎄 verse les coins dus (une seule fois par étape : SantaCoins le garantit aussi côté pass)
+local function payOwed(player, onlyStep)
+	local uid = player.UserId
+	local s = state[uid]
+	local CE = coinsApi()
+	if not s or not CE then return nil end
+	local paidNow
+	for stepId, o in pairs(s.owe) do
+		if not o.ok and (not onlyStep or stepId == onlyStep) and (o.n or 0) < 6 then
+			o.n = (o.n or 0) + 1
+			local okC, paid = pcall(CE.SantaCoins, player, stepId, o.a)
+			if okC and (tonumber(paid) or 0) > 0 then
+				o.ok = true
+				if stepId == onlyStep then paidNow = paid end
+				log(("🎄 %s : +%d coins (« %s »)"):format(player.Name, paid, stepId))
+			end
+			markDirty(uid)
+		end
+	end
+	if not onlyStep then save(uid) end
+	return paidNow
+end
+
+-- ── Rendre la quête (réservation atomique) ───────────────────────
+local function actionTurnin(player)
+	local uid = player.UserId
+	local s = get(uid)
+	if turning[uid] then return end
+	local step = s.active and stepById(s.active)
+	local ty = typeOf(step)
+	if not step or not ty then refuse(player, "turnin_none") return end
+	if s.done[step.Id] then s.active = nil ; refuse(player, "turnin_twice") return end
+	local okGoal = ty:goal(uid, step)
+	if not okGoal then refuse(player, "turnin_early") return end
+	local r = hrpOf(player)
+	if not r or nearestSantaDistance(r.Position) > (S.TurninRadius or 30) then refuse(player, "turnin_far") return end
+	-- [SantaQuest172] le pass de Noël doit être là pour verser les coins (sinon la quête reste en cours)
+	local coinsAmt = math.floor(tonumber(step.Reward and step.Reward.Coins) or 0)
+	if coinsAmt > 0 and not coinsApi() then
+		refuse(player, "turnin_nopass")
+		SantaToast:FireClient(player, { Refresh = true })
+		return
+	end
+
+	-- ⚠️ ORDRE : on écrit l'état (et les coins « dus ») AVANT de verser quoi que ce soit
+	turning[uid] = step.Id
+	s.done[step.Id] = true
+	s.active = nil
+	if coinsAmt > 0 and not s.owe[step.Id] then s.owe[step.Id] = { a = coinsAmt, n = 0, ok = false } end
+	local claimed = false
+	local okW, errW = storeUpdate("santa_" .. uid, function(old)
+		claimed = false
+		if type(old) == "table" and type(old.done) == "table" and old.done[step.Id] then
+			merge(uid, old, true)
+			return nil                                -- déjà réclamée ailleurs : on n'écrit rien
+		end
+		if type(old) == "table" then merge(uid, old, true) end
+		claimed = true
+		local snap = snapshot(uid)
+		snap.done = s.done
+		return snap
+	end)
+	turning[uid] = nil
+	if not okW then
+		warn("❌ [Santa] Réservation ratée, quête remise :", errW)
+		s.done[step.Id] = nil
+		s.active = step.Id
+		s.owe[step.Id] = nil
+		refuse(player, "turnin_store")
+		SantaToast:FireClient(player, { Refresh = true })
+		return
+	end
+	if not claimed then
+		refuse(player, "turnin_elsewhere")
+		SantaToast:FireClient(player, { Refresh = true })
+		return
+	end
+
+	local given = {}
+	if coinsAmt > 0 then
+		local paid = payOwed(player, step.Id)
+		save(uid)
+		if paid and paid > 0 then
+			table.insert(given, { Kind = "gift", Label = ("%d Christmas Coins"):format(paid) })
+		else
+			table.insert(given, { Kind = "gift", Label = ("%d Christmas Coins"):format(coinsAmt), Sub = "on their way to your pass!" })
+		end
+	end
+	if #given == 0 and step.Reward and type(step.Reward.Label) == "string" then
+		table.insert(given, { Kind = "gift", Label = step.Reward.Label })
+	end
+
+	if step.Type == "gifts" then
+		takeSack(player)                 -- Santa reprend sa hotte
+		runs[uid] = nil
+	end
+	local L = stepLines(step)
+	SantaToast:FireClient(player, {
+		StepId = step.Id, Title = step.Title,
+		Lines = L and L.Turnin,
+		After = L and L.After,
+		Cinematic = step.Cinematic,
+		Tree = step.Tree,
+		Given = given,
+	})
+	log(("🏁 %s termine « %s »"):format(player.Name, step.Title or step.Id))
+end
+
+SantaAction.OnServerEvent:Connect(function(player, action, arg)
+	local uid = player.UserId
+	if not openFor(uid) or not loaded[uid] then return end
+	if type(action) ~= "string" then return end
+	if not rateOk(uid, "act", 4, 8) then return end
+	if action == "accept" then actionAccept(player, arg)
+	elseif action == "abandon" then actionAbandon(player)
+	elseif action == "turnin" then actionTurnin(player)
+	elseif action == "reindeer" then actionReindeer(player, arg)
+	elseif action == "gift" then actionGift(player, arg)
+	elseif action == "give" then actionGive(player)
+	end
+end)
+
+-- ════════════════════════════════════════════════════════════════
+-- 📦 CLIENT : script + modèles envoyés UNIQUEMENT aux joueurs qui ont accès aux quêtes
+-- ════════════════════════════════════════════════════════════════
+local CLIENT_PARTS = { "SantaQuest_Client", "SantaCinematics" }
+local function giveClient(player)
+	if not openFor(player.UserId) then return end
+	local pg = player:WaitForChild("PlayerGui", 20)
+	if not pg or pg:FindFirstChild("SantaQuestClient") then return end
+	local holder = Instance.new("ScreenGui")
+	holder.Name = "SantaQuestClient"
+	holder.ResetOnSpawn = false
+	holder.Enabled = true
+	local assets = ROOT:FindFirstChild("Assets")
+	if assets then
+		local a = assets:Clone()
+		a.Name = "Assets"
+		a.Parent = holder
+	end
+	for _, n in ipairs(CLIENT_PARTS) do
+		local c = ROOT:FindFirstChild(n)
+		if c then
+			local cl = c:Clone()
+			if cl:IsA("LocalScript") then cl.Disabled = false end
+			cl.Parent = holder
+		end
+	end
+	holder.Parent = pg
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 👋 ENTRÉES / SORTIES
+-- ════════════════════════════════════════════════════════════════
+local function onJoin(player)
+	local uid = player.UserId
+	if HIDDEN and not Config.IsTester(uid) then return end
+	player.CharacterAdded:Connect(function(char)
+		motion[uid] = nil
+		local r = char:WaitForChild("HumanoidRootPart", 5)
+		if r and player.Character == char then motion[uid] = { p = r.Position, t = os.clock(), warpUntil = 0 } end
+		-- 🎒 quête de la hotte en cours : elle revient sur ton dos après un respawn
+		task.wait(0.5)
+		local gs = loaded[uid] and activeGiftStep(uid)
+		if gs and player.Character == char and openFor(uid) then giveSack(player) end
+	end)
+	task.spawn(function()
+		-- pas encore l'event : on attend son début (un seul retard, pas de boucle)
+		if not openFor(uid) then
+			if START and os.time() < START then
+				task.wait(START - os.time() + 2)
+			end
+			if not (player.Parent and openFor(uid)) then return end
+		end
+		giveClient(player)
+		while player.Parent and not load(uid) do task.wait(15) end
+		if not player.Parent then return end
+		if activeGiftStep(uid) then giveSack(player) end
+		if state[uid] and state[uid].active then watchMotion() end
+		payOwed(player)                                   -- coins restés « dus » (pass pas chargé la dernière fois)
+		SantaToast:FireClient(player, { Refresh = true })
+	end)
+end
+Players.PlayerAdded:Connect(onJoin)
+for _, p in ipairs(Players:GetPlayers()) do task.spawn(onJoin, p) end
+
+Players.PlayerRemoving:Connect(function(player)
+	local uid = player.UserId
+	if loaded[uid] then
+		save(uid, true)
+		if dirty[uid] then task.wait(1) ; save(uid, true) end
+	end
+	state[uid], loaded[uid], dirty[uid], motion[uid], lastView[uid], runs[uid] = nil, nil, nil, nil, nil, nil
+	for k in pairs(buckets) do
+		if k:sub(1, #tostring(uid) + 1) == uid .. "_" then buckets[k] = nil end
+	end
+end)
+
+-- 🧪 Studio seulement : refaire les quêtes SANS relancer Play.
+--    Command Bar (vue « Server ») :  _G.SantaReset()        → tous les joueurs
+--                                    _G.SantaReset("Anton") → un seul joueur
+if RunService:IsStudio() then
+	_G.SantaReset = function(name)
+		for _, p in ipairs(Players:GetPlayers()) do
+			if not name or p.Name == name or p.DisplayName == name then
+				local uid = p.UserId
+				state[uid] = blank()
+				memoryStore["santa_" .. uid] = nil
+				dirty[uid], lastView[uid], turning[uid], runs[uid] = nil, nil, nil, nil
+				takeSack(p)
+				if not useMemory then save(uid, true) end
+				SantaToast:FireClient(p, { Refresh = true })
+				log("🔄 quêtes remises à zéro pour " .. p.Name)
+			end
+		end
+	end
+end
+
+game:BindToClose(function()
+	for uid in pairs(loaded) do save(uid, true) end
+end)
+
+log(("✅ prêt — %d quêtes, %d cachette(s) de renne"):format(#Config.Steps, #SPOTS))]=] },
+		{ parent = { "ServerScriptService", "SantaQuest" }, name = "SantaQuest_Client", class = "LocalScript",
+			source = [=[
+--[[
+	🎅 SantaQuest_Client — la partie « joueur » des quêtes de Santa   [SantaQuest172]
+	📍 ServerScriptService ▸ SantaQuest   (LocalScript, Disabled = rien à changer)
+	   Le serveur le copie dans le PlayerGui des joueurs qui ont accès aux quêtes.
+
+	Ce qu'il fait (tout est LOCAL, chaque joueur voit SES rennes et SES cadeaux) :
+	  • 🦌 les rennes perdus attendent dans leur cachette (ils regardent autour d'eux, petite lueur, contour quand tu es près)
+	    prompt [E] « Bring home » → le serveur VÉRIFIE → le renne saute et s'envole vers Santa dans une traînée d'étoiles
+	  • 🎁 les cadeaux brillent autour du Santa le plus proche ; tu passes dessus → ils sautent dans la hotte sur ton dos
+	    petite plaque « SANTA'S SACK  4 / 30 » à côté de la hotte ; hotte pleine → repère au-dessus de Santa + « Give Gifts »
+	  • 🎄 quête des rennes finie : le grand sapin reste illuminé chez toi
+	⚠️ Le client ne décide JAMAIS rien : il demande, le serveur répond.
+	💤 Rien ne tourne quand il n'y a rien à faire : la boucle d'animation ne vit que s'il y a des rennes / cadeaux / une hotte.
+--]]
+
+local Players           = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService        = game:GetService("RunService")
+local TweenService      = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local ROOT   = script.Parent                       -- ScreenGui « SantaQuestClient »
+local ASSETS = ROOT:FindFirstChild("Assets")
+local FX     = require(ROOT:WaitForChild("SantaCinematics"))
+
+-- ════════════════════════════════════════════════════════════════
+-- ⚙️ RÉGLAGES VISUELS (le reste vient du serveur)
+-- ════════════════════════════════════════════════════════════════
+local UI = {
+	FontTitle = Enum.Font.FredokaOne,
+	ShowRadius = 260,                    -- au-delà, les rennes ne bougent plus et leurs effets sont coupés (perf)
+	-- 🦌 les rennes
+	DeerScale = 1,                       -- taille du renne (× ton modèle Assets ▸ Reindeer, ou le renne dessiné)
+	SwaySpeed = 0.45, SwayAngle = 0.35,  -- il regarde autour de lui (radians)
+	LightRange = 9, LightBrightness = 0.8,
+	Stars = 3,
+	OutlineDistance = 22,
+	OutlineColor = Color3.fromRGB(255, 236, 170),
+	PromptAction = "Bring home", PromptObject = "Lost Reindeer",
+	PromptHold = 0.35,
+	PromptDistance = 12,                 -- (le serveur accepte jusqu'à PickupRadius + 3)
+}
+
+local C_RED   = Color3.fromRGB(222, 48, 58)
+local C_DRED  = Color3.fromRGB(120, 12, 24)
+local C_GOLD  = Color3.fromRGB(255, 214, 90)
+local C_GREEN = Color3.fromRGB(80, 200, 110)
+local C_SNOW  = Color3.fromRGB(236, 246, 255)
+
+local stateRF  = ReplicatedStorage:WaitForChild("SantaState", 30)
+local actionRE = ReplicatedStorage:WaitForChild("SantaAction", 30)
+local toastRE  = ReplicatedStorage:WaitForChild("SantaToast", 30)
+if not (stateRF and actionRE and toastRE) then
+	warn("[SantaQuest] remotes introuvables (SantaQuest_Server absent ?)")
+	return
+end
+
+ROOT.IgnoreGuiInset = true
+ROOT.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ROOT.DisplayOrder = 30
+pcall(function() ROOT.ScreenInsets = Enum.ScreenInsets.None end)
+
+-- ════════════════════════════════════════════════════════════════
+-- 🧰 OUTILS
+-- ════════════════════════════════════════════════════════════════
+local function new(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props or {}) do o[k] = v end
+	if parent then o.Parent = parent end
+	return o
+end
+local function tween(o, t, props, style, dir, delay)
+	local tw = TweenService:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out, 0, false, delay or 0), props)
+	tw:Play()
+	return tw
+end
+local function corner(o, r) return new("UICorner", { CornerRadius = r or UDim.new(0, 12) }, o) end
+local function smooth(u) u = math.clamp(u, 0, 1) return u * u * (3 - 2 * u) end
+local function seq(...)
+	local cs = { ... }
+	if #cs == 1 then return ColorSequence.new(cs[1]) end
+	local kp = {}
+	for i, c in ipairs(cs) do table.insert(kp, ColorSequenceKeypoint.new((i - 1) / (#cs - 1), c)) end
+	return ColorSequence.new(kp)
+end
+local function nseq(...)
+	local kp = {}
+	for _, p in ipairs({ ... }) do table.insert(kp, NumberSequenceKeypoint.new(p[1], p[2])) end
+	return NumberSequence.new(kp)
+end
+local function hrp()
+	local c = player.Character
+	local h = c and c:FindFirstChildOfClass("Humanoid")
+	if not h or h.Health <= 0 then return nil end
+	return c:FindFirstChild("HumanoidRootPart")
+end
+local function inDialog() return player:GetAttribute("InNpcDialog") == true end
+local function anchorAll(m)
+	for _, d in ipairs(m:GetDescendants()) do
+		if d:IsA("BasePart") then
+			d.Anchored, d.CanCollide, d.CanQuery, d.CanTouch, d.CastShadow = true, false, false, false, false
+		elseif d:IsA("LuaSourceContainer") or d:IsA("ProximityPrompt") or d:IsA("ClickDetector") then
+			d:Destroy()
+		end
+	end
+	m.PrimaryPart = m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true)
+	return m
+end
+
+-- ── 🎅 les Santa du monde (recherche légère : enfants et petits-enfants du Workspace, gardée 10 s) ──
+local santaMatch = { Name = "Santa Claus", Attribute = "SantaClaus" }
+local santaCache, santaAt = {}, -100
+local function isSanta(m)
+	return m:IsA("Model") and ((santaMatch.Attribute and m:GetAttribute(santaMatch.Attribute) ~= nil)
+		or (santaMatch.Name and m.Name == santaMatch.Name)) and m:FindFirstChild("HumanoidRootPart") ~= nil
+end
+local function santaModels(force)
+	if not force and os.clock() - santaAt < 10 then
+		local okAll = true
+		for _, m in ipairs(santaCache) do if not m.Parent then okAll = false break end end
+		if okAll then return santaCache end
+	end
+	santaAt = os.clock()
+	local list = {}
+	for _, c in ipairs(workspace:GetChildren()) do
+		if isSanta(c) then table.insert(list, c)
+		elseif c:IsA("Folder") or c:IsA("Model") then
+			for _, g in ipairs(c:GetChildren()) do
+				if isSanta(g) then table.insert(list, g) end
+			end
+		end
+	end
+	santaCache = list
+	return list
+end
+local function nearestSantaModel()
+	local r = hrp()
+	local best, bd
+	for _, m in ipairs(santaModels()) do
+		local root = m.Parent and m:FindFirstChild("HumanoidRootPart")
+		if root then
+			local d = r and (root.Position - r.Position).Magnitude or 0
+			if not bd or d < bd then best, bd = m, d end
+		end
+	end
+	return best
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 💤 UNE SEULE BOUCLE, ET SEULEMENT QUAND IL Y A QUELQUE CHOSE À ANIMER
+-- ════════════════════════════════════════════════════════════════
+local steppers = {}      -- [nom] = function(dt, now) → true tant qu'il reste du travail
+local loopConn
+local function ensureLoop()
+	if loopConn then return end
+	loopConn = RunService.Heartbeat:Connect(function(dt)
+		local now = os.clock()
+		local busy = false
+		for _, fn in pairs(steppers) do
+			local ok, more = pcall(fn, dt, now)
+			if not ok then warn("[SantaQuest] " .. tostring(more)) elseif more then busy = true end
+		end
+		if not busy then loopConn:Disconnect() ; loopConn = nil end
+	end)
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 📡 ÉTAT (lu sur le serveur — jamais inventé ici)
+-- ════════════════════════════════════════════════════════════════
+local view = nil
+local deerQuest = nil      -- view.active si c'est la quête des rennes
+local fetching = false
+local pollPlanned = false
+local freshPending = false
+local refreshDeer, celebrateAll, hintBanner, treeSync -- fwd
+local giftHook = {}
+
+local fetch
+local function schedulePoll()
+	if pollPlanned or not (view and view.active) then return end
+	pollPlanned = true
+	task.delay(6, function()
+		pollPlanned = false
+		if ROOT.Parent then fetch() end
+	end)
+end
+
+fetch = function()
+	if fetching then return end
+	fetching = true
+	local ok, res = pcall(function() return stateRF:InvokeServer() end)
+	fetching = false
+	if not ok or type(res) ~= "table" or res.loading then return end
+	if res.hidden then view, deerQuest = nil, nil
+	else
+		view = res
+		if type(res.SantaMatch) == "table" then santaMatch = res.SantaMatch end
+		deerQuest = (res.active and res.active.Goal and res.active.Goal.Type == "reindeer") and res.active or nil
+	end
+	refreshDeer()
+	if giftHook.view then giftHook.view(view) end
+	treeSync()
+	schedulePoll()
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🦌 LES RENNES PERDUS
+-- ════════════════════════════════════════════════════════════════
+local worldFolder
+local function world()
+	if not worldFolder or not worldFolder.Parent then
+		worldFolder = new("Folder", { Name = "SantaQuestReindeer" }, workspace)
+	end
+	return worldFolder
+end
+
+-- renne dessiné (si tu n'as pas encore mis ton modèle dans SantaQuest ▸ Assets ▸ Reindeer)
+local function fallbackDeer()
+	local m = new("Model", { Name = "Reindeer" })
+	local fur, dark, tan = Color3.fromRGB(140, 92, 56), Color3.fromRGB(70, 44, 26), Color3.fromRGB(214, 186, 140)
+	local function part(name, size, cf, col, shape, mat)
+		return new("Part", { Name = name, Size = size, CFrame = cf, Color = col, Material = mat or Enum.Material.SmoothPlastic,
+			Shape = shape or Enum.PartType.Block, TopSurface = Enum.SurfaceType.Smooth, BottomSurface = Enum.SurfaceType.Smooth }, m)
+	end
+	local root = part("Root", Vector3.new(0.4, 0.4, 0.4), CFrame.new(0, 0, 0), fur)
+	root.Transparency = 1
+	m.PrimaryPart = root
+	part("Body", Vector3.new(1.6, 1.5, 2.8), CFrame.new(0, 2.35, 0), fur, Enum.PartType.Ball)
+	part("Belly", Vector3.new(1.3, 1.0, 2.0), CFrame.new(0, 2.05, 0), tan, Enum.PartType.Ball)
+	for _, p in ipairs({ { -0.5, -0.9 }, { 0.5, -0.9 }, { -0.5, 0.9 }, { 0.5, 0.9 } }) do
+		part("Leg", Vector3.new(0.32, 1.75, 0.32), CFrame.new(p[1], 0.95, p[2]), fur)
+		part("Hoof", Vector3.new(0.36, 0.3, 0.4), CFrame.new(p[1], 0.15, p[2]), dark)
+	end
+	part("Neck", Vector3.new(0.55, 1.3, 0.55), CFrame.new(0, 3.2, -1.15) * CFrame.Angles(math.rad(-30), 0, 0), fur)
+	part("Head", Vector3.new(0.9, 0.85, 1.0), CFrame.new(0, 3.85, -1.5), fur, Enum.PartType.Ball)
+	part("Snout", Vector3.new(0.55, 0.5, 0.7), CFrame.new(0, 3.7, -2.0), tan, Enum.PartType.Ball)
+	part("Nose", Vector3.new(0.26, 0.26, 0.26), CFrame.new(0, 3.75, -2.35), Color3.fromRGB(40, 22, 18), Enum.PartType.Ball)
+	part("EyeL", Vector3.new(0.14, 0.14, 0.14), CFrame.new(-0.26, 4.0, -1.92), Color3.new(0, 0, 0), Enum.PartType.Ball)
+	part("EyeR", Vector3.new(0.14, 0.14, 0.14), CFrame.new(0.26, 4.0, -1.92), Color3.new(0, 0, 0), Enum.PartType.Ball)
+	part("EarL", Vector3.new(0.18, 0.45, 0.25), CFrame.new(-0.48, 4.1, -1.35) * CFrame.Angles(0, 0, math.rad(55)), fur)
+	part("EarR", Vector3.new(0.18, 0.45, 0.25), CFrame.new(0.48, 4.1, -1.35) * CFrame.Angles(0, 0, math.rad(-55)), fur)
+	for _, s in ipairs({ -1, 1 }) do      -- bois (branches)
+		part("Antler", Vector3.new(0.14, 1.0, 0.14), CFrame.new(0.3 * s, 4.65, -1.4) * CFrame.Angles(0, 0, math.rad(-25 * s)), tan)
+		part("Antler", Vector3.new(0.12, 0.55, 0.12), CFrame.new(0.62 * s, 5.0, -1.4) * CFrame.Angles(0, 0, math.rad(-70 * s)), tan)
+		part("Antler", Vector3.new(0.12, 0.5, 0.12), CFrame.new(0.42 * s, 5.2, -1.55) * CFrame.Angles(math.rad(25), 0, math.rad(-10 * s)), tan)
+	end
+	part("Tail", Vector3.new(0.35, 0.35, 0.35), CFrame.new(0, 2.7, 1.45), C_SNOW, Enum.PartType.Ball)
+	part("Collar", Vector3.new(0.75, 0.22, 0.75), CFrame.new(0, 3.0, -1.0) * CFrame.Angles(math.rad(-30), 0, 0), C_RED, Enum.PartType.Cylinder)
+	part("Bell", Vector3.new(0.34, 0.34, 0.34), CFrame.new(0, 2.75, -1.42), C_GOLD, Enum.PartType.Ball, Enum.Material.Metal)
+	return m
+end
+
+local deer = {}          -- [i] = rec
+local pending = {}       -- [i] = os.clock() de la demande au serveur
+local flying = {}        -- rennes qui s'envolent (ils finissent leur vol même si la quête change)
+
+local onPrompt  -- fwd
+local function buildDeer(i, cf)
+	local tpl = ASSETS and ASSETS:FindFirstChild("Reindeer")
+	local m = anchorAll(tpl and tpl:Clone() or fallbackDeer())
+	m.Name = "Reindeer" .. i
+	if UI.DeerScale ~= 1 then pcall(function() m:ScaleTo(m:GetScale() * UI.DeerScale) end) end
+	-- le bas du modèle sur la cachette (le pivot d'un modèle à toi peut être au centre)
+	local okB, bcf, bsz = pcall(function() return m:GetBoundingBox() end)
+	local lift = 0
+	if okB then lift = m:GetPivot().Position.Y - (bcf.Position.Y - bsz.Y / 2) end
+	local base = cf * CFrame.new(0, lift, 0)
+	m:PivotTo(base)
+	m.Parent = world()
+	local size = okB and bsz or Vector3.new(2, 5, 3)
+	local rec = { i = i, model = m, base = base, state = "idle", t = math.random() * 10, outline = 0, size = size }
+	local mid = new("Part", { Name = "DeerFx", Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, Transparency = 1,
+		Size = Vector3.new(size.X, size.Y * 0.8, size.Z), CFrame = base * CFrame.new(0, size.Y / 2 - lift, 0), CastShadow = false }, m)
+	rec.mid = mid
+	rec.light = new("PointLight", { Color = Color3.fromRGB(255, 226, 170), Range = UI.LightRange, Brightness = UI.LightBrightness,
+		Shadows = false }, mid)
+	rec.stars = new("ParticleEmitter", { Texture = FX.Tex("Star"), Rate = UI.Stars, LightEmission = 1, LightInfluence = 0,
+		Lifetime = NumberRange.new(0.8, 1.4), Speed = NumberRange.new(0.1, 0.4), SpreadAngle = Vector2.new(180, 180),
+		Size = nseq({ 0, 0 }, { 0.4, 0.2 }, { 1, 0 }), Color = seq(Color3.new(1, 1, 1), C_GOLD), ZOffset = 0.4 }, mid)
+	pcall(function() rec.stars.Brightness = 2.5 end)
+	pcall(function() rec.stars.ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume end)
+	rec.hl = new("Highlight", { Name = "DeerOutline", Adornee = m, FillColor = Color3.new(1, 1, 1), FillTransparency = 1,
+		OutlineColor = UI.OutlineColor, OutlineTransparency = 1, DepthMode = Enum.HighlightDepthMode.Occluded, Enabled = false }, m)
+	rec.prompt = new("ProximityPrompt", { Name = "BringHome", ActionText = UI.PromptAction, ObjectText = UI.PromptObject,
+		HoldDuration = UI.PromptHold, MaxActivationDistance = UI.PromptDistance, RequiresLineOfSight = false,
+		KeyboardKeyCode = Enum.KeyCode.E, Style = Enum.ProximityPromptStyle.Default, Enabled = true }, mid)
+	rec.prompt.Triggered:Connect(function() onPrompt(rec) end)
+	rec.parts = {}
+	for _, d in ipairs(m:GetDescendants()) do if d:IsA("BasePart") then rec.parts[d] = d.Transparency end end
+	return rec
+end
+
+local function setAlpha(rec, a)
+	for p, base in pairs(rec.parts) do
+		if p.Parent then p.Transparency = base + (1 - base) * (1 - a) end
+	end
+end
+
+local function removeDeer(i, puff)
+	local rec = deer[i]
+	if not rec then return end
+	deer[i] = nil
+	if puff and rec.mid and rec.mid.Parent then FX.Puff(rec.mid.Position, 0.6) end
+	if rec.model then rec.model:Destroy() end
+end
+
+local deerStep  -- fwd
+local function spawnDeer(i, cf, fancy)
+	local rec = buildDeer(i, cf)
+	deer[i] = rec
+	if fancy then
+		setAlpha(rec, 0)
+		rec.state = "appear"
+		rec.appearT = os.clock() + (i - 1) * 0.18
+		task.delay((i - 1) * 0.18, function()
+			if deer[i] == rec then FX.Puff(rec.mid.Position, 0.7) end
+		end)
+	end
+	steppers.deer = deerStep
+	ensureLoop()
+end
+
+refreshDeer = function()
+	local want = {}
+	if deerQuest and deerQuest.Reindeer then
+		for _, rd in ipairs(deerQuest.Reindeer) do
+			if not rd.Got and type(rd.P) == "table" then
+				local r = type(rd.R) == "table" and rd.R or { 0, 0 }
+				want[rd.I] = CFrame.new(rd.P[1], rd.P[2], rd.P[3]) * CFrame.fromOrientation(r[1] or 0, rd.Y or 0, r[2] or 0)
+			end
+		end
+	end
+	if freshPending and inDialog() then return end     -- on attend la fin de la discussion
+	local fresh = freshPending
+	for i, rec in pairs(deer) do
+		if not want[i] and rec.state ~= "fly" then removeDeer(i, false) end
+	end
+	local spawned = 0
+	for i, cf in pairs(want) do
+		if not deer[i] and not pending[i] then spawnDeer(i, cf, fresh) ; spawned += 1 end
+	end
+	if fresh and deerQuest then
+		freshPending = false
+		if spawned > 0 then task.delay(0.3, function() hintBanner("The reindeer are hiding!", "They glow a little. Look around 🦌") end) end
+	end
+end
+
+-- ✋ prompt : on DEMANDE au serveur (c'est lui qui vérifie tout) ; le renne relève la tête en attendant
+onPrompt = function(rec)
+	local i = rec.i
+	local now = os.clock()
+	if deer[i] ~= rec or rec.state ~= "idle" or pending[i] or (rec.cool and now < rec.cool) or inDialog() then return end
+	pending[i] = now
+	actionRE:FireServer("reindeer", i)
+	rec.state = "wait"
+	rec.waitT0 = now
+	rec.prompt.Enabled = false
+	FX.Sound("Bell", rec.mid, 0.5)
+	tween(rec.light, 0.5, { Brightness = 1.6, Range = UI.LightRange + 3 })
+	tween(rec.hl, 0.3, { OutlineTransparency = 0, FillTransparency = 0.8 })
+	rec.stars.Rate = UI.Stars * 5
+end
+
+-- ✅ le serveur dit oui : le renne saute et s'envole vers Santa
+local function launchDeer(i, data)
+	local rec = deer[i]
+	pending[i] = nil
+	if not rec then return end
+	deer[i] = nil
+	rec.state = "fly"
+	rec.flyT0 = os.clock()
+	rec.from = rec.model:GetPivot()
+	rec.data = data
+	local santa = nearestSantaModel()
+	local sr = santa and santa:FindFirstChild("HumanoidRootPart")
+	local dir = sr and (sr.Position - rec.from.Position) * Vector3.new(1, 0, 1) or rec.from.LookVector * Vector3.new(1, 0, 1)
+	if dir.Magnitude < 1 then dir = Vector3.new(0, 0, -1) end
+	rec.dir = dir.Unit
+	rec.prompt:Destroy()
+	rec.hl.Enabled = true
+	rec.hl.OutlineTransparency = 0.2
+	-- ✨ traînée d'étoiles dorées pendant le vol
+	rec.trail = new("ParticleEmitter", { Texture = FX.Tex("Star"), Rate = 45, LightEmission = 1, LightInfluence = 0,
+		Lifetime = NumberRange.new(0.8, 1.3), Speed = NumberRange.new(0.5, 1.5), SpreadAngle = Vector2.new(180, 180),
+		Size = nseq({ 0, 0.5 }, { 1, 0 }), Color = seq(Color3.new(1, 1, 1), C_GOLD, C_RED), ZOffset = 0.5 }, rec.mid)
+	pcall(function() rec.trail.Brightness = 3 end)
+	FX.Sound("Jingle", rec.mid, 0.6)
+	FX.Sparkle(rec.mid.Position, 18, seq(Color3.new(1, 1, 1), C_GOLD), 6)
+	table.insert(flying, rec)
+	steppers.deer = deerStep
+	ensureLoop()
+	local char = player.Character
+	if char then   -- ton perso s'illumine une seconde
+		local h = new("Highlight", { Name = "DeerGlow", Adornee = char, FillColor = Color3.fromRGB(255, 226, 160), FillTransparency = 0.5,
+			OutlineColor = Color3.new(1, 1, 1), OutlineTransparency = 0.1, DepthMode = Enum.HighlightDepthMode.Occluded }, char)
+		tween(h, 0.9, { FillTransparency = 1, OutlineTransparency = 1 })
+		task.delay(1, function() h:Destroy() end)
+	end
+	if data and data.AllFound then
+		task.delay(1.2, function() celebrateAll("ALL REINDEER FOUND!", "Go tell Santa 🎅") end)
+	elseif data and data.Count then
+		task.delay(0.6, function()
+			hintBanner(("%s %s is back!"):format(tostring(data.Icon or "🦌"), tostring(data.Name or "A reindeer")),
+				("%d / %d reindeer found"):format(data.Count, data.Total or 6))
+		end)
+	end
+end
+
+-- ❌ refusé : il secoue la tête, on réessaie dans 2,5 s
+local function refuseDeer(i)
+	local rec = deer[i]
+	pending[i] = nil
+	if not rec or rec.state == "fly" then return end
+	rec.state = "idle"
+	rec.cool = os.clock() + 2.5
+	rec.shakeT0 = os.clock()
+	rec.stars.Rate = UI.Stars
+	tween(rec.light, 0.6, { Brightness = UI.LightBrightness, Range = UI.LightRange })
+	tween(rec.hl, 0.4, { FillTransparency = 1 })
+end
+
+local FLY_T = 2.2
+deerStep = function(dt, now)
+	local r = hrp()
+	local me = r and r.Position
+	local talking = inDialog()
+	local any = false
+	for i, rec in pairs(deer) do
+		if not rec.model.Parent then deer[i] = nil continue end
+		any = true
+		rec.t += dt
+		local d = me and (me - rec.base.Position).Magnitude or math.huge
+		local far = d > UI.ShowRadius
+		if far ~= rec.far then
+			rec.far = far
+			rec.light.Enabled = not far
+			rec.stars.Enabled = not far
+		end
+		if far then continue end
+		local t = rec.t
+		-- 🦌 il regarde autour de lui (doucement), respire, et secoue la tête si refusé
+		local yaw = math.sin(t * UI.SwaySpeed) * UI.SwayAngle + math.sin(t * UI.SwaySpeed * 2.3) * UI.SwayAngle * 0.25
+		if rec.shakeT0 then
+			local u = (now - rec.shakeT0) / 0.7
+			if u >= 1 then rec.shakeT0 = nil else yaw += math.sin(u * math.pi * 6) * 0.25 * (1 - u) end
+		end
+		local cf = rec.base * CFrame.Angles(0, yaw, 0) * CFrame.new(0, math.abs(math.sin(t * 1.4)) * 0.04, 0)
+		if rec.state == "appear" then
+			local u = (now - rec.appearT) / 0.7
+			if u >= 1 then rec.state = "idle" ; setAlpha(rec, 1)
+			elseif u > 0 then
+				setAlpha(rec, smooth(u))
+				cf = cf * CFrame.new(0, (1 - smooth(u)) * -1.5, 0)
+			else
+				setAlpha(rec, 0)
+			end
+		elseif rec.state == "wait" then
+			-- il relève la tête, petit sautillement sur place
+			cf = cf * CFrame.new(0, math.abs(math.sin((now - rec.waitT0) * 9)) * 0.35, 0)
+			if pending[i] and now - pending[i] > 5 then
+				refuseDeer(i)
+				task.spawn(fetch)
+			end
+		end
+		rec.model:PivotTo(cf)
+		local want = (d <= UI.OutlineDistance and not talking) and 1 or 0
+		if rec.state == "wait" then want = 1 end
+		rec.outline += (want - rec.outline) * math.min(1, dt * 6)
+		rec.hl.OutlineTransparency = 1 - rec.outline * 0.95
+		rec.hl.Enabled = rec.outline > 0.01
+		rec.prompt.Enabled = rec.state == "idle" and not talking and not (rec.cool and now < rec.cool)
+	end
+	-- 🛷 les rennes qui s'envolent : petit saut, puis une grande courbe vers le ciel (vers Santa), et pouf d'étoiles
+	for k = #flying, 1, -1 do
+		local rec = flying[k]
+		any = true
+		if not rec.model.Parent then table.remove(flying, k) continue end
+		local u = math.clamp((now - rec.flyT0) / FLY_T, 0, 1)
+		local from = rec.from
+		local look = CFrame.lookAt(from.Position, from.Position + rec.dir)
+		local hop = math.clamp(u / 0.18, 0, 1)
+		local fly = math.clamp((u - 0.15) / 0.85, 0, 1)
+		local e = fly * fly
+		local pos = from.Position + rec.dir * (e * 55) + Vector3.new(0, math.sin(hop * math.pi) * 2.2 * (1 - fly) + e * 38 + fly * 3, 0)
+		local pitch = -math.rad(25) * math.min(1, fly * 3)
+		local legs = math.sin(now * 18) * 0.06 * fly          -- il « galope » dans les airs
+		rec.model:PivotTo(CFrame.new(pos) * look.Rotation * CFrame.Angles(pitch + legs, 0, 0))
+		if rec.mid.Parent then rec.mid.CFrame = rec.model:GetPivot() * CFrame.new(0, rec.size.Y / 2, 0) end
+		if u > 0.8 then setAlpha(rec, 1 - (u - 0.8) / 0.2) end
+		if u >= 1 then
+			FX.Sparkle(pos + Vector3.new(0, rec.size.Y / 2, 0), 24, seq(Color3.new(1, 1, 1), C_GOLD, C_RED), 8)
+			rec.model:Destroy()
+			table.remove(flying, k)
+		end
+	end
+	return any
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🎉 BANNIÈRES
+-- ════════════════════════════════════════════════════════════════
+local function uiBurst(parent, n, colors)
+	for _ = 1, n do
+		local s = math.random(6, 13)
+		local f = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.42), Size = UDim2.fromOffset(s, s),
+			BackgroundColor3 = colors[math.random(1, #colors)], BorderSizePixel = 0, Rotation = math.random(0, 90), ZIndex = 40 }, parent)
+		corner(f, UDim.new(math.random() < 0.5 and 0.5 or 0.15, 0))
+		local a = math.random() * math.pi * 2
+		local r = 0.35 + math.random() * 0.45
+		tween(f, 0.9 + math.random() * 0.5, { Position = UDim2.fromScale(0.5 + math.cos(a) * r * 0.7, 0.42 + math.sin(a) * r),
+			Rotation = f.Rotation + math.random(-200, 200), BackgroundTransparency = 1 }, Enum.EasingStyle.Quart)
+		task.delay(1.6, function() f:Destroy() end)
+	end
+end
+
+local banner
+hintBanner = function(line1, line2)
+	if banner then banner:Destroy() end
+	local vp = workspace.CurrentCamera.ViewportSize
+	local k = math.min(1, vp.X / 620)
+	local b = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.2), Size = UDim2.fromOffset(520, 96),
+		BackgroundTransparency = 1, ZIndex = 45 }, ROOT)
+	banner = b
+	local sc = new("UIScale", { Scale = 0.3 * k }, b)
+	local t1 = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0.58, 0), Text = line1,
+		Font = UI.FontTitle, TextScaled = true, TextColor3 = C_GOLD, ZIndex = 46 }, b)
+	new("UIStroke", { Color = C_DRED, Thickness = 3.5 }, t1)
+	local t2 = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromScale(0, 0.6), Size = UDim2.new(1, 0, 0.36, 0),
+		Text = line2, Font = UI.FontTitle, TextScaled = true, TextColor3 = Color3.new(1, 1, 1), ZIndex = 46, TextTransparency = 1 }, b)
+	new("UIStroke", { Color = Color3.fromRGB(20, 50, 30), Thickness = 2.5 }, t2)
+	tween(sc, 0.5, { Scale = k }, Enum.EasingStyle.Back)
+	task.delay(0.3, function() tween(t2, 0.4, { TextTransparency = 0 }) end)
+	task.delay(3.2, function()
+		if banner ~= b then return end
+		tween(sc, 0.3, { Scale = 0 }, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+		task.delay(0.35, function() b:Destroy() end)
+	end)
+end
+
+celebrateAll = function(line1, line2)
+	if banner then banner:Destroy() end
+	FX.Sound("AllFound", nil, 0.7)
+	local b = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.24), Size = UDim2.fromOffset(560, 130),
+		BackgroundTransparency = 1, ZIndex = 45 }, ROOT)
+	banner = b
+	local vp = workspace.CurrentCamera.ViewportSize
+	local sc = new("UIScale", { Scale = 0.2 * math.min(1, vp.X / 620) }, b)
+	local t1 = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0.62, 0), Text = line1,
+		Font = UI.FontTitle, TextScaled = true, TextColor3 = C_GOLD, ZIndex = 46 }, b)
+	new("UIStroke", { Color = C_DRED, Thickness = 4 }, t1)
+	new("UIGradient", { Rotation = 90, Color = seq(Color3.fromRGB(255, 246, 190), C_GOLD) }, t1)
+	local t2 = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromScale(0, 0.62), Size = UDim2.new(1, 0, 0.34, 0),
+		Text = line2, Font = UI.FontTitle, TextScaled = true, TextColor3 = Color3.new(1, 1, 1),
+		ZIndex = 46, TextTransparency = 1 }, b)
+	new("UIStroke", { Color = Color3.fromRGB(20, 50, 30), Thickness = 3 }, t2)
+	tween(sc, 0.6, { Scale = math.min(1, vp.X / 620) }, Enum.EasingStyle.Back)
+	t1.Rotation = -6
+	tween(t1, 0.9, { Rotation = 0 }, Enum.EasingStyle.Elastic)
+	task.delay(0.35, function() tween(t2, 0.4, { TextTransparency = 0 }) end)
+	uiBurst(ROOT, 60, { C_RED, C_GOLD, C_GREEN, C_SNOW })
+	local r = hrp()
+	if r then FX.Sparkle(r.Position + Vector3.new(0, 2, 0), 40, nil, 8) end
+	task.delay(3.6, function()
+		if banner ~= b then return end
+		tween(sc, 0.35, { Scale = 0 }, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+		task.delay(0.4, function() b:Destroy() end)
+	end)
+end
+
+-- 🎄 quête des rennes finie : le sapin reste illuminé (chez toi), même après un respawn ou une nouvelle partie
+treeSync = function()
+	if not (view and view.TreeLit) then return end
+	if inDialog() or FX.IsRunning() then return end
+	for _, m in ipairs(santaModels()) do pcall(FX.LightTree, m, view.Tree) end
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🎁 QUÊTE DE LA HOTTE : cadeaux qui brillent autour de Santa, ramassage tout seul en passant dessus,
+--    la hotte se remplit (plaque), hotte pleine → « Give Gifts » à côté de Santa
+--    (le serveur VÉRIFIE tout, ici ce n'est que de l'affichage)
+-- ════════════════════════════════════════════════════════════════
+do
+	local CU = {
+		Grab = 6,                          -- tu passes à moins de … studs d'un cadeau → il saute dans ta hotte
+		Scale = 1.35,                      -- taille des cadeaux
+		BobHeight = 0.25, BobSpeed = 1.6, SpinSpeed = 1.1,
+		LightRange = 9, LightBrightness = 1.3,
+		Stars = 4,
+		Outline = Color3.fromRGB(255, 226, 110),   -- contour (visible à travers les murs : tu les trouves toujours)
+		GiveAction = "Give Gifts", GiveObject = "Santa", GiveHold = 0.25, GiveDistance = 12,
+	}
+	local COLORS = { C_RED, Color3.fromRGB(46, 160, 80), Color3.fromRGB(70, 130, 240), Color3.fromRGB(240, 190, 50),
+		Color3.fromRGB(170, 90, 230), Color3.fromRGB(240, 110, 170) }
+	local RIBBONS = { C_GOLD, C_SNOW, C_RED, Color3.fromRGB(46, 160, 80) }
+	local playerGui = player:WaitForChild("PlayerGui")
+	local cv = nil                  -- vue du serveur (Sack, Need, Count, Total, Full, Items)
+	local on = false
+	local fresh = false
+	local recs = {}
+	local pendingId, pendingAt = nil, 0
+	local wasFull = false
+	local BUSYC = { rise = true, hover = true, dive = true }
+
+	local folder
+	local function giftWorld()
+		if not folder or not folder.Parent then
+			folder = new("Model", { Name = "SantaGifts" }, workspace)
+			-- UN seul Highlight pour tous les cadeaux : contour doré visible même derrière un mur
+			new("Highlight", { Name = "GiftGlow", Adornee = folder, FillColor = Color3.fromRGB(255, 244, 210), FillTransparency = 0.75,
+				OutlineColor = CU.Outline, OutlineTransparency = 0.05, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop }, folder)
+		end
+		return folder
+	end
+
+	local function sackModel()
+		local c = player.Character
+		return c and c:FindFirstChild("SantaQuestSack")
+	end
+	local function sackPos()
+		local b = sackModel()
+		local h = b and (b.PrimaryPart or b:FindFirstChildWhichIsA("BasePart"))
+		if h then return h.Position + Vector3.new(0, 0.6, 0) end
+		local r = hrp()
+		return r and (r.Position + Vector3.new(0, 1, 0)) or nil
+	end
+
+	-- ── un cadeau ──
+	local function fallbackGift(col, rib)
+		local m = new("Model", { Name = "Gift" })
+		local box = new("Part", { Name = "Box", Size = Vector3.new(1, 0.9, 1), Color = col, Material = Enum.Material.SmoothPlastic,
+			TopSurface = Enum.SurfaceType.Smooth, BottomSurface = Enum.SurfaceType.Smooth }, m)
+		new("Part", { Name = "RibbonA", Size = Vector3.new(1.04, 0.94, 0.2), Color = rib, Material = Enum.Material.SmoothPlastic, CFrame = box.CFrame }, m)
+		new("Part", { Name = "RibbonB", Size = Vector3.new(0.2, 0.94, 1.04), Color = rib, Material = Enum.Material.SmoothPlastic, CFrame = box.CFrame }, m)
+		new("Part", { Name = "BowL", Shape = Enum.PartType.Ball, Size = Vector3.new(0.34, 0.34, 0.34), Color = rib,
+			CFrame = box.CFrame * CFrame.new(-0.16, 0.55, 0) }, m)
+		new("Part", { Name = "BowR", Shape = Enum.PartType.Ball, Size = Vector3.new(0.34, 0.34, 0.34), Color = rib,
+			CFrame = box.CFrame * CFrame.new(0.16, 0.55, 0) }, m)
+		m.PrimaryPart = box
+		return m
+	end
+	local function giftModel(col, scale)
+		local kinds = ASSETS and ASSETS:FindFirstChild("Gifts")
+		kinds = kinds and kinds:GetChildren() or {}
+		local rib = RIBBONS[math.random(1, #RIBBONS)]
+		if rib == col then rib = C_GOLD end
+		local m = (#kinds > 0) and kinds[math.random(1, #kinds)]:Clone() or fallbackGift(col, rib)
+		anchorAll(m)
+		for _, d in ipairs(m:GetDescendants()) do
+			if d:IsA("BasePart") and d:GetAttribute("Tint") then d.Color = col end
+		end
+		if scale and scale ~= 1 then pcall(function() m:ScaleTo(m:GetScale() * scale) end) end
+		return m
+	end
+
+	local function setGiftAlpha(rec, a)
+		for p, base in pairs(rec.parts) do
+			if p.Parent then p.Transparency = base + (1 - base) * (1 - a) end
+		end
+	end
+
+	local giftStep -- fwd
+	local function spawnGift(id, pos, fancy)
+		local col = COLORS[math.random(1, #COLORS)]
+		local m = giftModel(col, CU.Scale)
+		m.Name = "Gift" .. id
+		m:PivotTo(CFrame.new(pos))
+		m.Parent = giftWorld()
+		local pp = m.PrimaryPart
+		local rec = { id = id, model = m, pp = pp, home = pos, parts = {}, state = "idle", t = math.random() * 10, col = col }
+		local okS, sc = pcall(function() return m:GetScale() end)
+		rec.scale0 = okS and sc or 1
+		for _, d in ipairs(m:GetDescendants()) do if d:IsA("BasePart") then rec.parts[d] = d.Transparency end end
+		if pp then
+			rec.light = new("PointLight", { Color = col:Lerp(Color3.new(1, 1, 1), 0.35), Range = CU.LightRange,
+				Brightness = CU.LightBrightness, Shadows = false }, pp)
+			rec.stars = new("ParticleEmitter", { Texture = FX.Tex("Star"), Rate = CU.Stars, LightEmission = 1, LightInfluence = 0,
+				Lifetime = NumberRange.new(0.6, 1.1), Speed = NumberRange.new(0.3, 0.9), SpreadAngle = Vector2.new(180, 180),
+				Size = nseq({ 0, 0 }, { 0.4, 0.22 }, { 1, 0 }), Color = seq(Color3.new(1, 1, 1), col), ZOffset = 0.4 },
+			new("Attachment", {}, pp))
+			pcall(function() rec.stars.Brightness = 2.5 end)
+		end
+		if fancy then
+			rec.state = "appear"
+			rec.appearT = os.clock()
+			setGiftAlpha(rec, 0)
+			FX.Puff(pos, 0.45, true)
+		end
+		recs[id] = rec
+		steppers.gifts = giftStep
+		ensureLoop()
+		return rec
+	end
+
+	local function removeGift(id, puff)
+		local rec = recs[id]
+		if not rec then return end
+		recs[id] = nil
+		if puff and rec.pp and rec.pp.Parent then FX.Puff(rec.pp.Position, 0.35) end
+		rec.model:Destroy()
+	end
+
+	-- ── 🎒 PLAQUE à côté de ta hotte : combien elle est remplie (visible pour toi seulement) ──
+	local PANEL_W, PANEL_H, PPS = 2.4, 1.2, 150
+	local panelFolder = new("Folder", { Name = "SantaSackPanel" }, workspace)
+	local panel = new("Part", { Name = "SackPanel", Size = Vector3.new(PANEL_W, PANEL_H, 0.06), Anchored = true, CanCollide = false,
+		CanQuery = false, CanTouch = false, CastShadow = false, Transparency = 1 }, nil)
+	local faces = {}
+	for _, face in ipairs({ Enum.NormalId.Back, Enum.NormalId.Front }) do
+		local sg = new("SurfaceGui", { Name = "Panel" .. face.Name, Face = face, SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud,
+			PixelsPerStud = PPS, LightInfluence = 0, AlwaysOnTop = false, ResetOnSpawn = false }, panel)
+		local root = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(110, 14, 26), BorderSizePixel = 0 }, sg)
+		corner(root, UDim.new(0, 26))
+		new("UIGradient", { Rotation = 90, Color = seq(Color3.fromRGB(196, 36, 48), Color3.fromRGB(110, 14, 26)) }, root)
+		new("UIStroke", { Color = Color3.fromRGB(255, 236, 200), Thickness = 7, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, root)
+		local sc = new("UIScale", {}, root)
+		local title = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(24, 14), Size = UDim2.new(1, -48, 0, 28),
+			Text = "🎅 SANTA'S SACK", Font = UI.FontTitle, TextScaled = true, TextXAlignment = Enum.TextXAlignment.Left,
+			TextColor3 = C_GOLD, ZIndex = 2 }, root)
+		new("UIStroke", { Color = Color3.fromRGB(50, 4, 10), Thickness = 2 }, title)
+		local count = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(24, 44), Size = UDim2.new(1, -48, 0, 70),
+			Text = "0 / 30", Font = UI.FontTitle, TextScaled = true, TextXAlignment = Enum.TextXAlignment.Left,
+			TextColor3 = Color3.new(1, 1, 1), ZIndex = 2 }, root)
+		new("UIStroke", { Color = Color3.fromRGB(50, 4, 10), Thickness = 3 }, count)
+		local track = new("Frame", { Position = UDim2.fromOffset(24, 122), Size = UDim2.new(1, -48, 0, 14), BorderSizePixel = 0,
+			BackgroundColor3 = Color3.fromRGB(50, 4, 10), ZIndex = 2 }, root)
+		corner(track, UDim.new(0.5, 0))
+		local bar = new("Frame", { Size = UDim2.fromScale(0, 1), BorderSizePixel = 0, BackgroundColor3 = Color3.new(1, 1, 1), ZIndex = 3 }, track)
+		corner(bar, UDim.new(0.5, 0))
+		local barGrad = new("UIGradient", { Rotation = 90, Color = seq(Color3.fromRGB(255, 246, 190), C_GOLD) }, bar)
+		local sub = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(24, 142), Size = UDim2.new(1, -48, 0, 26),
+			Text = "", Font = UI.FontTitle, TextScaled = true, TextXAlignment = Enum.TextXAlignment.Left,
+			TextColor3 = Color3.fromRGB(255, 220, 220), ZIndex = 2 }, root)
+		new("UIStroke", { Color = Color3.fromRGB(50, 4, 10), Thickness = 2 }, sub)
+		table.insert(faces, { count = count, bar = bar, barGrad = barGrad, sub = sub, scale = sc })
+	end
+	local panelOffset = nil
+
+	-- ── 🎅 repère au-dessus de Santa quand ta hotte est pleine ──
+	local mk = new("BillboardGui", { Name = "SantaGiftMarker", Size = UDim2.fromOffset(240, 92), StudsOffset = Vector3.new(0, 3.6, 0),
+		AlwaysOnTop = true, LightInfluence = 0, ResetOnSpawn = false, Enabled = false }, playerGui)
+	local mkText = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 34), Text = "Bring the presents here!",
+		Font = UI.FontTitle, TextScaled = true, TextColor3 = C_GOLD }, mk)
+	new("UIStroke", { Color = C_DRED, Thickness = 2.5 }, mkText)
+	local mkArrow = new("TextLabel", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 34),
+		Size = UDim2.fromOffset(60, 54), Text = "▼", Font = UI.FontTitle, TextScaled = true, TextColor3 = C_RED }, mk)
+	new("UIStroke", { Color = Color3.fromRGB(60, 6, 12), Thickness = 3 }, mkArrow)
+
+	-- ── ✋ « Give Gifts » : un prompt à toi, posé sur Santa (son « Talk » est éteint pendant ce temps) ──
+	local giveFolder = new("Folder", { Name = "SantaGiftGive" }, workspace)
+	local givePart = new("Part", { Name = "GiveGifts", Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false,
+		Transparency = 1, Size = Vector3.new(0.2, 0.2, 0.2) }, giveFolder)
+	local givePrompt = new("ProximityPrompt", { Name = "GiveGifts", ActionText = CU.GiveAction, ObjectText = CU.GiveObject,
+		HoldDuration = CU.GiveHold, MaxActivationDistance = CU.GiveDistance, RequiresLineOfSight = false,
+		KeyboardKeyCode = Enum.KeyCode.E, Enabled = false }, givePart)
+	local giving = 0
+	local talkOff = {}
+	local function santaTalk(off)
+		if off then
+			for _, m in ipairs(santaModels()) do
+				for _, d in ipairs(m:GetDescendants()) do
+					if d:IsA("ProximityPrompt") and talkOff[d] == nil then
+						talkOff[d] = d.Enabled
+						d.Enabled = false
+					end
+				end
+			end
+		else
+			for d, was in pairs(talkOff) do if d.Parent then d.Enabled = was end end
+			table.clear(talkOff)
+		end
+	end
+
+	-- ── 🎒 Santa t'a prêté sa hotte : il ne l'a plus sur lui (chez toi seulement) ──
+	local hiddenBag = false
+	local function hideSantaBags(hide)
+		if not hide and not hiddenBag then return end
+		hiddenBag = hide
+		for _, m in ipairs(santaModels()) do
+			local bag = m:FindFirstChild("SantaBag")
+			if bag then
+				if bag:IsA("BasePart") then bag.LocalTransparencyModifier = hide and 1 or 0 end
+				for _, d in ipairs(bag:GetDescendants()) do
+					if d:IsA("BasePart") then d.LocalTransparencyModifier = hide and 1 or 0 end
+				end
+			end
+		end
+	end
+
+	local function updateHud()
+		local full = on and cv and cv.Full == true
+		local need = cv and math.max(cv.Need or 0, 1) or 1
+		local n = cv and math.min(cv.Sack or 0, need) or 0
+		for _, f in ipairs(faces) do
+			f.count.Text = full and "FULL" or ("%d / %d"):format(n, need)
+			f.count.TextColor3 = full and Color3.fromRGB(170, 255, 170) or Color3.new(1, 1, 1)
+			tween(f.bar, 0.25, { Size = UDim2.fromScale(full and 1 or math.clamp(n / need, 0, 1), 1) })
+			f.barGrad.Color = full and seq(Color3.fromRGB(200, 255, 190), C_GREEN) or seq(Color3.fromRGB(255, 246, 190), C_GOLD)
+			f.sub.Text = full and "Bring it back to Santa!" or ("Santa has %d / %d presents"):format(cv and cv.Count or 0, cv and cv.Total or 0)
+		end
+		givePrompt.Enabled = full and os.clock() > giving
+		santaTalk(full)
+	end
+
+	local function grab(rec)
+		local now = os.clock()
+		pendingId, pendingAt = rec.id, now
+		actionRE:FireServer("gift", rec.id)
+		rec.state = "rise"
+		rec.riseT0 = now
+		rec.riseFrom = rec.model:GetPivot()
+		FX.Sound("Pop", rec.pp, 0.35)
+		if rec.stars then rec.stars.Rate = CU.Stars * 4 end
+	end
+	local function backGift(rec)
+		if not rec or rec.state == "dive" then return end
+		rec.state = "back"
+		rec.backT0 = os.clock()
+		rec.backFrom = rec.model:GetPivot()
+		rec.cool = os.clock() + 1.5
+		setGiftAlpha(rec, 1)
+		if rec.stars then rec.stars.Rate = CU.Stars end
+	end
+
+	local function giftBurst(rec, target)
+		FX.Sparkle(target, 14, seq(Color3.new(1, 1, 1), rec.col, C_GOLD), 5)
+		FX.Sound("PageGet", nil, 0.45)
+		local b = sackModel()
+		if b then
+			local h = new("Highlight", { Name = "SackGlow", Adornee = b, FillColor = rec.col, FillTransparency = 0.4,
+				OutlineColor = Color3.new(1, 1, 1), OutlineTransparency = 0.1, DepthMode = Enum.HighlightDepthMode.Occluded }, b)
+			tween(h, 0.6, { FillTransparency = 1, OutlineTransparency = 1 })
+			task.delay(0.7, function() h:Destroy() end)
+		end
+		for _, f in ipairs(faces) do
+			f.scale.Scale = 1.08
+			tween(f.scale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
+		end
+	end
+
+	-- 🎁→🎅 les cadeaux de ta hotte volent vers Santa
+	local function deliverFx(amount)
+		local from = sackPos()
+		local sm = nearestSantaModel()
+		local root = sm and sm:FindFirstChild("HumanoidRootPart")
+		if not (from and root) then return end
+		local to = root.Position + Vector3.new(0, 1.2, 0)
+		local n = math.clamp(amount or 5, 3, 12)
+		for k = 1, n do
+			task.delay((k - 1) * 0.07, function()
+				local col = COLORS[math.random(1, #COLORS)]
+				local m = giftModel(col, 0.8)
+				m.Parent = giftWorld()
+				local t0 = os.clock()
+				local side = (math.random() - 0.5) * 3
+				local conn
+				conn = RunService.Heartbeat:Connect(function()
+					local u = math.clamp((os.clock() - t0) / 0.6, 0, 1)
+					local mid = from:Lerp(to, 0.5) + Vector3.new(side, 4, 0)
+					local q = 1 - u
+					local p = from * (q * q) + mid * (2 * q * u) + to * (u * u)
+					m:PivotTo(CFrame.new(p) * CFrame.Angles(u * 9, u * 7, 0))
+					if u >= 1 then
+						conn:Disconnect()
+						m:Destroy()
+						if k % 3 == 0 or k == n then FX.Sparkle(to, 8, seq(Color3.new(1, 1, 1), col), 4) end
+					end
+				end)
+			end)
+		end
+		task.delay(n * 0.07 + 0.6, function()
+			FX.Burst(to, 0.6, { C_GOLD, C_RED })
+			FX.Sound("Jingle", nil, 0.5)
+		end)
+	end
+
+	local function sync(c)
+		cv = c
+		local want = {}
+		if c and c.Items and not (fresh and inDialog()) then
+			for _, it in ipairs(c.Items) do
+				if type(it.P) == "table" then want[it.Id] = Vector3.new(it.P[1], it.P[2], it.P[3]) end
+			end
+		end
+		for id, rec in pairs(recs) do
+			if not want[id] and not BUSYC[rec.state] then removeGift(id, c ~= nil and c.Full == true) end
+		end
+		local spawned = 0
+		for id, pos in pairs(want) do
+			if not recs[id] and pendingId ~= id then spawnGift(id, pos, true) ; spawned += 1 end
+		end
+		if fresh and spawned > 0 then
+			fresh = false
+			task.delay(0.4, function() hintBanner("Fill Santa's sack!", "Grab the glowing presents around him 🎁") end)
+		end
+		local full = c ~= nil and c.Full == true
+		if full and not wasFull and not fresh then
+			FX.Sound("AllFound", nil, 0.5)
+			hintBanner("Your sack is full!", "Bring it back to Santa 🎅")
+		end
+		wasFull = full
+		updateHud()
+		steppers.gifts = giftStep
+		ensureLoop()
+	end
+
+	giftHook.view = function(v)
+		local a = v and v.active
+		local c = (a and a.Goal and a.Goal.Type == "gifts") and a.Gifts or nil
+		on = c ~= nil
+		if not on then
+			for id in pairs(recs) do removeGift(id, false) end
+			pendingId = nil
+			cv = nil
+			wasFull = false
+			givePrompt.Enabled = false
+			mk.Enabled = false
+			if panel.Parent then panel.Parent = nil ; panelOffset = nil end
+			santaTalk(false)
+			hideSantaBags(false)
+			return
+		end
+		hideSantaBags(true)
+		sync(c)
+	end
+	giftHook.accepted = function() fresh = true end
+	giftHook.toast = function(p)
+		if p.GiftGot then
+			local rec = recs[p.GiftGot]
+			if pendingId == p.GiftGot then pendingId = nil end
+			if rec then
+				rec.confirmed = true
+				if rec.state == "idle" or rec.state == "back" or rec.state == "appear" then
+					rec.state = "hover"
+					rec.riseFrom = rec.model:GetPivot()
+				end
+			end
+		elseif p.GiftRefused then
+			if pendingId == p.GiftRefused then pendingId = nil end
+			backGift(recs[p.GiftRefused])
+			if p.SackFull then hintBanner("Your sack is full!", "Bring it back to Santa 🎅") end
+		end
+		if p.GiftGive then
+			giving = 0
+			deliverFx(p.GiftGive)
+			local c = p.Gifts or {}
+			task.delay(0.9, function()
+				if p.AllGifts then
+					celebrateAll("ALL PRESENTS DELIVERED!", "Santa is so happy! 🎅")
+				else
+					hintBanner(("%d / %d presents!"):format(c.Count or 0, c.Total or 0), "Go get more presents! 🎁")
+				end
+			end)
+		end
+		if p.Gifts and on then sync(p.Gifts) end
+	end
+
+	givePrompt.Triggered:Connect(function()
+		if not (on and cv and cv.Full) or inDialog() or os.clock() < giving then return end
+		giving = os.clock() + 4
+		givePrompt.Enabled = false
+		actionRE:FireServer("give")
+	end)
+
+	local RISE_C, DIVE_C = 0.35, 0.4
+	local nextHide = 0
+	giftStep = function(dt, now)
+		local talking = inDialog()
+		local r = hrp()
+		local me = r and r.Position
+		local full = on and cv and cv.Full == true
+		local b = sackModel()
+		local h = b and (b.PrimaryPart or b:FindFirstChildWhichIsA("BasePart"))
+		-- 🎒 la plaque suit ta hotte, à sa droite, tournée comme ton perso (lisible derrière toi et devant)
+		local showPanel = on and h ~= nil and r ~= nil and not talking
+		if showPanel then
+			if not panelOffset then
+				local okE, ext = pcall(function() return b:GetExtentsSize() end)
+				local wdt = (okE and ext and ext.X > 0.2 and ext.X < 8) and ext.X or 1.8
+				panelOffset = CFrame.new(wdt / 2 + PANEL_W / 2 + 0.3, 0.2, 0)
+			end
+			panel.CFrame = CFrame.new(h.Position) * r.CFrame.Rotation * panelOffset
+			if panel.Parent ~= panelFolder then panel.Parent = panelFolder end
+		elseif panel.Parent then
+			panel.Parent = nil
+			panelOffset = nil
+		end
+		-- 1 fois par seconde : le sac de Santa reste caché chez toi (une animation peut le remontrer)
+		if on and now > nextHide then nextHide = now + 1 ; hideSantaBags(true) end
+		local sm = (on and (full or giving > now)) and nearestSantaModel() or nil
+		local sroot = sm and sm:FindFirstChild("HumanoidRootPart")
+		local head = sm and (sm:FindFirstChild("Head") or sroot)
+		if head and mk.Adornee ~= head then mk.Adornee = head end
+		mk.Enabled = (full and head ~= nil and not talking) == true
+		if mk.Enabled then mkArrow.Position = UDim2.new(0.5, 0, 0, 34 + math.abs(math.sin(now * 4)) * 8) end
+		if sroot then givePart.CFrame = sroot.CFrame end
+		if full and not givePrompt.Enabled and now > giving and not talking then givePrompt.Enabled = true end
+		if full then for _, f in ipairs(faces) do f.scale.Scale = 1 + math.abs(math.sin(now * 3)) * 0.04 end end
+		local any = false
+		for id, rec in pairs(recs) do
+			if not rec.model.Parent then recs[id] = nil continue end
+			any = true
+			rec.t += dt
+			local t = rec.t
+			if rec.state == "idle" or rec.state == "appear" then
+				local cf = CFrame.new(rec.home + Vector3.new(0, math.sin(t * CU.BobSpeed) * CU.BobHeight, 0))
+					* CFrame.Angles(0, t * CU.SpinSpeed, math.sin(t * 0.9) * 0.18)
+				if rec.state == "appear" then
+					local u = (now - rec.appearT) / 0.6
+					if u >= 1 then rec.state = "idle" ; setGiftAlpha(rec, 1)
+					else
+						setGiftAlpha(rec, smooth(u))
+						cf = cf * CFrame.new(0, (1 - smooth(u)) * -1, 0)
+					end
+				end
+				rec.model:PivotTo(cf)
+				if rec.state == "idle" and me and not talking and not full and not pendingId
+					and not (rec.cool and now < rec.cool) and (me - rec.home).Magnitude <= CU.Grab then
+					grab(rec)
+				end
+			elseif rec.state == "rise" or rec.state == "hover" then
+				local u = rec.state == "rise" and math.clamp((now - rec.riseT0) / RISE_C, 0, 1) or 1
+				local e = 1 - (1 - u) ^ 3
+				local pos = rec.riseFrom.Position + Vector3.new(0, 1.6 * e, 0)
+				rec.spin = (rec.spin or 0) + dt * (2 + e * 8)
+				rec.model:PivotTo(CFrame.new(pos) * CFrame.Angles(0, rec.spin, 0))
+				if u >= 1 then rec.state = "hover" end
+				if rec.state == "hover" and rec.confirmed then
+					rec.state = "dive"
+					rec.diveT0 = now
+					rec.diveFrom = rec.model:GetPivot()
+				elseif pendingId == id and now - pendingAt > 5 then
+					pendingId = nil
+					backGift(rec)
+					task.spawn(fetch)
+				end
+			elseif rec.state == "dive" then
+				-- ⬇️ il plonge dans ta hotte en tournoyant, rapetisse… et éclate
+				local u = math.clamp((now - rec.diveT0) / DIVE_C, 0, 1)
+				local e = u * u * u
+				local target = sackPos() or rec.home
+				local from = rec.diveFrom.Position
+				local mid = from:Lerp(target, 0.4) + Vector3.new(0, 1, 0)
+				local q = 1 - e
+				local pos = from * (q * q) + mid * (2 * q * e) + target * (e * e)
+				rec.spin = (rec.spin or 0) + dt * 14
+				rec.model:PivotTo(CFrame.new(pos) * CFrame.Angles(0, rec.spin, 0))
+				pcall(function() rec.model:ScaleTo(rec.scale0 * math.max(0.15, 1 - e * 0.85)) end)
+				if u >= 1 then
+					giftBurst(rec, target)
+					recs[id] = nil
+					rec.model:Destroy()
+				end
+			elseif rec.state == "back" then
+				local u = math.clamp((now - rec.backT0) / 0.6, 0, 1)
+				rec.model:PivotTo(rec.backFrom:Lerp(CFrame.new(rec.home), 1 - (1 - u) ^ 3))
+				if u >= 1 then rec.state = "idle" end
+			end
+		end
+		return on or any
+	end
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 📨 MESSAGES DU SERVEUR
+-- ════════════════════════════════════════════════════════════════
+toastRE.OnClientEvent:Connect(function(p)
+	if type(p) ~= "table" then return end
+	if p.Deer then
+		local i = p.Deer
+		if deer[i] then launchDeer(i, p)
+		else
+			pending[i] = nil
+			if p.AllFound then task.delay(0.3, function() celebrateAll("ALL REINDEER FOUND!", "Go tell Santa 🎅") end) end
+		end
+		if deerQuest and deerQuest.Reindeer and deerQuest.Reindeer[i] then
+			local rd = deerQuest.Reindeer[i]
+			rd.Got, rd.Name, rd.Icon, rd.P = true, p.Name, p.Icon, nil
+		end
+		task.delay(2.5, fetch)
+	elseif p.DeerRefused then
+		refuseDeer(p.DeerRefused)
+	elseif p.Gifts or p.GiftRefused or p.GiftGot or p.GiftGive then
+		if giftHook.toast then giftHook.toast(p) end
+	elseif p.Refresh then
+		if p.Accepted then
+			freshPending = true
+			if giftHook.accepted then giftHook.accepted() end
+		end
+		task.spawn(fetch)
+	elseif p.StepId then
+		task.delay(0.5, fetch)
+	end
+end)
+
+-- la fin d'une discussion : on remet tout d'aplomb (rennes, cadeaux, sapin)
+player:GetAttributeChangedSignal("InNpcDialog"):Connect(function()
+	if not inDialog() then task.delay(0.6, fetch) end
+end)
+
+task.delay(2, fetch)]=] },
+		{ parent = { "ServerScriptService", "SantaQuest" }, name = "SantaCinematics", class = "ModuleScript",
+			source = [=[
+--[[
+	🎬 SantaCinematics — la cinématique du grand sapin qui s'illumine (fin de la quête des rennes)   [SantaQuest172]
+	📍 ServerScriptService ▸ SantaQuest   (ModuleScript)
+	   Le serveur le copie dans le PlayerGui des joueurs qui ont accès aux quêtes.
+
+	Tout est LOCAL : seul le joueur qui finit la quête voit la scène, et SON sapin reste illuminé ensuite.
+	Mêmes effets que la cinématique de Jack (sons, étoiles, feux d'artifice), en couleurs de Noël.
+
+	🎄 LE SAPIN : celui le plus proche de Santa
+	   • si tu as mis le tag « SantaTree » sur ton sapin (Tag Editor de Studio), c'est lui ;
+	   • sinon le plus grand objet dont le nom contient un des mots de SANTA_CONFIG ▸ reindeer ▸ Tree ▸ Names.
+	🔊 SONS : les mêmes IDs que Jack ; « Jingle » / « Bell » = colle ici un son de grelots si tu en as un.
+--]]
+
+local M = {}
+
+M.Sounds = {
+	Charge     = "123756402217437",
+	Cast       = "75300135616235",
+	Sky        = "9085909202",
+	Firework   = "108875729772405",
+	Pop        = "140323850218372",
+	Celebrate  = "1846942308",
+	PageIn     = "7457080717",
+	PageGet    = "122835655736085",
+	AllFound   = "138121518391022",
+	Bell       = "7457080717",     -- petit carillon (un renne relève la tête)
+	Jingle     = "7457080717",     -- grelots (un renne s'envole, les cadeaux arrivent chez Santa)
+	Twinkle    = "7457080717",     -- une ampoule s'allume
+}
+M.SoundPitch = 0.95
+M.SoundHighGain = 0
+M.SoundVolume = 0.8
+M.LoudSounds = { Cast = true, Charge = true, Firework = true }
+
+M.Textures = {
+	Glow       = "133344173218238",
+	Star       = "134243357474323",
+	Spark      = "115283803090853",
+	Ring       = "95228155227769",
+	Smoke4x4   = "97241076326271",
+	Burst4x4   = "118142840283599",
+}
+
+-- 🎄 les guirlandes
+M.Lights = {
+	Count = 70,                 -- ampoules sur le sapin (moins sur mobile)
+	Turns = 5.5,                -- tours de spirale de bas en haut
+	Size = 0.55,                -- taille d'une ampoule (studs ; grandit avec les très grands sapins)
+	Colors = { Color3.fromRGB(255, 70, 70), Color3.fromRGB(255, 214, 90), Color3.fromRGB(80, 220, 120),
+		Color3.fromRGB(90, 160, 255), Color3.fromRGB(255, 140, 220), Color3.fromRGB(255, 255, 255) },
+	Glow = 10,                  -- PointLights réparties sur le sapin
+	Twinkle = 0.35,             -- part des ampoules qui scintillent
+	MinHeight = 12,             -- un « sapin » plus petit est ignoré (déco)
+}
+
+local Players           = game:GetService("Players")
+local RunService        = game:GetService("RunService")
+local TweenService      = game:GetService("TweenService")
+local Lighting          = game:GetService("Lighting")
+local CollectionService = game:GetService("CollectionService")
+local UserInputService  = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local ROOT = script.Parent
+
+local C_OR  = Color3.fromRGB(255, 190, 60)    -- (Noël : doré)
+local C_YE  = Color3.fromRGB(255, 222, 120)
+local C_PU  = Color3.fromRGB(222, 48, 58)     -- (Noël : rouge)
+local C_LAV = Color3.fromRGB(236, 246, 255)   -- (Noël : neige)
+local C_PK  = Color3.fromRGB(255, 120, 200)
+local C_GR  = Color3.fromRGB(80, 200, 110)
+local C_WH  = Color3.new(1, 1, 1)
+
+local LOW_END = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local function q(n) return LOW_END and math.max(1, math.floor(n * 0.55)) or n end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🧰 OUTILS
+-- ════════════════════════════════════════════════════════════════
+local function new(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props or {}) do o[k] = v end
+	if parent then o.Parent = parent end
+	return o
+end
+local function tween(o, t, props, style, dir)
+	local tw = TweenService:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
+	tw:Play()
+	return tw
+end
+local function smooth(u) u = math.clamp(u, 0, 1) return u * u * (3 - 2 * u) end
+local function backOut(u)
+	u = math.clamp(u, 0, 1)
+	local c1 = 1.70158 ; local c3 = c1 + 1
+	return 1 + c3 * (u - 1) ^ 3 + c1 * (u - 1) ^ 2
+end
+local function lerp(a, b, u) return a + (b - a) * u end
+local function seq(...)
+	local cs = { ... }
+	if #cs == 1 then return ColorSequence.new(cs[1]) end
+	local kp = {}
+	for i, c in ipairs(cs) do table.insert(kp, ColorSequenceKeypoint.new((i - 1) / (#cs - 1), c)) end
+	return ColorSequence.new(kp)
+end
+local function nseq(...)
+	local kp = {}
+	for _, p in ipairs({ ... }) do table.insert(kp, NumberSequenceKeypoint.new(p[1], p[2])) end
+	return NumberSequence.new(kp)
+end
+local function setp(o, k, v) pcall(function() o[k] = v end) end      -- propriétés récentes : jamais bloquant
+
+-- ── textures : les tiennes si uploadées, sinon celles de Roblox ──
+local BUILTIN = {
+	Glow = "rbxasset://textures/particles/forcefield_glow_main.dds",
+	Star = "rbxasset://textures/particles/sparkles_main.dds",
+	Spark = "rbxasset://textures/particles/sparkles_main.dds",
+	Ring = "rbxasset://textures/particles/explosion01_shockwave_main.dds",
+	Smoke4x4 = "rbxasset://textures/particles/smoke_main.dds",
+	Burst4x4 = "rbxasset://textures/particles/explosion01_core_main.dds",
+	BeamEnergy = "rbxasset://textures/particles/sparkles_main.dds",
+	BeamSwirl = "rbxasset://textures/particles/forcefield_vortex_main.dds",
+	Wisp = "",
+	Ray = "rbxasset://textures/particles/forcefield_glow_main.dds",
+}
+local function custom(name)
+	local id = M.Textures[name]
+	if type(id) == "number" then id = tostring(id) end
+	if type(id) == "string" and id ~= "" then
+		if not id:find("rbxasset") then id = "rbxassetid://" .. id end
+		return id
+	end
+	return nil
+end
+local function TEX(name) return custom(name) or BUILTIN[name] or "" end
+M.Tex = TEX
+-- flipbook : seulement avec ta texture (les textures Roblox ne sont pas des planches 4x4)
+local function flip(e, name, fps, mode)
+	if custom(name) then
+		setp(e, "FlipbookLayout", Enum.ParticleFlipbookLayout.Grid4x4)
+		setp(e, "FlipbookMode", mode or Enum.ParticleFlipbookMode.OneShot)
+		if fps then setp(e, "FlipbookFramerate", NumberRange.new(fps)) end
+	end
+end
+
+local soundCache = setmetatable({}, { __mode = "k" })
+local warnedSound = {}
+-- rend un son plus grave et plus doux (aussi utilisé par JackQuest_Client pour le chuchotement des pages)
+function M.Tone(s)
+	s.PlaybackSpeed = s.PlaybackSpeed * (M.SoundPitch or 1)
+	if (M.SoundHighGain or 0) < 0 then
+		new("EqualizerSoundEffect", { HighGain = M.SoundHighGain, MidGain = 0, LowGain = 1, Priority = 0 }, s)
+	end
+	return s
+end
+function M.Sound(name, parent, volume, pitch)
+	local id = M.Sounds[name]
+	if type(id) ~= "string" or id == "" then return nil end
+	if not id:find("rbxassetid://") then id = "rbxassetid://" .. id end
+	local vol = (volume or 0.6) * (M.LoudSounds[name] and 1 or (M.SoundVolume or 1))
+	local s = new("Sound", { SoundId = id, Volume = vol, PlaybackSpeed = math.min(pitch or 1, 1) }, parent or workspace.CurrentCamera)
+	M.Tone(s)
+	s:Play()
+	-- 🔎 un son qui ne charge pas (ID faux, ou audio pas autorisé dans CETTE expérience) : on le dit dans l'Output
+	if not warnedSound[name] then
+		task.delay(4, function()
+			local okL, loaded = pcall(function() return s.IsLoaded end)
+			if okL and s.Parent and not loaded and not warnedSound[name] then
+				warnedSound[name] = true
+				warn(("🔇 [SantaCinematics] le son « %s » (%s) ne se charge pas : vérifie l'ID, et dans le Creator Dashboard ▸ "
+					.. "l'audio ▸ Permissions, que ton expérience a le droit de l'utiliser"):format(name, id))
+			end
+		end)
+	end
+	if not s.Looped then
+		s.Ended:Connect(function() s:Destroy() end)
+		task.delay(12, function() if s.Parent then s:Destroy() end end)
+	end
+	soundCache[s] = true
+	return s
+end
+
+local fxFolder
+local function fx()
+	if not fxFolder or not fxFolder.Parent then
+		fxFolder = new("Folder", { Name = "SantaCinematicFX" }, workspace)
+	end
+	return fxFolder
+end
+local function anchorPart(cf, size, props)
+	local p = new("Part", { Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false,
+		Transparency = 1, Size = size or Vector3.new(0.2, 0.2, 0.2), CFrame = cf, CastShadow = false }, fx())
+	for k, v in pairs(props or {}) do p[k] = v end
+	return p
+end
+
+-- mises à jour image par image (une seule connexion)
+local updaters = {}
+local updConn
+local function every(fn)
+	table.insert(updaters, fn)
+	if not updConn then
+		updConn = RunService.RenderStepped:Connect(function(dt)
+			for i = #updaters, 1, -1 do
+				local ok, keep = pcall(updaters[i], dt)
+				if not ok then warn("[SantaCinematics] " .. tostring(keep)) ; keep = false end
+				if keep == false then table.remove(updaters, i) end
+			end
+		end)
+	end
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- ✨ BRIQUES D'EFFETS
+-- ════════════════════════════════════════════════════════════════
+local function emitter(parent, props)
+	local e = new("ParticleEmitter", {
+		Texture = TEX("Spark"), Rate = 0, LightEmission = 1, LightInfluence = 0, ZOffset = 0.5,
+		Lifetime = NumberRange.new(0.6, 1.0), Speed = NumberRange.new(4, 8), SpreadAngle = Vector2.new(180, 180),
+		Size = nseq({ 0, 0.5 }, { 1, 0 }), Transparency = nseq({ 0, 0 }, { 1, 1 }), Color = seq(C_YE, C_OR),
+		Drag = 2, RotSpeed = NumberRange.new(-180, 180), Rotation = NumberRange.new(0, 360),
+	}, parent)
+	for k, v in pairs(props or {}) do
+		if k == "Brightness" or k == "Squash" or k == "Orientation" or k:find("^Shape") or k:find("^Flipbook") then setp(e, k, v)
+		else e[k] = v end
+	end
+	return e
+end
+
+-- halo lumineux face caméra qui gonfle puis s'efface
+local function glowPop(parent, size, color, dur, peak)
+	local bb = new("BillboardGui", { Size = UDim2.fromScale(size, size), LightInfluence = 0, AlwaysOnTop = false,
+		MaxDistance = 1000, ClipsDescendants = false }, parent)
+	setp(bb, "Brightness", peak or 3)
+	local img = new("ImageLabel", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Image = TEX("Glow"),
+		ImageColor3 = color or C_YE, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) }, bb)
+	local sc = new("UIScale", { Scale = 0.2 }, img)
+	tween(sc, dur * 0.35, { Scale = 1 }, Enum.EasingStyle.Quart)
+	task.delay(dur * 0.25, function() if img.Parent then tween(img, dur * 0.75, { ImageTransparency = 1 }) end end)
+	task.delay(dur + 0.05, function() bb:Destroy() end)
+	return bb
+end
+
+-- anneau qui s'ouvre, face caméra
+local function ringPop(parent, size, color, dur, thick)
+	local bb = new("BillboardGui", { Size = UDim2.fromScale(size, size), LightInfluence = 0, AlwaysOnTop = false,
+		MaxDistance = 1000 }, parent)
+	setp(bb, "Brightness", 3)
+	local img
+	if custom("Ring") then
+		img = new("ImageLabel", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Image = TEX("Ring"),
+			ImageColor3 = color or C_YE, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) }, bb)
+	else
+		img = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(0.95, 0.95), AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5) }, bb)
+		new("UICorner", { CornerRadius = UDim.new(0.5, 0) }, img)
+		local st = new("UIStroke", { Thickness = thick or 6, Color = color or C_YE }, img)
+		task.delay(dur * 0.2, function() if st.Parent then tween(st, dur * 0.8, { Transparency = 1, Thickness = 1 }) end end)
+	end
+	local sc = new("UIScale", { Scale = 0.1 }, img)
+	tween(sc, dur, { Scale = 1 }, Enum.EasingStyle.Quart)
+	if img:IsA("ImageLabel") then
+		task.delay(dur * 0.2, function() if img.Parent then tween(img, dur * 0.8, { ImageTransparency = 1 }) end end)
+	end
+	task.delay(dur + 0.05, function() bb:Destroy() end)
+end
+
+local function lightPulse(parent, color, range, peak, dur)
+	local l = new("PointLight", { Color = color, Range = range, Brightness = peak, Shadows = false }, parent)
+	tween(l, dur, { Brightness = 0 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	task.delay(dur + 0.05, function() l:Destroy() end)
+	return l
+end
+
+-- 💥 éclat magique complet : flash, anneau, étoiles, étincelles filantes, fumée, lumière
+function M.Burst(pos, scale, colors)
+	scale = scale or 1
+	local c1, c2 = (colors and colors[1]) or C_PU, (colors and colors[2]) or C_OR
+	local p = anchorPart(CFrame.new(pos))
+	local a = new("Attachment", {}, p)
+	glowPop(p, 6 * scale, c2, 0.55, 4)
+	ringPop(p, 7 * scale, C_LAV, 0.6)
+	local burst = emitter(a, { Texture = TEX("Burst4x4"), Size = nseq({ 0, 3.4 * scale }, { 1, 4.4 * scale }),
+		Lifetime = NumberRange.new(0.55), Speed = NumberRange.new(0), Rotation = NumberRange.new(0, 360), RotSpeed = NumberRange.new(-40, 40),
+		Color = seq(C_WH, c1), Transparency = nseq({ 0, 0 }, { 0.7, 0.2 }, { 1, 1 }), Brightness = 3, ZOffset = 1 })
+	flip(burst, "Burst4x4", 28)
+	burst:Emit(1)
+	local stars = emitter(a, { Texture = TEX("Star"), Size = nseq({ 0, 0.9 * scale }, { 0.3, 0.6 * scale }, { 1, 0 }),
+		Lifetime = NumberRange.new(0.6, 1.1), Speed = NumberRange.new(5 * scale, 11 * scale), Drag = 4,
+		Color = seq(C_WH, C_YE, c2), Brightness = 4, RotSpeed = NumberRange.new(-90, 90) })
+	stars:Emit(q(16))
+	local streak = emitter(a, { Texture = TEX("Spark"), Size = nseq({ 0, 0.22 * scale }, { 1, 0 }),
+		Lifetime = NumberRange.new(0.35, 0.6), Speed = NumberRange.new(14 * scale, 24 * scale), Drag = 6,
+		Color = seq(C_WH, c1), Brightness = 5, Orientation = Enum.ParticleOrientation.VelocityParallel, Squash = nseq({ 0, -1.5 }, { 1, -1.5 }) })
+	streak:Emit(q(28))
+	local smoke = emitter(a, { Texture = TEX("Smoke4x4"), LightEmission = 0.35, Size = nseq({ 0, 1.6 * scale }, { 1, 3.6 * scale }),
+		Lifetime = NumberRange.new(0.9, 1.3), Speed = NumberRange.new(1.5 * scale, 3.5 * scale), Drag = 3,
+		Transparency = nseq({ 0, 0.35 }, { 1, 1 }), Color = seq(c1, Color3.fromRGB(70, 20, 30)), Brightness = 1.2, ZOffset = -0.5 })
+	flip(smoke, "Smoke4x4", 14)
+	smoke:Emit(q(8))
+	lightPulse(p, c2, 14 * scale, 8, 0.6)
+	task.delay(2, function() p:Destroy() end)
+end
+
+-- 🌀 vortex : des particules s'enroulent vers un point (avant l'apparition)
+function M.Puff(pos, scale, colors)
+	M.Burst(pos, (scale or 1) * 0.7, colors and { C_PU, C_OR } or nil)
+end
+function M.Sparkle(pos, n, color, speed)
+	local p = anchorPart(CFrame.new(pos))
+	local e = emitter(new("Attachment", {}, p), { Texture = TEX("Star"), Color = color or seq(C_WH, C_YE, C_OR),
+		Speed = NumberRange.new(speed or 4, (speed or 4) * 2), Size = nseq({ 0, 0.5 }, { 1, 0 }), Brightness = 3, Drag = 3 })
+	e:Emit(n or 18)
+	glowPop(p, 3, C_YE, 0.4, 2)
+	task.delay(1.4, function() p:Destroy() end)
+end
+
+local Cam = {}
+local camBound = false
+local CAM_BIND = "SantaCinematicCam"
+local camState
+local camIgnore = {}
+
+local function camRay(from, to)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = camIgnore
+	local d = to - from
+	local hit = workspace:Raycast(from, d, params)
+	if hit then return hit.Position - d.Unit * 0.8 end
+	return to
+end
+
+function Cam.start(focusPoint)
+	camState = { shot = nil, from = workspace.CurrentCamera.CFrame, fromFov = workspace.CurrentCamera.FieldOfView,
+		t0 = os.clock(), blend = 0.01, shake = 0, shakeT = 0, focus = focusPoint, lastCF = workspace.CurrentCamera.CFrame,
+		lastFov = workspace.CurrentCamera.FieldOfView, under = workspace.CurrentCamera.CFrame,
+		underFov = workspace.CurrentCamera.FieldOfView, char = {} }
+	local char = player.Character
+	if char then
+		for _, d in ipairs(char:GetDescendants()) do
+			if d:IsA("BasePart") or d:IsA("Decal") then table.insert(camState.char, d) end
+		end
+	end
+	if camBound then return end
+	camBound = true
+	RunService:BindToRenderStep(CAM_BIND, Enum.RenderPriority.Last.Value + 150, function(dt)
+		local st = camState
+		if not st then return end
+		local cam = workspace.CurrentCamera
+		-- ce que la caméra du dialogue voulait cette image (elle tourne juste avant nous)
+		st.under, st.underFov = cam.CFrame, cam.FieldOfView
+		if not st.shot then return end
+		local t = os.clock() - st.t0
+		local cf, fov = st.shot(t)
+		if st.focus then cf = CFrame.new(camRay(st.focus, cf.Position)) * cf.Rotation end
+		local u = smooth(t / st.blend)
+		if u < 1 then
+			cf = st.from:Lerp(cf, u)
+			fov = lerp(st.fromFov, fov, u)
+		end
+		-- respiration de caméra (jamais figée) + secousses
+		local tt = os.clock()
+		cf = cf * CFrame.Angles(math.noise(tt * 0.35, 3.1) * 0.006, math.noise(tt * 0.3, 8.2) * 0.008, 0)
+		if st.shake > 0 then
+			st.shakeT += dt
+			local a = st.shake
+			cf = cf * CFrame.Angles(math.noise(st.shakeT * 18, 1.3) * a * 0.03, math.noise(st.shakeT * 18, 7.1) * a * 0.03,
+				math.noise(st.shakeT * 18, 4.4) * a * 0.015)
+			st.shake = math.max(0, st.shake - dt * (st.shakeDecay or 1.6))
+		end
+		st.lastCF, st.lastFov = cf, fov
+		cam.CameraType = Enum.CameraType.Scriptable
+		cam.CFrame = cf
+		cam.FieldOfView = fov
+		-- (ton perso est caché par le dialogue pendant toute la scène)
+	end)
+end
+function Cam.shot(fn, blend)
+	local st = camState
+	st.from, st.fromFov = st.lastCF, st.lastFov
+	st.shot, st.t0, st.blend = fn, os.clock(), math.max(blend or 0.6, 0.01)
+end
+function Cam.home(blend)
+	Cam.shot(function() return camState.under, camState.underFov end, blend)
+end
+function Cam.shake(amount, decay)
+	camState.shake = math.max(camState.shake, amount)
+	camState.shakeDecay = decay or 1.6
+end
+function Cam.stop()
+	if camBound then
+		camBound = false
+		pcall(function() RunService:UnbindFromRenderStep(CAM_BIND) end)
+	end
+	camState = nil
+end
+local function firework(pos, color, k)
+	k = k or 1
+	local p = anchorPart(CFrame.new(pos))
+	local a = new("Attachment", {}, p)
+	local core = emitter(a, { Texture = TEX("Burst4x4"), Size = nseq({ 0, 60 * k }, { 1, 90 * k }), Lifetime = NumberRange.new(0.9),
+		Speed = NumberRange.new(0), Color = seq(C_WH, color), Transparency = nseq({ 0, 0 }, { 0.7, 0.3 }, { 1, 1 }), Brightness = 3 })
+	flip(core, "Burst4x4", 18)
+	core:Emit(1)
+	local e = emitter(a, { Texture = TEX("Star"), Speed = NumberRange.new(40 * k, 60 * k), Drag = 2.4, Acceleration = Vector3.new(0, -14 * k, 0),
+		Lifetime = NumberRange.new(1.3, 2.0), Size = nseq({ 0, 3.2 * k }, { 0.6, 2.0 * k }, { 1, 0 }),
+		Color = seq(C_WH, color, color), Transparency = nseq({ 0, 0 }, { 0.8, 0.2 }, { 1, 1 }), Brightness = 4 })
+	e:Emit(q(70))
+	local trail = emitter(a, { Texture = TEX("Spark"), Speed = NumberRange.new(24 * k, 36 * k), Drag = 1.8, Acceleration = Vector3.new(0, -20 * k, 0),
+		Lifetime = NumberRange.new(1.6, 2.4), Size = nseq({ 0, 1.0 * k }, { 1, 0 }), Color = seq(C_YE, color), Brightness = 3,
+		Orientation = Enum.ParticleOrientation.VelocityParallel, Squash = nseq({ 0, -2 }, { 1, -2 }) })
+	trail:Emit(q(36))
+	local twinkle = emitter(a, { Texture = TEX("Spark"), Speed = NumberRange.new(30 * k, 45 * k), Drag = 2, Acceleration = Vector3.new(0, -9 * k, 0),
+		Lifetime = NumberRange.new(2.0, 2.8), Size = nseq({ 0, 0 }, { 0.5, 1.2 * k }, { 0.55, 0 }, { 0.6, 1.2 * k }, { 0.65, 0 }, { 0.7, 1.0 * k }, { 1, 0 }),
+		Color = seq(C_WH), Brightness = 4 })
+	twinkle:Emit(q(24))
+	local l = new("PointLight", { Color = color, Range = 60 * k, Brightness = 2, Shadows = false }, p)
+	tween(l, 1.0, { Brightness = 0 })
+	M.Sound("Firework", p, 0.5, 0.9 + math.random() * 0.3)
+	task.delay(3, function() p:Destroy() end)
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🎄 TROUVER LE SAPIN À CÔTÉ DE SANTA
+-- ════════════════════════════════════════════════════════════════
+local function santaRootOf(m) return m and (m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart) end
+local treeCache = setmetatable({}, { __mode = "k" })
+
+-- renvoie { base = Vector3 (centre au sol), h = hauteur, r = rayon au pied, parts = {…} } ou nil
+function M.FindTree(santa, cfg)
+	local sr = santaRootOf(santa)
+	if not sr then return nil end
+	local hit = treeCache[santa]
+	if hit and hit.anchor and hit.anchor.Parent then return hit end
+	cfg = cfg or {}
+	local maxD = tonumber(cfg.MaxDistance) or 220
+	local minH = tonumber(cfg.MinHeight) or M.Lights.MinHeight
+	local sp = sr.Position
+	local anchor, anchorH
+	-- 1) tag « SantaTree » (CollectionService) : le plus proche
+	local bestD = maxD
+	for _, o in ipairs(CollectionService:GetTagged("SantaTree")) do
+		if o:IsDescendantOf(workspace) then
+			local p = o:IsA("Model") and o:GetPivot().Position or (o:IsA("BasePart") and o.Position)
+			if p and (p - sp).Magnitude < bestD then bestD, anchor = (p - sp).Magnitude, o end
+		end
+	end
+	local parts = {}
+	if anchor then
+		if anchor:IsA("BasePart") then table.insert(parts, anchor) end
+		for _, d in ipairs(anchor:GetDescendants()) do if d:IsA("BasePart") then table.insert(parts, d) end end
+	else
+		-- 2) par le nom : le plus grand objet « sapin » autour de Santa
+		local names = {}
+		for _, n in ipairs(cfg.Names or { "Christmas_Tree", "Christmas Tree", "ChristmasTree", "PineTree" }) do
+			table.insert(names, string.lower(n))
+		end
+		local op = OverlapParams.new()
+		op.FilterType = Enum.RaycastFilterType.Exclude
+		op.FilterDescendantsInstances = { santa, player.Character }
+		local okQ, found = pcall(function() return workspace:GetPartBoundsInRadius(sp, maxD, op) end)
+		if not okQ then return nil end
+		local cands = {}
+		for _, p in ipairs(found) do
+			local function match(s)
+				s = string.lower(s)
+				for _, n in ipairs(names) do if s:find(n, 1, true) then return true end end
+				return false
+			end
+			local par = p.Parent
+			if match(p.Name) or (par and par ~= workspace and match(par.Name)) then
+				table.insert(cands, p)
+				local h = p.ExtentsSize.Y
+				if h >= minH * 0.5 and (not anchorH or h > anchorH) then anchor, anchorH = p, h end
+			end
+		end
+		if not anchor then return nil end
+		-- le sapin = les morceaux « sapin » autour de l'axe du plus grand
+		local ax = anchor.Position
+		local reach = math.max(anchor.ExtentsSize.X, anchor.ExtentsSize.Z) / 2 + 4
+		for _, p in ipairs(cands) do
+			local d = (p.Position - ax) * Vector3.new(1, 0, 1)
+			if d.Magnitude <= reach then table.insert(parts, p) end
+		end
+	end
+	if #parts == 0 then return nil end
+	local lo, hi = Vector3.new(math.huge, math.huge, math.huge), Vector3.new(-math.huge, -math.huge, -math.huge)
+	for _, p in ipairs(parts) do
+		local h = p.ExtentsSize / 2
+		lo = lo:Min(p.Position - h)
+		hi = hi:Max(p.Position + h)
+	end
+	local height = hi.Y - lo.Y
+	if height < minH then return nil end
+	local c = (lo + hi) / 2
+	local axis = (anchor:IsA("BasePart") and anchor.Position) or c
+	local tree = {
+		base = Vector3.new(axis.X, lo.Y, axis.Z), h = height,
+		r = math.max(1.5, math.min(hi.X - lo.X, hi.Z - lo.Z) / 2),
+		parts = parts, anchor = anchor,
+	}
+	treeCache[santa] = tree
+	return tree
+end
+
+-- ── les ampoules : une spirale qui monte, collée au feuillage (rayon jusqu'à la surface du sapin) ──
+local litFolder
+local lit = setmetatable({}, { __mode = "k" })       -- [ancre du sapin] = { bulbs, star, lights }
+local function litRoot()
+	if not litFolder or not litFolder.Parent then litFolder = new("Folder", { Name = "SantaTreeLights" }, workspace) end
+	return litFolder
+end
+
+local function bulbSpots(tree)
+	local L = M.Lights
+	local n = LOW_END and math.floor(L.Count * 0.6) or L.Count
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Include
+	rp.FilterDescendantsInstances = tree.parts
+	local out = {}
+	for k = 1, n do
+		local u = (k - 0.5) / n
+		local y = tree.base.Y + tree.h * (0.1 + 0.82 * u)
+		local a = u * L.Turns * math.pi * 2
+		local dir = Vector3.new(math.cos(a), 0, math.sin(a))
+		local cone = tree.r * (1 - u * 0.92) + 0.3                 -- forme de cône (secours)
+		local axis = Vector3.new(tree.base.X, y, tree.base.Z)
+		local from = axis + dir * (tree.r * 1.6 + 4)
+		local hit = workspace:Raycast(from, axis - from, rp)
+		local dist = cone
+		if hit then dist = math.min((hit.Position - axis).Magnitude + 0.15, cone * 1.08) end
+		table.insert(out, { p = axis + dir * dist, n = dir, u = u })
+	end
+	return out
+end
+
+local function makeBulb(spot, col, size, parent)
+	local b = new("Part", { Name = "Bulb", Shape = Enum.PartType.Ball, Size = Vector3.new(size, size, size), Color = col,
+		Material = Enum.Material.Neon, Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false,
+		CFrame = CFrame.new(spot.p) }, parent)
+	return b
+end
+
+local function makeStar(top, size, parent)
+	local p = new("Part", { Name = "TreeStar", Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false,
+		Transparency = 1, Size = Vector3.new(0.4, 0.4, 0.4), CFrame = CFrame.new(top), CastShadow = false }, parent)
+	local bb = new("BillboardGui", { Size = UDim2.fromScale(size, size), LightInfluence = 0, AlwaysOnTop = false, MaxDistance = 2000 }, p)
+	setp(bb, "Brightness", 3)
+	local glow = new("ImageLabel", { BackgroundTransparency = 1, Size = UDim2.fromScale(2.2, 2.2), AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5), Image = TEX("Glow"), ImageColor3 = C_YE, ImageTransparency = 0.35 }, bb)
+	local star = new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Text = "★", TextScaled = true,
+		Font = Enum.Font.GothamBlack, TextColor3 = Color3.fromRGB(255, 226, 90) }, bb)
+	new("UIStroke", { Color = Color3.fromRGB(255, 255, 220), Thickness = 2, Transparency = 0.3 }, star)
+	new("PointLight", { Color = Color3.fromRGB(255, 220, 120), Range = math.clamp(size * 3, 12, 40), Brightness = 2.5, Shadows = false }, p)
+	-- la lueur respire (une Tween qui se répète : aucune boucle de script)
+	TweenService:Create(glow, TweenInfo.new(1.4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ ImageTransparency = 0.65, Size = UDim2.fromScale(2.6, 2.6) }):Play()
+	return p, bb
+end
+
+-- 🎄 le sapin illuminé, tout de suite (pas de scène) — appelé par SantaQuest_Client quand la quête est déjà finie
+function M.LightTree(santa, cfg, instant)
+	local tree = M.FindTree(santa, cfg)
+	if not tree then return nil end
+	if lit[tree.anchor] then return lit[tree.anchor], tree end
+	local L = M.Lights
+	local folder = new("Model", { Name = "Tree_" .. tostring(tree.anchor.Name) }, litRoot())
+	local size = L.Size * math.clamp(tree.h / 40, 1, 2.2)
+	local rec = { folder = folder, bulbs = {}, tree = tree }
+	for k, spot in ipairs(bulbSpots(tree)) do
+		local col = L.Colors[(k - 1) % #L.Colors + 1]
+		local b = makeBulb(spot, col, size, folder)
+		table.insert(rec.bulbs, b)
+		if instant ~= false and math.random() < L.Twinkle then
+			TweenService:Create(b, TweenInfo.new(0.6 + math.random() * 0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true,
+				math.random() * 1.5), { Transparency = 0.6 }):Play()
+		end
+	end
+	local nl = LOW_END and math.ceil(L.Glow / 2) or L.Glow
+	for k = 1, nl do
+		local u = (k - 0.5) / nl
+		local a = u * math.pi * 2 * 2.3
+		local pos = tree.base + Vector3.new(math.cos(a) * tree.r * (1 - u) * 0.8, tree.h * (0.12 + 0.78 * u), math.sin(a) * tree.r * (1 - u) * 0.8)
+		local holder = new("Part", { Name = "Glow", Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false,
+			Transparency = 1, Size = Vector3.new(0.2, 0.2, 0.2), CFrame = CFrame.new(pos), CastShadow = false }, folder)
+		new("PointLight", { Color = L.Colors[(k - 1) % #L.Colors + 1], Range = math.clamp(tree.r * 1.4, 8, 24), Brightness = 1.4,
+			Shadows = false }, holder)
+	end
+	rec.star = makeStar(tree.base + Vector3.new(0, tree.h + size * 1.5, 0), math.clamp(tree.h * 0.1, 3, 9), folder)
+	lit[tree.anchor] = rec
+	return rec, tree
+end
+
+-- ════════════════════════════════════════════════════════════════
+-- 🎬 LA SCÈNE « TreeLights » : caméra sur le sapin, les guirlandes s'allument en spirale, l'étoile, les feux d'artifice
+-- ════════════════════════════════════════════════════════════════
+local running = nil
+
+-- tout allumé d'un coup (fin de scène, ou scène coupée en plein milieu : le sapin ne reste jamais éteint)
+local function revealTree(rec)
+	if not rec or not rec.folder or not rec.folder.Parent then return end
+	for _, b in ipairs(rec.bulbs) do if b.Parent and b.Transparency >= 0.99 then b.Transparency = 0 end end
+	for _, d in ipairs(rec.folder:GetDescendants()) do
+		if d:IsA("PointLight") or d:IsA("BillboardGui") then d.Enabled = true end
+	end
+end
+
+local function playTreeLights(ctx)
+	if running then return end
+	local santa = ctx.model
+	local sr = santaRootOf(santa)
+	if not sr then return end
+	local abort = false
+	local run = { abort = function() abort = true end }
+	running = run
+	camIgnore = { santa, fx(), litRoot() }
+	if player.Character then table.insert(camIgnore, player.Character) end
+	local t0 = os.clock()
+	local function T() return os.clock() - t0 end
+	local function waitUntil(t)
+		while T() < t and not abort do task.wait() end
+		return not abort
+	end
+
+	local cfg = ctx.tree
+	local already = false
+	do
+		local tr = M.FindTree(santa, cfg)
+		already = tr ~= nil and lit[tr.anchor] ~= nil
+	end
+	local rec, tree = M.LightTree(santa, cfg, false)
+	run.rec = rec
+	if not tree then
+		-- pas de sapin trouvé : feux d'artifice au-dessus de Santa, et c'est tout
+		local top = sr.Position + Vector3.new(0, 14, 0)
+		M.Sound("Celebrate", sr, 0.6)
+		for k = 1, 5 do
+			task.delay((k - 1) * 0.45, function()
+				firework(top + Vector3.new(math.random(-14, 14), math.random(0, 10), math.random(-14, 14)),
+					M.Lights.Colors[math.random(1, #M.Lights.Colors)], 0.35)
+			end)
+		end
+		waitUntil(3.2)
+		if running == run then running = nil end
+		return
+	end
+
+	-- 👀 repère de la scène : on regarde le sapin depuis le côté de Santa
+	local mid = tree.base + Vector3.new(0, tree.h * 0.5, 0)
+	local toSanta = (sr.Position - tree.base) * Vector3.new(1, 0, 1)
+	if toSanta.Magnitude < 1 then toSanta = Vector3.new(0, 0, 1) end
+	toSanta = toSanta.Unit
+	local dist = math.max(tree.h * 1.05, tree.r * 3.2) + 6
+	local function orbit(a, d, y)
+		local dir = (CFrame.Angles(0, a, 0) * CFrame.new(toSanta)).Position
+		return tree.base + dir * d + Vector3.new(0, y, 0)
+	end
+	Cam.start(mid)
+
+	-- les ampoules (et l'étoile) sont là mais éteintes : elles s'allument une à une
+	local bulbs = rec.bulbs
+	if not already then
+		for _, b in ipairs(bulbs) do b.Transparency = 1 end
+		for _, d in ipairs(rec.folder:GetDescendants()) do
+			if d:IsA("PointLight") then d.Enabled = false end
+			if d:IsA("BillboardGui") then d.Enabled = false end
+		end
+	end
+
+	-- PLAN 1 (0 → 2,2) : plan large, on s'approche doucement du sapin éteint
+	Cam.shot(function(t)
+		local k = smooth(t / 2.2)
+		local eye = orbit(math.rad(lerp(-18, -10, k)), lerp(dist * 1.25, dist, k), lerp(tree.h * 0.25, tree.h * 0.35, k))
+		return CFrame.lookAt(eye, mid + Vector3.new(0, tree.h * 0.05, 0)), lerp(60, 52, k)
+	end, 1.0)
+	M.Sound("Charge", sr, 0.5)
+	if not waitUntil(1.4) then return end
+
+	-- PLAN 2 (1,4 → 5) : les guirlandes s'allument en spirale de bas en haut, la caméra monte avec elles
+	if not already then
+		local n = #bulbs
+		local dur = 3.2
+		for k, b in ipairs(bulbs) do
+			task.delay(1.4 + dur * (k - 1) / math.max(1, n) - T(), function()
+				if abort or not b.Parent then return end
+				b.Transparency = 0
+				local s0 = b.Size
+				b.Size = s0 * 2.2
+				tween(b, 0.35, { Size = s0 }, Enum.EasingStyle.Back)
+				if k % 6 == 0 then
+					M.Sound("Twinkle", nil, 0.35, 0.9 + (k / n) * 0.5)
+					M.Sparkle(b.Position, 5, seq(C_WH, b.Color), 3)
+				end
+			end)
+		end
+	end
+	Cam.shot(function(t)
+		local k = smooth(t / 3.6)
+		local eye = orbit(math.rad(lerp(-10, 14, k)), dist * lerp(1, 0.92, k), lerp(tree.h * 0.2, tree.h * 0.75, k))
+		local look = tree.base + Vector3.new(0, lerp(tree.h * 0.25, tree.h * 0.8, k), 0)
+		return CFrame.lookAt(eye, look), lerp(52, 48, k)
+	end, 0.8)
+	if not waitUntil(4.9) then return end
+
+	-- PLAN 3 (4,9) : l'ÉTOILE s'allume en haut — boum doré, la caméra recule pour tout montrer
+	local top = tree.base + Vector3.new(0, tree.h + 1, 0)
+	for _, d in ipairs(rec.folder:GetDescendants()) do
+		if d:IsA("PointLight") then d.Enabled = true end
+		if d:IsA("BillboardGui") then d.Enabled = true end
+	end
+	M.Burst(top, math.clamp(tree.h / 25, 1, 2.6), { C_OR, C_PU })
+	M.Sound("Cast", nil, 0.6)
+	Cam.shake(0.45, 1.4)
+	for _, b in ipairs(bulbs) do
+		b.Transparency = 0
+		if math.random() < M.Lights.Twinkle then
+			TweenService:Create(b, TweenInfo.new(0.6 + math.random() * 0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true,
+				math.random() * 1.5), { Transparency = 0.6 }):Play()
+		end
+	end
+	Cam.shot(function(t)
+		local k = smooth(t / 3.8)
+		local eye = orbit(math.rad(lerp(14, 26, k)), dist * lerp(0.95, 1.3, k), lerp(tree.h * 0.6, tree.h * 0.45, k))
+		return CFrame.lookAt(eye, mid + Vector3.new(0, tree.h * 0.12, 0)), lerp(50, 58, k)
+	end, 1.2)
+	if not waitUntil(5.5) then return end
+
+	-- 🎆 feux d'artifice autour du sommet
+	M.Sound("Celebrate", nil, 0.6)
+	local kf = math.clamp(tree.h / 60, 0.3, 1)
+	for k = 1, (LOW_END and 4 or 7) do
+		task.delay((k - 1) * 0.42, function()
+			if abort then return end
+			local a = math.random() * math.pi * 2
+			local r = tree.r * (1.5 + math.random())
+			firework(top + Vector3.new(math.cos(a) * r, tree.h * (0.15 + math.random() * 0.35), math.sin(a) * r),
+				M.Lights.Colors[math.random(1, #M.Lights.Colors)], kf)
+		end)
+	end
+	if not waitUntil(9.2) then return end
+
+	revealTree(rec)
+	-- FIN : retour en douceur à la caméra du dialogue (le sapin RESTE illuminé)
+	Cam.home(1.1)
+	waitUntil(T() + 1.1)
+	Cam.stop()
+	if running == run then running = nil end
+end
+
+function M.Play(name, ctx)
+	if name == "TreeLights" then return playTreeLights(ctx) end
+end
+
+-- Fin de la discussion (ou abandon) : la caméra est rendue, les effets passagers partent (les guirlandes restent)
+function M.Cleanup(now)
+	local run = running
+	running = nil
+	if run then run.abort() ; revealTree(run.rec) end
+	Cam.stop()
+	if fxFolder then
+		local f = fxFolder
+		fxFolder = nil
+		task.delay(now and 0.1 or 2.5, function() f:Destroy() end)
+	end
+	for s in pairs(soundCache) do if s.Parent and s.Looped then s:Destroy() end end
+end
+
+function M.IsRunning() return running ~= nil end
+
+-- (le dialogue de Jack demande aussi ces fonctions : Santa ne tient pas de livre)
+function M.IsHolding() return false end
+function M.HoldTalk() end
+function M.PortraitHold() end
+function M.PrepareBook() end
+
+return M]=] },
+	},
+	hook = (function()
+-- [SantaQuest172] étape spéciale : les 6 cachettes des rennes (Workspace ▸ SantaQuest_ReindeerSpots ▸ Reindeer1…6)
+-- Posées autour des Santa du jeu (3 + 3) si le dossier n'existe pas encore. Tu les DÉPLACES ensuite où tu veux.
+-- Désinstallation : on enlève seulement les repères que tu n'as pas déplacés (tes cachettes à toi restent).
+local H = {}
+local FOLDER = "SantaQuest_ReindeerSpots"
+local ID = "SantaQuest172"
+
+local function santas()
+	local list = {}
+	local function ok(m) return m:IsA("Model") and m.Name == "Santa Claus" and m:FindFirstChild("HumanoidRootPart") ~= nil end
+	for _, c in ipairs(workspace:GetChildren()) do
+		if ok(c) then table.insert(list, c)
+		elseif c:IsA("Folder") or c:IsA("Model") then
+			for _, g in ipairs(c:GetChildren()) do if ok(g) then table.insert(list, g) end end
+		end
+	end
+	return list
+end
+
+function H.precheck(reverse)
+	return nil
+end
+
+function H.prepare(reverse)
+	local f = workspace:FindFirstChild(FOLDER)
+	local lines = {}
+	if reverse then
+		if f and f:GetAttribute("InstalledBy") == ID then table.insert(lines, "🦌 repères des rennes posés par l'installeur : retirés s'ils n'ont pas bougé") end
+	else
+		if not f then table.insert(lines, "🦌 6 repères de rennes posés autour de Santa : Workspace ▸ " .. FOLDER) end
+	end
+	return { installed = f ~= nil, lines = lines }
+end
+
+function H.apply()
+	if workspace:FindFirstChild(FOLDER) then return { "🦌 Workspace ▸ " .. FOLDER .. " existe déjà : gardé tel quel" } end
+	local f = Instance.new("Folder")
+	f.Name = FOLDER
+	f:SetAttribute("InstalledBy", ID)
+	local list = santas()
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+	rp.FilterDescendantsInstances = list
+	local n = 0
+	for i = 1, 6 do
+		local s = list[((i - 1) % math.max(1, #list)) + 1]
+		local base = s and s.HumanoidRootPart.Position or Vector3.new(0, 10, 0)
+		local a = i * 2.1
+		local d = 28 + (i % 3) * 9
+		local x, z = base.X + math.cos(a) * d, base.Z + math.sin(a) * d
+		local hit = workspace:Raycast(Vector3.new(x, base.Y + 30, z), Vector3.new(0, -90, 0), rp)
+		local y = hit and hit.Position.Y or (base.Y - 3)
+		local p = Instance.new("Part")
+		p.Name = "Reindeer" .. i
+		p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+		p.Size = Vector3.new(3, 0.4, 4)
+		p.Color = Color3.fromRGB(80, 200, 110)
+		p.Material = Enum.Material.Neon
+		p.Transparency = 0.35
+		p.CFrame = CFrame.new(x, y + 0.2, z) * CFrame.Angles(0, a + math.pi / 2, 0)
+		p:SetAttribute("SpawnPos", p.Position)
+		p:SetAttribute("Info", "Cachette d'un renne : déplace-moi (le renne se pose dessus, tourné comme moi, la tête vers l'avant)")
+		p.Parent = f
+		n += 1
+	end
+	f.Parent = workspace
+	return { ("🦌 %d repères de rennes posés (Workspace ▸ %s) : déplace-les dans tes cachettes"):format(n, FOLDER) }
+end
+
+function H.revert()
+	local f = workspace:FindFirstChild(FOLDER)
+	if not f or f:GetAttribute("InstalledBy") ~= ID then return {} end
+	local kept = 0
+	for _, p in ipairs(f:GetChildren()) do
+		local sp = p:IsA("BasePart") and p:GetAttribute("SpawnPos")
+		if typeof(sp) == "Vector3" and (p.Position - sp).Magnitude < 0.05 then p:Destroy() else kept += 1 end
+	end
+	if kept == 0 then
+		f:Destroy()
+		return { "🦌 repères des rennes retirés" }
+	end
+	return { ("🦌 %d repère(s) de renne déplacé(s) par toi : gardé(s) dans Workspace ▸ %s (supprime le dossier à la main si tu veux)"):format(kept, FOLDER) }
+end
+
+return H
+end)(),
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>
