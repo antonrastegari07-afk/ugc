@@ -86,3 +86,8 @@ Aperçus : `assets/Noel176/apercu_rebond_34.png` (vue 3/4) et `apercu_rebond_pro
 
 ## Crédit
 Renne : « Day 6 - Reindeer » par Lilly! (Sketchfab), licence CC-BY 4.0 : le crédit est à garder (par ex. dans la description du jeu).
+
+## Les cachettes des rennes (aux endroits des pages d'Halloween)
+L'installeur pose `Workspace ▸ SantaQuest_ReindeerSpots ▸ Reindeer1…6` aux mêmes endroits que
+`Workspace ▸ JackQuest_PageSpots ▸ Page1…6` (même X/Z, posé sur le sol sous la page, tourné comme la page).
+L'ancienne place est gardée dans l'attribut `Noel176_AvantCFrame` et remise par `("uninstall")`.

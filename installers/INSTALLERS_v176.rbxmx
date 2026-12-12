@@ -3273,6 +3273,7 @@ return {
 --  1) la pièce de Noël 3D      : Import 3D de ChristmasCoin.fbx    → ReplicatedStorage ▸ ChristmasEventAssets ▸ ChristmasCoin
 --  2) le Shockwave Hammer       : Import 3D de ShockwaveHammer.glb  → les 2 marteaux + leurs 5 animations (rebond refait)
 --  3) les rennes de la quête    : Import 3D de Reindeer.glb         → ServerScriptService ▸ SantaQuest ▸ Assets ▸ Reindeer
+--  4) les cachettes des rennes   : posées aux mêmes endroits que les pages d'Halloween (JackQuest_PageSpots)
 -- Fais les 3 Import 3D dans Workspace AVANT de lancer l'installeur (un import manquant = un avertissement, le reste s'installe).
 -- Si les anciens installeurs séparés (ChristmasUI173, ShockwaveHammer174, SantaReindeer175) sont installés,
 -- l'installeur refuse et donne les commandes pour les retirer d'abord (rien n'est modifié).
@@ -4131,6 +4132,90 @@ function H.revert()
 	return out
 end
 
+return H
+end)())
+
+-- ═══ cachettes des rennes = repères des pages d'Halloween ═══
+table.insert(PARTS, (function()
+-- [Noel176] Workspace ▸ SantaQuest_ReindeerSpots ▸ ReindeerN est posé à l'endroit de Workspace ▸ JackQuest_PageSpots ▸ PageN
+-- (même X/Z, posé sur le sol sous la page, tourné comme la page). L'ancienne place est gardée dans un attribut
+-- et remise à la désinstallation.
+local H = {}
+local ATTR = "Noel176_AvantCFrame"
+local function folders()
+	return workspace:FindFirstChild("SantaQuest_ReindeerSpots"), workspace:FindFirstChild("JackQuest_PageSpots")
+end
+local function pairsList()
+	local rf, pf = folders()
+	local out = {}
+	if not (rf and pf) then return out, rf, pf end
+	for i = 1, 6 do
+		local r, p = rf:FindFirstChild("Reindeer" .. i), pf:FindFirstChild("Page" .. i)
+		if r and p and r:IsA("BasePart") and p:IsA("BasePart") then table.insert(out, { i = i, r = r, p = p }) end
+	end
+	return out, rf, pf
+end
+local function moved(rf)
+	local n = 0
+	if rf then for _, c in ipairs(rf:GetChildren()) do if c:GetAttribute(ATTR) ~= nil then n += 1 end end end
+	return n
+end
+function H.precheck(reverse) return nil end
+function H.prepare(reverse)
+	local list, rf, pf = pairsList()
+	local lines = {}
+	if reverse then
+		local n = moved(rf)
+		if n > 0 then table.insert(lines, ("🦌 %d cachette(s) de renne retournent à leur ancienne place"):format(n)) end
+		return { installed = n > 0, lines = lines }
+	end
+	if not rf then table.insert(lines, "⚠️ pas de Workspace ▸ SantaQuest_ReindeerSpots : les cachettes ne sont pas déplacées")
+	elseif not pf then table.insert(lines, "⚠️ pas de Workspace ▸ JackQuest_PageSpots : les cachettes ne sont pas déplacées")
+	else
+		for _, it in ipairs(list) do
+			table.insert(lines, ("🦌 Reindeer%d ira à la place de Page%d (pages d'Halloween)"):format(it.i, it.i))
+		end
+		if #list < 6 then table.insert(lines, ("⚠️ seulement %d paire(s) ReindeerN/PageN trouvée(s) sur 6 : les autres ne bougent pas"):format(#list)) end
+	end
+	return { installed = moved(rf) > 0, lines = lines }
+end
+function H.apply()
+	local out = {}
+	local list, rf, pf = pairsList()
+	if #list == 0 then return out end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { rf, pf }
+	pcall(function() params.RespectCanCollide = true end)
+	for _, it in ipairs(list) do
+		local r, p = it.r, it.p
+		if r:GetAttribute(ATTR) == nil then r:SetAttribute(ATTR, r.CFrame) end
+		local top = p.Position + Vector3.new(0, p.Size.Y / 2, 0)
+		local hit = workspace:Raycast(top, Vector3.new(0, -80, 0), params)
+		local y = hit and hit.Position.Y or (p.Position.Y - p.Size.Y / 2)
+		-- tourné comme la page, mais à plat (aucune inclinaison)
+		local look = p.CFrame.LookVector * Vector3.new(1, 0, 1)
+		if look.Magnitude < 0.01 then look = Vector3.new(0, 0, -1) end
+		local pos = Vector3.new(p.Position.X, y + r.Size.Y / 2, p.Position.Z)
+		r.CFrame = CFrame.lookAt(pos, pos + look.Unit)
+		table.insert(out, ("🦌 Reindeer%d posé à la place de Page%d%s"):format(it.i, it.i, hit and "" or " (sol non trouvé : posé sous la page)"))
+	end
+	return out
+end
+function H.revert()
+	local out = {}
+	local rf = workspace:FindFirstChild("SantaQuest_ReindeerSpots")
+	if not rf then return out end
+	for _, c in ipairs(rf:GetChildren()) do
+		local cf = c:GetAttribute(ATTR)
+		if typeof(cf) == "CFrame" and c:IsA("BasePart") then
+			c.CFrame = cf
+			table.insert(out, "🦌 " .. c.Name .. " remis à son ancienne place")
+		end
+		if cf ~= nil then c:SetAttribute(ATTR, nil) end
+	end
+	return out
+end
 return H
 end)())
 
