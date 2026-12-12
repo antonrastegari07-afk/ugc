@@ -1,0 +1,1 @@
+	-- [N181] armé en l'air puis rangé / mort / assis / nage / grimpe : annulé, la recharge est rendue
