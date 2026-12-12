@@ -1,0 +1,954 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v180</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">Noel180</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	Noel180 — stock limité du Shockwave Hammer (3000), rebond qui ignore les parts CanCollide off, son d'atterrissage seulement après un rebond, Skip Tier / Reroll sans attente de 90 s  —  installeur v180
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v180.Noel180)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v180.Noel180)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v180.Noel180)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "Noel180", title = "Noel180 — stock limité du Shockwave Hammer (3000), rebond qui ignore les parts CanCollide off, son d'atterrissage seulement après un rebond, Skip Tier / Reroll sans attente de 90 s",
+	version = 1, marker = "[Noel180]",
+	targets = {
+		{ path = { "ReplicatedStorage", "HAMMER_CONFIG" }, class = "ModuleScript", edits = {
+			{ -- cfg_01_stock
+				find = [=[
+
+return C]=],
+				replace = [=[
+
+-- 📦 [Noel180] STOCK LIMITÉ : nombre TOTAL de marteaux numérotés (#1 à #Stock ; ceux déjà donnés comptent). 0 = illimité.
+--    Les marteaux DEV des admins ne comptent jamais.
+C.Stock = 3000
+C.ShowStock = true                                     -- « 1,234 / 3,000 LEFT » sous la carte du marteau
+C.SoldOutText = "The Shockwave Hammer is sold out!"
+
+return C]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "ShockwaveHammer_Server" }, class = "Script", edits = {
+			{ -- hs_01_vars
+				find = [=[
+local loading = {}
+local granting = {}]=],
+				replace = [=[
+local loading = {}
+local granting = {}
+-- [Noel180] 📦 STOCK LIMITÉ (HAMMER_CONFIG ▸ Stock) : "counter" = numéros déjà donnés OU réservés (les devs n'y touchent pas)
+local holds = {}                                        -- holds[uid] = numéro réservé (achat en cours), pas encore livré
+local STOCK = math.max(0, math.floor(tonumber(Config.Stock) or 0))   -- 0 = illimité
+local issuedCache, issuedAt = nil, -math.huge]=],
+			},
+			{ -- hs_02_load
+				find = [=[
+	owners[uid] = validRecord(v) and { serial = v.serial, gold = v.gold == true } or false]=],
+				replace = [=[
+	owners[uid] = validRecord(v) and { serial = v.serial, gold = v.gold == true } or false
+	if owners[uid] == false and STOCK > 0 then
+		-- [Noel180] numéro réservé (achat en cours) : clé à part « hold_ », jamais lue comme un marteau
+		local okH, h = get("hold_" .. uid)
+		if okH and validRecord(h) then holds[uid] = h.serial end
+	end]=],
+			},
+			{ -- hs_03_alloc
+				find = [=[
+-- nouveau numéro (compteur atomique) puis écrit pour ce joueur ; un numéro déjà écrit (autre serveur) est gardé
+local function allocate(player)
+	local uid = player.UserId
+	local n
+	local okC, errC = update("counter", function(old)
+		n = (tonumber(old) or 0) + 1
+		return n
+	end)
+	if okC and tonumber(errC) then n = tonumber(errC) end
+	if not okC or not n then
+		warn("❌ [Hammer] compteur indisponible : " .. tostring(errC))
+		return nil
+	end
+	local final
+	local okO, errO = update("owner_" .. uid, function(old)
+		if validRecord(old) then final = old return nil end
+		final = { serial = n, gold = S.IsGold(n), t = os.time() }
+		return final
+	end)
+	if not okO or not validRecord(final) then
+		warn("❌ [Hammer] écriture du propriétaire ratée (numéro " .. tostring(n) .. " perdu) : " .. tostring(errO))
+		return nil
+	end
+	return final
+end]=],
+				replace = [=[
+-- [Noel180] 📦 stock : nombre de numéros déjà sortis (lu au plus toutes les maxAge secondes) et restants
+function S.Stock() return STOCK end
+function S.Issued(maxAge)
+	if issuedCache ~= nil and os.clock() - issuedAt < (maxAge or 30) then return issuedCache end
+	local ok, v = get("counter")
+	if ok then issuedCache, issuedAt = tonumber(v) or 0, os.clock() end
+	return issuedCache
+end
+function S.Remaining(maxAge)
+	if STOCK <= 0 then return nil end
+	local n = S.Issued(maxAge)
+	if n == nil then return nil end
+	return math.max(0, STOCK - n)
+end
+
+-- écrit le numéro du joueur sous « owner_ » (son marteau) ou « hold_ » (simple réservation, hold = true).
+--  Un numéro déjà écrit sous cette clé (autre serveur) est toujours gardé.
+local function writeRec(uid, serial, hold)
+	local final
+	local okO, errO = update((hold and "hold_" or "owner_") .. uid, function(old)
+		if validRecord(old) then final = old return nil end
+		final = { serial = serial, gold = S.IsGold(serial), t = os.time(), hold = hold or nil }
+		return final
+	end)
+	if not okO or not validRecord(final) then return nil, errO end
+	return final
+end
+
+-- nouveau numéro (compteur atomique) puis écrit pour ce joueur ; un numéro déjà écrit (autre serveur) est gardé
+--  [Noel180] le stock est vérifié DANS l'UpdateAsync : 2 serveurs en même temps ne peuvent jamais dépasser Stock.
+--  ignoreStock = true → palier DÉJÀ PAYÉ (reçu Robux sans réservation) : toujours honoré.
+local function allocate(player, hold, ignoreStock)
+	local uid = player.UserId
+	local n, full, seen = nil, false, nil
+	local okC, errC = update("counter", function(old)
+		local cur = tonumber(old) or 0
+		seen = cur
+		full = STOCK > 0 and not ignoreStock and cur >= STOCK
+		if full then n = nil return nil end
+		n = cur + 1
+		return n
+	end)
+	if okC and full then
+		issuedCache, issuedAt = seen, os.clock()
+		return nil, "soldout"
+	end
+	if okC and tonumber(errC) then n = tonumber(errC) end
+	if not okC or not n then
+		warn("❌ [Hammer] compteur indisponible : " .. tostring(errC))
+		return nil, "error"
+	end
+	issuedCache, issuedAt = math.max(issuedCache or 0, n), os.clock()
+	local final, errO = writeRec(uid, n, hold)
+	if not final then
+		warn("❌ [Hammer] écriture du propriétaire ratée (numéro " .. tostring(n) .. " perdu) : " .. tostring(errO))
+		return nil, "error"
+	end
+	return final
+end
+
+-- [Noel180] 🔒 réserve un numéro AVANT de faire payer (coins ou Robux).
+--  renvoie numéro, "owned" | "held"   ou   nil, "soldout" | "error" | "off"
+function S.Reserve(player)
+	if Config.Enabled == false then return nil, "off" end
+	local uid = player.UserId
+	if IS_DEV[uid] then return "DEV", "owned" end
+	while granting[uid] do task.wait(0.1) end
+	if not S.Load(uid) then return nil, "error" end
+	if owners[uid] then return owners[uid].serial, "owned" end
+	if holds[uid] then return holds[uid], "held" end
+	granting[uid] = true
+	local rec, why = allocate(player, true, false)
+	granting[uid] = nil
+	if not rec then return nil, why or "error" end
+	holds[uid] = rec.serial
+	log(("📦 %s réserve le numéro %d"):format(player.Name, rec.serial))
+	return rec.serial, "held"
+end
+-- a déjà un marteau OU un numéro réservé (le stock épuisé ne le bloque pas)
+function S.IsReserved(uid)
+	return IS_DEV[uid] == true or (owners[uid] and true) or holds[uid] ~= nil
+end]=],
+			},
+			{ -- hs_04_give
+				find = [=[
+	granting[uid] = true
+	local rec = allocate(player)
+	granting[uid] = nil
+	if not rec then return false end
+	owners[uid] = { serial = rec.serial, gold = rec.gold == true }]=],
+				replace = [=[
+	granting[uid] = true
+	local rec
+	if holds[uid] then
+		rec = writeRec(uid, holds[uid], false)         -- [Noel180] sa réservation devient son marteau (même numéro)
+	else
+		rec = allocate(player, false, true)            -- [Noel180] palier payé : toujours honoré
+	end
+	granting[uid] = nil
+	if not rec then return false end
+	holds[uid] = nil
+	owners[uid] = { serial = rec.serial, gold = rec.gold == true }]=],
+			},
+			{ -- hs_05_api
+				find = [=[
+	_G.ShockwaveHammer = { Give = S.Give, Owner = S.Owner, IsBouncing = S.IsBouncing }]=],
+				replace = [=[
+	_G.ShockwaveHammer = { Give = S.Give, Owner = S.Owner, IsBouncing = S.IsBouncing,
+		-- [Noel180] 📦 stock limité
+		Reserve = S.Reserve, IsReserved = S.IsReserved, Stock = S.Stock, Remaining = S.Remaining,
+		ShowStock = Config.ShowStock ~= false, SoldOutText = Config.SoldOutText or "The Shockwave Hammer is sold out!" }]=],
+			},
+			{ -- hs_06_leave
+				find = [=[
+		owners[uid], lastBounce[uid], bucket[uid], spawnedAt[uid], regive[uid], ensureQueued[uid] = nil, nil, nil, nil, nil, nil]=],
+				replace = [==[
+		owners[uid], lastBounce[uid], bucket[uid], spawnedAt[uid], regive[uid], ensureQueued[uid] = nil, nil, nil, nil, nil, nil
+		holds[uid] = nil                                  -- [Noel180]]==],
+			},
+			{ -- hs_07_reset
+				find = [=[
+			owners[p.UserId] = false
+			memory["owner_" .. p.UserId] = nil]=],
+				replace = [=[
+			owners[p.UserId] = false
+			holds[p.UserId] = nil                         -- [Noel180]
+			memory["owner_" .. p.UserId] = nil
+			memory["hold_" .. p.UserId] = nil]=],
+			},
+			{ -- hs_08_ray
+				find = [=[
+airRay.FilterType = Enum.RaycastFilterType.Exclude
+local function grounded(c)]=],
+				replace = [=[
+airRay.FilterType = Enum.RaycastFilterType.Exclude
+airRay.RespectCanCollide = true     -- [Noel180] tes zones CanCollide off ne comptent PAS comme sol
+airRay.IgnoreWater = true
+local function grounded(c)]=],
+			},
+			{ -- hs_09_floor
+				find = [=[
+	if h.FloorMaterial ~= Enum.Material.Air then return true end
+	local s = h:GetState()
+	if s == Enum.HumanoidStateType.Climbing]=],
+				replace = [=[
+	-- [Noel180] plus de « FloorMaterial » seul : il peut compter une zone non collidable. Le rayon plus bas décide.
+	local s = h:GetState()
+	if s == Enum.HumanoidStateType.Climbing]=],
+			},
+			{ -- hs_10_cast
+				find = [=[
+	return workspace:Raycast(hrp.Position, Vector3.new(0, -math.min(12 + fall * 0.35, 60), 0), airRay) ~= nil]=],
+				replace = [==[
+	return workspace:Spherecast(hrp.Position, 1, Vector3.new(0, -math.min(12 + fall * 0.35, 60), 0), airRay) ~= nil   -- [Noel180]]==],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "ShockwaveHammer_Client" }, class = "LocalScript", edits = {
+			{ -- hc_01_helper
+				find = [=[
+local function humanoidOf(c) return c and c:FindFirstChildOfClass("Humanoid") end]=],
+				replace = [=[
+local function humanoidOf(c) return c and c:FindFirstChildOfClass("Humanoid") end
+-- [Noel180] « au sol » = Humanoid posé ET une part QUI COLLISIONNE sous les pieds (tes zones CanCollide off ne comptent pas)
+local floorRay = RaycastParams.new()
+floorRay.FilterType = Enum.RaycastFilterType.Exclude
+floorRay.RespectCanCollide = true
+floorRay.IgnoreWater = true
+local function onFloor(hum)
+	if not hum or hum.FloorMaterial == Enum.Material.Air then return false end
+	local char = hum.Parent
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return true end
+	floorRay.FilterDescendantsInstances = { char, workspace:FindFirstChild("HammerFX_Local") }
+	local depth = hrp.Size.Y / 2 + math.max(hum.HipHeight, 2) + 1.5
+	return workspace:Spherecast(hrp.Position, 0.9, Vector3.new(0, -depth, 0), floorRay) ~= nil
+end]=],
+			},
+			{ -- hc_02_can
+				find = [=[
+	if hum.FloorMaterial == Enum.Material.Air and (B.AirBounce == false or airLeft <= 0) then return false end]=],
+				replace = [==[
+	if not onFloor(hum) and (B.AirBounce == false or airLeft <= 0) then return false end   -- [Noel180]]==],
+			},
+			{ -- hc_03_launch
+				find = [=[
+		if hum.FloorMaterial ~= Enum.Material.Air then h = Vector3.zero end]=],
+				replace = [==[
+		if onFloor(hum) then h = Vector3.zero end   -- [Noel180]]==],
+			},
+			{ -- hc_04_steer
+				find = [=[
+			or st == Enum.HumanoidStateType.Seated or hum.FloorMaterial ~= Enum.Material.Air) then]=],
+				replace = [==[
+			or st == Enum.HumanoidStateType.Seated or onFloor(hum)) then   -- [Noel180]]==],
+			},
+			{ -- hc_05_inair
+				find = [=[
+	local inAir = hum.FloorMaterial == Enum.Material.Air]=],
+				replace = [==[
+	local inAir = not onFloor(hum)   -- [Noel180]]==],
+			},
+			{ -- hc_06_hop
+				find = [=[
+		local airNow = hum.FloorMaterial == Enum.Material.Air]=],
+				replace = [==[
+		local airNow = not onFloor(hum)   -- [Noel180]]==],
+			},
+			{ -- hc_07_land
+				find = [=[
+			and (new == Enum.HumanoidStateType.Landed or new == Enum.HumanoidStateType.Running) then slam() end]=],
+				replace = [==[
+			and (new == Enum.HumanoidStateType.Landed or new == Enum.HumanoidStateType.Running) and onFloor(hum) then slam() end   -- [Noel180]]==],
+			},
+			{ -- hc_08_slam
+				find = [=[
+			if jumped and not inAir and hum.FloorMaterial == Enum.Material.Air then]=],
+				replace = [==[
+			if jumped and not inAir and not onFloor(hum) then   -- [Noel180]]==],
+			},
+			{ -- hc_09_others
+				find = [=[
+			local airStart = hum and hum.FloorMaterial == Enum.Material.Air]=],
+				replace = [==[
+			local airStart = hum and not onFloor(hum)   -- [Noel180]]==],
+			},
+			{ -- hc_10_reset
+				find = [=[
+				if new == Enum.HumanoidStateType.Landed or new == Enum.HumanoidStateType.Running then airLeft = 1 end]=],
+				replace = [==[
+				if (new == Enum.HumanoidStateType.Landed or new == Enum.HumanoidStateType.Running) and onFloor(hum) then airLeft = 1 end   -- [Noel180]]==],
+			},
+			{ -- hc_11_landvar
+				find = [=[
+local airLeft = 1]=],
+				replace = [=[
+local airLeft = 1
+local landArmed = nil   -- [Noel180] heure du dernier rebond : le son d'atterrissage ne joue QU'APRÈS un rebond]=],
+			},
+			{ -- hc_12_landarm
+				find = [=[
+		launch(char, hum, hrp, dir)]=],
+				replace = [=[
+		launch(char, hum, hrp, dir)
+		landArmed = os.clock()   -- [Noel180] le prochain atterrissage joue le son]=],
+			},
+			{ -- hc_13_landsound
+				find = [=[
+			-- [Noel178] son d'atterrissage, marteau en main
+			if new == Enum.HumanoidStateType.Landed and cur.tool == tool then
+				local h = tool:FindFirstChild("Handle")
+				if h then FX.Sound("Land", h) end
+			end]=],
+				replace = [=[
+			-- [Noel180] son d'atterrissage SEULEMENT à la fin d'un rebond du marteau (jamais un saut normal, une chute, une marche)
+			if new == Enum.HumanoidStateType.Landed and cur.tool == tool and landArmed
+				and os.clock() - landArmed > 0.15 and os.clock() - landArmed < 6 then
+				landArmed = nil
+				local h = tool:FindFirstChild("Handle")
+				if h then FX.Sound("Land", h) end
+			elseif new == Enum.HumanoidStateType.Swimming or new == Enum.HumanoidStateType.Climbing
+				or new == Enum.HumanoidStateType.Seated or new == Enum.HumanoidStateType.Dead then
+				landArmed = nil
+			end]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "HammerFX" }, class = "ModuleScript", edits = {
+			{ -- fx_01_floor
+				find = [=[
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.IgnoreWater = true
+	local ex = { folder() }]=],
+				replace = [=[
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.IgnoreWater = true
+	params.RespectCanCollide = true   -- [Noel180] pas d'effets posés sur une zone CanCollide off
+	local ex = { folder() }]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "ChristmasEvent_Server" }, class = "Script", edits = {
+			{ -- cs_01_helpers
+				find = [=[
+-- remet tous les tools des paliers achetés (au spawn ; jamais en arène : giveGuns vide le sac)]=],
+				replace = [=[
+-- [Noel180] 📦 marteau en STOCK LIMITÉ (HAMMER_CONFIG ▸ Stock, géré par ShockwaveHammer_Server)
+local hammerLeft = nil          -- marteaux restants (relu toutes les 30 s) ; nil = inconnu ou illimité
+local hammerOldWarned = false
+local function hammerSvc() return _G.ShockwaveHammer end
+local function isHammerTier(tier)
+	return tier ~= nil and table.find(toolsOf(tier.Reward, {}), "ShockwaveHammer") ~= nil
+end
+local function hammerMine(uid)
+	local H = hammerSvc()
+	return H ~= nil and type(H.IsReserved) == "function" and H.IsReserved(uid) == true
+end
+local function hammerSoldOutText()
+	local H = hammerSvc()
+	return (H and H.SoldOutText) or "The Shockwave Hammer is sold out!"
+end
+-- réserve un numéro AVANT de faire payer : true = ok ; false, message = refusé (épuisé ou DataStore indisponible)
+local function reserveHammer(player)
+	local H = hammerSvc()
+	if not H then return false, "Try again in a moment." end
+	if type(H.Reserve) ~= "function" then
+		if not hammerOldWarned then
+			hammerOldWarned = true
+			warn("⚠️ [ChristmasEvent] ShockwaveHammer_Server est l'ancien : stock du marteau NON vérifié (remplace-le)")
+		end
+		return true
+	end
+	local ok, serial, why = pcall(H.Reserve, player)
+	if not ok then warn("⚠️ [ChristmasEvent] réservation du marteau : " .. tostring(serial)) return false, "Try again in a moment." end
+	if serial then
+		local okL, left = pcall(H.Remaining, 30)
+		if okL and left ~= nil then hammerLeft = left end
+		return true
+	end
+	if why == "soldout" then hammerLeft = 0 return false, hammerSoldOutText() end
+	return false, "Try again in a moment."
+end
+local function hammerView(uid)
+	local H = hammerSvc()
+	if not H or type(H.Stock) ~= "function" or H.ShowStock == false then return nil end
+	local stock = H.Stock()
+	if not stock or stock <= 0 then return nil end
+	return { stock = stock, left = hammerLeft, mine = hammerMine(uid), text = hammerSoldOutText() }
+end
+
+-- remet tous les tools des paliers achetés (au spawn ; jamais en arène : giveGuns vide le sac)]=],
+			},
+			{ -- cs_02_view
+				find = [=[
+		santa = santaSummary(player),
+		frozen = st.frozen == true,]=],
+				replace = [=[
+		santa = santaSummary(player),
+		frozen = st.frozen == true,
+		hammer = hammerView(uid),   -- [Noel180] 📦 stock du marteau]=],
+			},
+			{ -- cs_03_buy
+				find = [=[
+	if pointsIn(tier.Reward) > 0 and not pointsReady(player.UserId) then return refuse(player, "buy_points", "Try again in a moment.") end
+	local ok = commit(player, function(d)]=],
+				replace = [=[
+	if pointsIn(tier.Reward) > 0 and not pointsReady(player.UserId) then return refuse(player, "buy_points", "Try again in a moment.") end
+	-- [Noel180] 📦 marteau : un numéro est réservé AVANT de retirer les coins (épuisé → refusé, rien n'est retiré)
+	if isHammerTier(tier) then
+		local okH, msg = reserveHammer(player)
+		if not okH then
+			push(player, "toast", { Kind = "error", Text = msg })
+			pushView(player, true)
+			return
+		end
+	end
+	local ok = commit(player, function(d)]=],
+			},
+			{ -- cs_04_skip
+				find = [=[
+	if freeBuy(uid, prod.ProductId) then
+		-- 🧪 testeur : pas de vrais Robux, mais EXACTEMENT le chemin du vrai reçu (sauvegarde puis récompenses)
+		if not applyProduct(player, { kind = "skip", count = prod.Count }, testPid(), true) then]=],
+				replace = [=[
+	-- [Noel180] 📦 le Skip atteint le marteau : numéro réservé AVANT de faire payer (épuisé → pas de demande de Robux)
+	local i0 = nextTier(st.d) or (#TIERS + 1)
+	for k = i0, math.min(#TIERS, i0 + count - 1) do
+		if isHammerTier(TIERS[k]) then
+			local okH, msg = reserveHammer(player)
+			if not okH then
+				push(player, "toast", { Kind = "error", Text = msg })
+				pushView(player, true)
+				return
+			end
+		end
+	end
+	if freeBuy(uid, prod.ProductId) then
+		-- 🧪 testeur : pas de vrais Robux, mais EXACTEMENT le chemin du vrai reçu (sauvegarde puis récompenses)
+		if not applyProduct(player, { kind = "skip", count = prod.Count }, testPid(), true) then]=],
+			},
+			{ -- cs_05_loop
+				find = [=[
+-- ════════════════════════════════════════════════════════════════
+-- 🌐 API (pour Santa et tes scripts)]=],
+				replace = [=[
+-- [Noel180] 📦 stock du marteau relu toutes les 30 s (« X / 3000 LEFT » dans le pass)
+task.spawn(function()
+	while true do
+		local H = hammerSvc()
+		if H and type(H.Remaining) == "function" then
+			local ok, left = pcall(H.Remaining, 25)
+			if ok and left ~= nil and left ~= hammerLeft then
+				hammerLeft = left
+				for _, pl in ipairs(Players:GetPlayers()) do
+					if pd(pl.UserId) then pushView(pl) end
+				end
+			end
+		end
+		task.wait(30)
+	end
+end)
+
+-- ════════════════════════════════════════════════════════════════
+-- 🌐 API (pour Santa et tes scripts)]=],
+			},
+			{ -- cs_99_wait
+				find = [=[
+	while player.Parent and not settledOk(uid) and os.clock() - tw < 90 do task.wait(0.5) end]=],
+				replace = [=[
+	while player.Parent and not (settledOk(uid) and (prod.kind ~= "skip" or pointsReady(uid))) and os.clock() - tw < 90 do task.wait(0.5) end   -- [Noel180] attend aussi les points avant un Skip]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "ChristmasEvent_Client" }, class = "LocalScript", edits = {
+			{ -- cc_01_pill
+				find = [=[
+		hammerInfo.viewHint, hammerInfo.viewText, hammerInfo.viewStroke = vw, vl, H.tstroke(vl, 2, DARKRED)
+		hammerInfo.viewStroke.Transparency = 1]=],
+				replace = [=[
+		hammerInfo.viewHint, hammerInfo.viewText, hammerInfo.viewStroke = vw, vl, H.tstroke(vl, 2, DARKRED)
+		hammerInfo.viewStroke.Transparency = 1
+		-- [Noel180] 📦 stock limité : « 1,234 / 3,000 LEFT » sous le prix (réglé dans HAMMER_CONFIG ▸ Stock)
+		local pill = new("Frame", { Name = "StockPill", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, IMG_H + PRICE_H + 12),
+			Size = UDim2.new(1, -6, 0, 26), BackgroundTransparency = 1, Visible = false, ZIndex = 6 }, card)
+		local sl = label(pill, { Name = "Stock", Text = "", FontFace = F.Black, TextSize = 20, Size = UDim2.new(1, -4, 1, 0),
+			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), TextScaled = true,
+			TextColor3 = GOLD_HI, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 7 })
+		new("UITextSizeConstraint", { MaxTextSize = 20 }, sl)
+		H.tstroke(sl, 2, DARKRED)
+		hammerInfo.stockL = sl]=],
+			},
+			{ -- cc_02_buy
+				find = [=[
+		if view.nextTier ~= i then return toast("Unlock the previous tiers first!", nil, true) end
+		if (view.coins or 0) < (tier.Cost or 0) then return toast("Not enough " .. COIN_NAME .. "!", "Do quests and collect snowflake coins.", true) end]=],
+				replace = [=[
+		if view.nextTier ~= i then return toast("Unlock the previous tiers first!", nil, true) end
+		if i == hammerInfo.i and view.hammer and view.hammer.left == 0 and not view.hammer.mine then   -- [Noel180]
+			return toast(view.hammer.text or "The Shockwave Hammer is sold out!", nil, true)
+		end
+		if (view.coins or 0) < (tier.Cost or 0) then return toast("Not enough " .. COIN_NAME .. "!", "Do quests and collect snowflake coins.", true) end]=],
+			},
+			{ -- cc_03_ref1
+				find = [=[
+		local isSoon = not own and v.soon ~= nil and v.soon[i] == true
+		local isNext = v.nextTier == i]=],
+				replace = [=[
+		local isSoon = not own and v.soon ~= nil and v.soon[i] == true
+		local hs = (i == hammerInfo.i) and v.hammer or nil                 -- [Noel180] 📦 stock du marteau
+		local soldOut = hs ~= nil and hs.left == 0 and not hs.mine and not own and not isSoon
+		local isNext = v.nextTier == i]=],
+			},
+			{ -- cc_04_ref2
+				find = [=[
+		c.icon.Visible = not own and not isSoon
+		if own then
+			H.recolor(c.grad, c.edge, COL.green)   -- [Noel178] carte à toi : vert comme Halloween
+			H.centerRow(nil, c.priceL, "OWNED", 30, 0, 0)
+		elseif isSoon then]=],
+				replace = [=[
+		c.icon.Visible = not own and not isSoon and not soldOut
+		if own then
+			H.recolor(c.grad, c.edge, COL.green)   -- [Noel178] carte à toi : vert comme Halloween
+			H.centerRow(nil, c.priceL, "OWNED", 30, 0, 0)
+		elseif soldOut then                        -- [Noel180]
+			H.recolor(c.grad, c.edge, COL.dark)
+			H.centerRow(nil, c.priceL, "SOLD OUT", 30, 0, 0)
+		elseif isSoon then]=],
+			},
+			{ -- cc_05_ref3
+				find = [=[
+		c.baseStroke = c.boxStroke.Color
+	end
+	-- ⏩ skip]=],
+				replace = [=[
+		c.baseStroke = c.boxStroke.Color
+		if i == hammerInfo.i and hammerInfo.stockL then   -- [Noel180] 📦 « X / 3000 LEFT » ou « SOLD OUT »
+			local sl = hammerInfo.stockL
+			sl.Parent.Visible = hs ~= nil and hs.stock ~= nil and not own and not isSoon
+			if sl.Parent.Visible then
+				if soldOut then sl.Text = "SOLD OUT"
+				elseif hs.left == nil then sl.Text = "LIMITED: " .. H.commas(hs.stock)
+				else sl.Text = H.commas(hs.left) .. " / " .. H.commas(hs.stock) .. " LEFT!" end
+				sl.TextColor3 = soldOut and Color3.fromRGB(255, 110, 100) or GOLD_HI
+			end
+		end
+	end
+	-- ⏩ skip]=],
+			},
+			{ -- cc_06_skip
+				find = [=[
+			if v.soon and v.soon[i] then break end
+			if (C.Robux and C.Robux.SkipCanBuyFinal) ~= false or i < #TIERS then left += 1 end]=],
+				replace = [=[
+			if v.soon and v.soon[i] then break end
+			if i == hammerInfo.i and v.hammer and v.hammer.left == 0 and not v.hammer.mine then break end   -- [Noel180] épuisé
+			if (C.Robux and C.Robux.SkipCanBuyFinal) ~= false or i < #TIERS then left += 1 end]=],
+			},
+			{ -- cc_07_page
+				find = [=[
+		local soonT = v and v.soon and i and v.soon[i]
+		status.Text = own and "✓ You own it!" or soonT and "Coming soon!" or
+			(v and v.nextTier == i) and "Ready to unlock!" or ("Unlock tiers 1 to " .. tostring((i or 1) - 1) .. " first!")
+		status.TextColor3 = own and OK_GOLD or GOLD_HI
+		buySlot.Visible = tier ~= nil and not own and not soonT]=],
+				replace = [=[
+		local soonT = v and v.soon and i and v.soon[i]
+		local hs = v and v.hammer                                                       -- [Noel180] 📦 stock
+		local soldT = hs ~= nil and hs.left == 0 and not hs.mine and not own and not soonT
+		status.Text = own and "✓ You own it!" or soonT and "Coming soon!" or soldT and "SOLD OUT" or
+			((v and v.nextTier == i) and "Ready to unlock!" or ("Unlock tiers 1 to " .. tostring((i or 1) - 1) .. " first!"))
+			.. ((hs and hs.left and not hs.mine) and ("  ·  " .. H.commas(hs.left) .. " / " .. H.commas(hs.stock) .. " LEFT") or "")
+		status.TextColor3 = own and OK_GOLD or soldT and Color3.fromRGB(255, 110, 100) or GOLD_HI
+		buySlot.Visible = tier ~= nil and not own and not soonT and not soldT]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "HalloweenEvent_Server" }, class = "Script", edits = {
+			{ -- hw_01_wait
+				find = [=[
+	while player.Parent and not settledOk(uid) and os.clock() - tw < 90 do task.wait(0.5) end]=],
+				replace = [=[
+	while allowed(uid) and player.Parent and not settledOk(uid) and os.clock() - tw < 90 do task.wait(0.5) end   -- [Noel180] Halloween ne charge plus les joueurs : plus d'attente de 90 s]=],
+			},
+		} },
+	},
+	creates = {
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

@@ -1,0 +1,115 @@
+{
+ "id": "Noel180",
+ "title": "Noel180 — stock limité du Shockwave Hammer (3000), rebond qui ignore les parts CanCollide off, son d'atterrissage seulement après un rebond, Skip Tier / Reroll sans attente de 90 s",
+ "version": 1,
+ "marker": "[Noel180]",
+ "bundle": "v180",
+ "testroot": "/home/user/work/live180",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "HAMMER_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "cfg_01_stock"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "ShockwaveHammer_Server"
+   ],
+   "class": "Script",
+   "edits": [
+    "hs_01_vars",
+    "hs_02_load",
+    "hs_03_alloc",
+    "hs_04_give",
+    "hs_05_api",
+    "hs_06_leave",
+    "hs_07_reset",
+    "hs_08_ray",
+    "hs_09_floor",
+    "hs_10_cast"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ShockwaveHammer_Client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "hc_01_helper",
+    "hc_02_can",
+    "hc_03_launch",
+    "hc_04_steer",
+    "hc_05_inair",
+    "hc_06_hop",
+    "hc_07_land",
+    "hc_08_slam",
+    "hc_09_others",
+    "hc_10_reset",
+    "hc_11_landvar",
+    "hc_12_landarm",
+    "hc_13_landsound"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "HammerFX"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "fx_01_floor"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "ChristmasEvent_Server"
+   ],
+   "class": "Script",
+   "edits": [
+    "cs_01_helpers",
+    "cs_02_view",
+    "cs_03_buy",
+    "cs_04_skip",
+    "cs_05_loop",
+    "cs_99_wait"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ChristmasEvent_Client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "cc_01_pill",
+    "cc_02_buy",
+    "cc_03_ref1",
+    "cc_04_ref2",
+    "cc_05_ref3",
+    "cc_06_skip",
+    "cc_07_page"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "HalloweenEvent_Server"
+   ],
+   "class": "Script",
+   "edits": [
+    "hw_01_wait"
+   ]
+  }
+ ],
+ "creates": []
+}
