@@ -1,0 +1,106 @@
+{
+ "id": "Noel179",
+ "title": "Noel179 — aperçu du marteau dans le pass avec les vrais effets (scène 3D), médaillon + PBR, quête du marteau (couleurs, icône, bouton vert), anti-triche qui laisse rebondir mais attrape le vol",
+ "version": 1,
+ "marker": "[Noel179]",
+ "bundle": "v179",
+ "baseline": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ChristmasEvent_Client"
+   ],
+   "folder": "Noel178",
+   "edits": [
+    "ui_01_col",
+    "ui_02_pill",
+    "ui_03_getcoins",
+    "ui_04_skip",
+    "ui_05_qready",
+    "ui_06_qbuy",
+    "ui_07_ok",
+    "ui_08_tabs",
+    "ui_09_owned",
+    "ui_10_next",
+    "ui_11_hinfo",
+    "ui_12_cardview",
+    "ui_13_cardinfo",
+    "ui_14_hint",
+    "ui_15_page",
+    "ui_16_close",
+    "ui_17_step",
+    "ui_18_esc"
+   ]
+  }
+ ],
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ChristmasEvent_Client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "ui_01_page"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "anti fly",
+    "tp server"
+   ],
+   "class": "Script",
+   "edits": [
+    "ac_01_helper",
+    "ac_02_state",
+    "ac_03_up",
+    "ac_04_ascent",
+    "ac_05_speed"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "ShockwaveHammer_Server"
+   ],
+   "class": "Script",
+   "testsource": "Noel178/ShockwaveHammer_Server.new.lua",
+   "edits": [
+    "srv_01_air",
+    "srv_02_can",
+    "srv_03_mark"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "QUEST_SYSTEM_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "q_01_green",
+    "q_02_img",
+    "q_03_row"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "QuestSystem_Client",
+    "Board"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "b_01_runtime",
+    "b_02_theme",
+    "b_03_model"
+   ]
+  }
+ ],
+ "creates": [],
+ "hook": "noel179.hook.lua"
+}
