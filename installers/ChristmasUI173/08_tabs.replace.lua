@@ -1,0 +1,1 @@
+H.recolor(t.grad, t.edge, name == tab and COL.green or COL.dark) end   -- [ChristmasUI173] onglet ouvert vert

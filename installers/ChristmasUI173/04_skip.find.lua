@@ -1,0 +1,1 @@
+local skipB, _, skipSlot = H.button3D(skipBar, "", COL.gold,

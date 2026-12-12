@@ -1,0 +1,11 @@
+{
+ "id": "ChristmasCoin173",
+ "title": "ChristmasCoin173 — range la pièce de Noël 3D (Import 3D de ChristmasCoin.fbx) dans ReplicatedStorage ▸ ChristmasEventAssets",
+ "version": 1,
+ "marker": "[ChristmasCoin173]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v4",
+ "bundle": "v173",
+ "targets": [],
+ "creates": [],
+ "hook": "coin.hook.lua"
+}

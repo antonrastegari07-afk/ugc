@@ -1,0 +1,1 @@
+H.recolor(t.grad, t.edge, name == tab and COL.gold or COL.dark) end

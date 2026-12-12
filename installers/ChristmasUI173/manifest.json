@@ -1,0 +1,31 @@
+{
+ "id": "ChristmasUI173",
+ "title": "ChristmasUI173 — pass de Noël : boutons aux couleurs du pass Halloween, cadre des points droit avec fondu des deux côtés",
+ "version": 1,
+ "marker": "[ChristmasUI173]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v4",
+ "bundle": "v173",
+ "targets": [
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ChristmasEvent_Client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_col",
+    "02_pill",
+    "03_getcoins",
+    "04_skip",
+    "05_qready",
+    "06_qbuy",
+    "07_ok",
+    "08_tabs",
+    "09_owned",
+    "10_next"
+   ]
+  }
+ ],
+ "creates": []
+}
