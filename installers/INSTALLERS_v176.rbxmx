@@ -3323,7 +3323,8 @@ function H.prepare(reverse)
 	else
 		table.insert(lines, "⚠️ pas de ChristmasCoin dans Workspace : fais d'abord Import 3D de ChristmasCoin.fbx (sinon le pass garde la pièce de secours)")
 	end
-	return { installed = coin ~= nil, lines = lines }
+	-- une pièce déjà rangée par le joueur (ou par un ancien installeur) est gardée : elle ne compte pas comme « déjà installé »
+	return { installed = coin ~= nil and coin:GetAttribute("InstalledBy") == ID, lines = lines }
 end
 
 function H.apply()
