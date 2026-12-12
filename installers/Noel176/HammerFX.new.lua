@@ -210,17 +210,24 @@ function FX.Attach(tool, isLocal)
 		end
 	end
 
-	-- ⭐ étoiles qui scintillent sur le marteau doré
-	if gold and opt("GoldStars") then
-		local c = handle:FindFirstChild("HeadCenter")
-		if c then
-			h.stars = keep(new("ParticleEmitter", { Name = "FX_GoldStars", Texture = TEX("Star"), Rate = 5 * PSCALE,
-				Lifetime = NumberRange.new(0.5, 0.9), Speed = NumberRange.new(0), Size = nseq({ 0, 0 }, { 0.5, 0.45 }, { 1, 0 }),
-				Color = seq(P.Core, P.Gold), LightEmission = 1, LightInfluence = 0, Rotation = NumberRange.new(0, 360),
-				RotSpeed = NumberRange.new(-60, 60), Shape = Enum.ParticleEmitterShape.Box,
-				ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume, ZOffset = 0.5 }, c))
-			setp(h.stars, "Brightness", 2.5)
+	-- ⭐ [Noel176] éclats qui scintillent sur l'or de la masse (centre + 4 coins) : marteau doré = beaucoup, normal = un peu
+	h.glints = {}
+	local glintOn = gold and opt("GoldStars") or (not gold and opt("NormalGlints"))
+	if glintOn then
+		local rate = (gold and num(E, "GoldGlintRate", 3) or num(E, "NormalGlintRate", 1.2)) * PSCALE
+		for _, nm in ipairs({ "HeadCenter", "TrailA1", "TrailA2", "TrailB1", "TrailB2" }) do
+			local at = handle:FindFirstChild(nm)
+			if at and rate > 0 then
+				local g = keep(new("ParticleEmitter", { Name = "FX_GoldGlint", Texture = TEX("Star"), Rate = rate,
+					Lifetime = NumberRange.new(0.25, 0.5), Speed = NumberRange.new(0.6, 1.6), Drag = 6,
+					SpreadAngle = Vector2.new(180, 180), Size = nseq({ 0, 0 }, { 0.35, gold and 0.75 or 0.55 }, { 1, 0 }),
+					Color = seq(P.Core, P.Gold), LightEmission = 1, LightInfluence = 0, Rotation = NumberRange.new(0, 360),
+					RotSpeed = NumberRange.new(-120, 120), ZOffset = 0.6 }, at))
+				setp(g, "Brightness", gold and 3.5 or 2.5)
+				table.insert(h.glints, g)
+			end
 		end
+		h.stars = h.glints[1]
 	end
 
 	-- 🏅 pendule du médaillon (verlet à pas fixe : vraie gravité + inertie du marteau, comme la faux)

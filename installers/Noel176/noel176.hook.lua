@@ -631,6 +631,26 @@ function H.apply()
 	end
 	table.insert(out, "🔨 marteaux fabriqués : ServerStorage ▸ ShockwaveHammer ▸ Hammer_Normal / Hammer_Gold"
 		.. ((okN and okG) and " (avec le médaillon numéroté)" or " (⚠️ sans médaillon : ServerStorage ▸ JackScythe introuvable)"))
+	-- [Noel176] l'or ne brille (reflets) que si l'import a bien gardé les cartes métal + rugosité du fichier
+	for _, t in ipairs({ tN, tG }) do
+		local h = t:FindFirstChild("Handle")
+		local sa = h and h:FindFirstChildOfClass("SurfaceAppearance")
+		local okMap = false
+		if sa then
+			pcall(function()
+				local m = sa.MetalnessMap
+				okMap = (typeof(m) == "string" and m ~= "")
+			end)
+			pcall(function()
+				local c = sa.MetalnessMapContent
+				if c and c.SourceType ~= Enum.ContentSourceType.None then okMap = true end
+			end)
+		end
+		if not okMap then
+			table.insert(out, "⚠️ " .. t.Name .. " : pas de carte « métal » dans l'import (l'or ne fera pas de reflets). Mets dans Handle ▸ SurfaceAppearance "
+				.. "les images de assets/Noel176/textures (" .. (t == tG and "HammerGold" or "Hammer") .. "_Metal → MetalnessMap, _Rough → RoughnessMap)")
+		end
+	end
 	-- 🎄 modèle du palier t10 (le pass vérifie qu'il existe pour vendre le palier ; c'est HammerService qui donne le vrai)
 	local ce = SS:FindFirstChild("ChristmasEventTools")
 	if not ce then

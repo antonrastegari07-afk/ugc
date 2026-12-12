@@ -1119,6 +1119,9 @@ C.Effects = {
 	GroundSplash = true,          -- grosse éclaboussure au sol au rebond (onde + éclats + neige)
 	SnowFlakes = true,            -- un peu de neige dans l'éclaboussure (marteau normal)
 	GoldStars = true,             -- étoiles qui scintillent sur le marteau doré
+	NormalGlints = true,          -- [Noel176] éclats dorés qui scintillent aussi sur l'or du marteau normal
+	GoldGlintRate = 3,            -- [Noel176] éclats par seconde sur chaque point de la masse (doré, 5 points)
+	NormalGlintRate = 1.2,        -- [Noel176] pareil pour le marteau normal (moins, l'or n'y est qu'en bordures)
 	MedalSwing = true,            -- médaillon numéroté en vrai pendule (comme la faux)
 	MedalSwingSpeed = 0.8,
 	MedalFriction = 0.09,
@@ -1349,17 +1352,24 @@ function FX.Attach(tool, isLocal)
 		end
 	end
 
-	-- ⭐ étoiles qui scintillent sur le marteau doré
-	if gold and opt("GoldStars") then
-		local c = handle:FindFirstChild("HeadCenter")
-		if c then
-			h.stars = keep(new("ParticleEmitter", { Name = "FX_GoldStars", Texture = TEX("Star"), Rate = 5 * PSCALE,
-				Lifetime = NumberRange.new(0.5, 0.9), Speed = NumberRange.new(0), Size = nseq({ 0, 0 }, { 0.5, 0.45 }, { 1, 0 }),
-				Color = seq(P.Core, P.Gold), LightEmission = 1, LightInfluence = 0, Rotation = NumberRange.new(0, 360),
-				RotSpeed = NumberRange.new(-60, 60), Shape = Enum.ParticleEmitterShape.Box,
-				ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume, ZOffset = 0.5 }, c))
-			setp(h.stars, "Brightness", 2.5)
+	-- ⭐ [Noel176] éclats qui scintillent sur l'or de la masse (centre + 4 coins) : marteau doré = beaucoup, normal = un peu
+	h.glints = {}
+	local glintOn = gold and opt("GoldStars") or (not gold and opt("NormalGlints"))
+	if glintOn then
+		local rate = (gold and num(E, "GoldGlintRate", 3) or num(E, "NormalGlintRate", 1.2)) * PSCALE
+		for _, nm in ipairs({ "HeadCenter", "TrailA1", "TrailA2", "TrailB1", "TrailB2" }) do
+			local at = handle:FindFirstChild(nm)
+			if at and rate > 0 then
+				local g = keep(new("ParticleEmitter", { Name = "FX_GoldGlint", Texture = TEX("Star"), Rate = rate,
+					Lifetime = NumberRange.new(0.25, 0.5), Speed = NumberRange.new(0.6, 1.6), Drag = 6,
+					SpreadAngle = Vector2.new(180, 180), Size = nseq({ 0, 0 }, { 0.35, gold and 0.75 or 0.55 }, { 1, 0 }),
+					Color = seq(P.Core, P.Gold), LightEmission = 1, LightInfluence = 0, Rotation = NumberRange.new(0, 360),
+					RotSpeed = NumberRange.new(-120, 120), ZOffset = 0.6 }, at))
+				setp(g, "Brightness", gold and 3.5 or 2.5)
+				table.insert(h.glints, g)
+			end
 		end
+		h.stars = h.glints[1]
 	end
 
 	-- 🏅 pendule du médaillon (verlet à pas fixe : vraie gravité + inertie du marteau, comme la faux)
@@ -3892,6 +3902,26 @@ function H.apply()
 	end
 	table.insert(out, "🔨 marteaux fabriqués : ServerStorage ▸ ShockwaveHammer ▸ Hammer_Normal / Hammer_Gold"
 		.. ((okN and okG) and " (avec le médaillon numéroté)" or " (⚠️ sans médaillon : ServerStorage ▸ JackScythe introuvable)"))
+	-- [Noel176] l'or ne brille (reflets) que si l'import a bien gardé les cartes métal + rugosité du fichier
+	for _, t in ipairs({ tN, tG }) do
+		local h = t:FindFirstChild("Handle")
+		local sa = h and h:FindFirstChildOfClass("SurfaceAppearance")
+		local okMap = false
+		if sa then
+			pcall(function()
+				local m = sa.MetalnessMap
+				okMap = (typeof(m) == "string" and m ~= "")
+			end)
+			pcall(function()
+				local c = sa.MetalnessMapContent
+				if c and c.SourceType ~= Enum.ContentSourceType.None then okMap = true end
+			end)
+		end
+		if not okMap then
+			table.insert(out, "⚠️ " .. t.Name .. " : pas de carte « métal » dans l'import (l'or ne fera pas de reflets). Mets dans Handle ▸ SurfaceAppearance "
+				.. "les images de assets/Noel176/textures (" .. (t == tG and "HammerGold" or "Hammer") .. "_Metal → MetalnessMap, _Rough → RoughnessMap)")
+		end
+	end
 	-- 🎄 modèle du palier t10 (le pass vérifie qu'il existe pour vendre le palier ; c'est HammerService qui donne le vrai)
 	local ce = SS:FindFirstChild("ChristmasEventTools")
 	if not ce then

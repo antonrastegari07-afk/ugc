@@ -69,6 +69,15 @@ Sons du rebond dans l'ordre : `Swing` (pirouette), `Kick` (jambe lancée), `Flip
 
 Aperçus : `assets/Noel176/apercu_rebond_34.png` (vue 3/4) et `apercu_rebond_profil.png` (vue de profil).
 
+## L'or des marteaux (brillant, avec reflets)
+- `ShockwaveHammer.glb` a de nouvelles textures : or franc (plus de beige ni de crème), **métal à 100 %** et **très lisse** sur tout l'or
+  (marteau doré en entier, bordures dorées du marteau normal) : le ciel et les lumières se reflètent dedans.
+- **Éclats qui scintillent** sur la masse : beaucoup sur le doré, un peu sur le normal
+  (`HAMMER_CONFIG ▸ Effects` : `GoldStars`, `NormalGlints`, `GoldGlintRate`, `NormalGlintRate`).
+- Si la sortie de l'installeur dit « pas de carte métal », Studio n'a pas gardé les cartes du fichier : mets les images de
+  `assets/Noel176/textures/` dans `Handle ▸ SurfaceAppearance` (`_Metal` → MetalnessMap, `_Rough` → RoughnessMap, `_Color` → ColorMap).
+- Aperçu des textures : `assets/Noel176/apercu_or_textures.png` (doré à gauche, normal à droite).
+
 ## Après l'installation
 - **Animations du marteau** : `ReplicatedStorage ▸ NpcAnimations ▸ ShockwaveHammer` → clic droit sur chaque `Hammer_…` ▸ **Save to Roblox**,
   puis colle les 5 IDs dans `HAMMER_CONFIG ▸ Animations`. Sans IDs, elles marchent seulement dans Studio.
