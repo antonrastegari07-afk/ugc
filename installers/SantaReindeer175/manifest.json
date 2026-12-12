@@ -1,0 +1,37 @@
+{
+ "id": "SantaReindeer175",
+ "title": "SantaReindeer175 — rennes de la quête de Santa : ton modèle 3D, anim de repos, pattes au sol, contour noir, effets d'approche, nouvelle collecte (bonds de joie → envol)",
+ "version": 1,
+ "marker": "[SantaReindeer175]",
+ "testroot": "/tmp/claude-0/s/251321896268/scratchpad/v4",
+ "bundle": "v175",
+ "targets": [
+  {
+   "path": [
+    "ServerScriptService",
+    "SantaQuest",
+    "SantaQuest_Client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "01_ui",
+    "02_build",
+    "03_prompt",
+    "04_launch",
+    "05_refuse",
+    "06_step"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "ReplicatedStorage"
+   ],
+   "name": "ReindeerIdleAnim",
+   "class": "ModuleScript",
+   "file": "ReindeerIdleAnim.new.lua"
+  }
+ ],
+ "hook": "deer175.hook.lua"
+}
