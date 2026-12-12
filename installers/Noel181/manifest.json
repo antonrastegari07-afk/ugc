@@ -1,0 +1,110 @@
+{
+ "id": "Noel181",
+ "title": "Noel181 — rebond du marteau lancé en l'air : animation tout de suite, rebond à l'atterrissage sur un vrai sol, direction choisie au moment du rebond (option AirBounceMode pour garder l'ancien rebond en plein vol)",
+ "version": 1,
+ "marker": "[N181]",
+ "bundle": "v181",
+ "testroot": "/home/user/work/live180",
+ "baseline": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "HAMMER_CONFIG"
+   ],
+   "folder": "Noel180",
+   "edits": [
+    "cfg_01_stock"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "ShockwaveHammer_Server"
+   ],
+   "folder": "Noel180",
+   "edits": [
+    "hs_01_vars",
+    "hs_02_load",
+    "hs_03_alloc",
+    "hs_04_give",
+    "hs_05_api",
+    "hs_06_leave",
+    "hs_07_reset",
+    "hs_08_ray",
+    "hs_09_floor",
+    "hs_10_cast"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ShockwaveHammer_Client"
+   ],
+   "folder": "Noel180",
+   "edits": [
+    "hc_01_helper",
+    "hc_02_can",
+    "hc_03_launch",
+    "hc_04_steer",
+    "hc_05_inair",
+    "hc_06_hop",
+    "hc_07_land",
+    "hc_08_slam",
+    "hc_09_others",
+    "hc_10_reset",
+    "hc_11_landvar",
+    "hc_12_landarm",
+    "hc_13_landsound"
+   ]
+  }
+ ],
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "HAMMER_CONFIG"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "cfg_01_mode"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "ShockwaveHammer_Server"
+   ],
+   "class": "Script",
+   "edits": [
+    "hs_01_reach",
+    "hs_02_air",
+    "hs_03_sig",
+    "hs_04_fx"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "ShockwaveHammer_Client"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "hc_01_vars",
+    "hc_02_can",
+    "hc_03_unequip",
+    "hc_04_prev",
+    "hc_05_fire",
+    "hc_06_slam",
+    "hc_07_hop",
+    "hc_08_marker",
+    "hc_09_tail",
+    "hc_10_others",
+    "hc_11_delay",
+    "hc_12_dir"
+   ]
+  }
+ ],
+ "creates": []
+}
