@@ -1,0 +1,33 @@
+{
+ "id": "Lag187",
+ "title": "Lag187 — shop UGC : plus de 119 dégradés recréés toutes les 6 s ; fenêtres d'event pas construites quand l'event n'est pas pour le joueur",
+ "version": 1,
+ "marker": "[Lag187]",
+ "bundle": "v187",
+ "testroot": "/home/user/scratch/ex",
+ "baseline": [
+  {
+   "path": ["StarterGui", "UGCshop", "ShopFrame", " UGC SHOP GENERATOR"],
+   "folder": "ShopLag186",
+   "edits": ["ug_01_tweens", "ug_02_play"]
+  }
+ ],
+ "targets": [
+  {
+   "path": ["StarterGui", "UGCshop", "ShopFrame", " UGC SHOP GENERATOR"],
+   "class": "LocalScript",
+   "edits": ["ug_01_skip"]
+  },
+  {
+   "path": ["StarterPlayer", "StarterPlayerScripts", "HalloweenEvent_Client"],
+   "class": "LocalScript",
+   "edits": ["ev_01_halloween"]
+  },
+  {
+   "path": ["StarterPlayer", "StarterPlayerScripts", "ChristmasEvent_Client"],
+   "class": "LocalScript",
+   "edits": ["ev_02_christmas"]
+  }
+ ],
+ "creates": []
+}
