@@ -1,0 +1,21 @@
+{
+ "id": "ShopLag186",
+ "title": "ShopLag186 — shops fermés : plus de glows construits au chargement, dégradés en pause",
+ "version": 1,
+ "marker": "[ShopLag186]",
+ "bundle": "v186",
+ "testroot": "/home/user/scratch/ex",
+ "targets": [
+  {
+   "path": ["ReplicatedStorage", "GlowEngine"],
+   "class": "ModuleScript",
+   "edits": ["gl_01_state", "gl_02_build", "gl_03_image", "gl_04_watch", "gl_05_start", "gl_06_frame"]
+  },
+  {
+   "path": ["StarterGui", "UGCshop", "ShopFrame", " UGC SHOP GENERATOR"],
+   "class": "LocalScript",
+   "edits": ["ug_01_tweens", "ug_02_play"]
+  }
+ ],
+ "creates": []
+}
