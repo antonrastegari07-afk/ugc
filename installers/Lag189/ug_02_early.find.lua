@@ -1,0 +1,1 @@
+	ugcStockState[ugc.ButtonName] = true

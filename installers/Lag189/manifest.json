@@ -1,0 +1,52 @@
+{
+ "id": "Lag189",
+ "title": "Lag189 — shop UGC : cartes construites sur plusieurs images au lieu d'un bloc à l'arrivée",
+ "version": 1,
+ "marker": "[Lag189]",
+ "bundle": "v189",
+ "testroot": "/home/user/scratch/ex",
+ "baseline": [
+  {
+   "path": [
+    "StarterGui",
+    "UGCshop",
+    "ShopFrame",
+    " UGC SHOP GENERATOR"
+   ],
+   "folder": "ShopLag186",
+   "edits": [
+    "ug_01_tweens",
+    "ug_02_play"
+   ]
+  },
+  {
+   "path": [
+    "StarterGui",
+    "UGCshop",
+    "ShopFrame",
+    " UGC SHOP GENERATOR"
+   ],
+   "folder": "Lag187",
+   "edits": [
+    "ug_01_skip"
+   ]
+  }
+ ],
+ "targets": [
+  {
+   "path": [
+    "StarterGui",
+    "UGCshop",
+    "ShopFrame",
+    " UGC SHOP GENERATOR"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "ug_01_spread",
+    "ug_02_early",
+    "ug_03_apply"
+   ]
+  }
+ ],
+ "creates": []
+}
