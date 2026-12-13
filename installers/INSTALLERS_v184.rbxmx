@@ -1,0 +1,958 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v184</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">AntiLag184</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	AntiLag184 — anti-flood des remotes, relais d'armes nettoyés, RPG réparé, moins de lag en PvP  —  installeur v184
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v184.AntiLag184)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v184.AntiLag184)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v184.AntiLag184)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "AntiLag184", title = "AntiLag184 — anti-flood des remotes, relais d'armes nettoyés, RPG réparé, moins de lag en PvP",
+	version = 1, marker = "[AntiLag184]",
+	targets = {
+		{ path = { "ServerScriptService", "player joined 1v1 " }, class = "Script", edits = {
+			{ -- pj_01_off
+				find = [=[
+joinEvent.OnServerEvent:Connect(function(player)
+	-- Envoie à tous les autres joueurs sauf celui qui a cliqué
+	for _, otherPlayer in ipairs(Players:GetPlayers()) do
+		if otherPlayer ~= player then
+			zoneNotifEvent:FireClient(otherPlayer, player, true)
+		end
+	end
+end)]=],
+				replace = [=[
+-- [AntiLag184] 🛡️ FAILLE FERMÉE : n'importe qui pouvait envoyer « PlayerJoined » en boucle → chaque envoi
+--   créait une notification (cadre + photo + textes + animations) chez TOUS les autres joueurs, sans limite.
+--   Un tricheur pouvait ainsi faire laguer / déconnecter tout le serveur. Plus aucun client ne s'en sert
+--   (la notif « joined » vient du serveur, script « zone 1v1 ») : on écoute toujours, mais on ignore.
+--   Aucune sanction (un vieux client qui l'envoie encore ne risque rien).
+joinEvent.OnServerEvent:Connect(function() end)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "1v1 notif player joined and left" }, class = "LocalScript", edits = {
+			{ -- nc_01_dedupe
+				find = [=[
+zoneNotifEvent.OnClientEvent:Connect(function(player, isJoined)
+	if not (player and player.UserId) then return end]=],
+				replace = [=[
+-- [AntiLag184] 🧯 filet : la même notif (même joueur, même sens) n'est pas reconstruite plus d'une fois
+--   toutes les 2 s, même si elle arrive en rafale.
+local alLastNotif = {}
+zoneNotifEvent.OnClientEvent:Connect(function(player, isJoined)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then return end
+	local alKey = tostring(player.UserId) .. (isJoined and "j" or "l")
+	local alNow = os.clock()
+	if alLastNotif[alKey] and alNow - alLastNotif[alKey] < 2 then return end
+	alLastNotif[alKey] = alNow]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponServer" }, class = "ModuleScript", edits = {
+			{ -- ws_01_tag
+				find = [=[
+	local function tagHumanoid(hum, player)
+		while hum:FindFirstChild("creator") do hum.creator:Destroy() end
+		local tag = Instance.new("ObjectValue"); tag.Name="creator"; tag.Value=player; tag.Parent=hum
+		Debris:AddItem(tag, 3)
+		local icon = Instance.new("StringValue"); icon.Name="icon"; icon.Value=IconURL; icon.Parent=tag
+	end]=],
+				replace = [=[
+	-- [AntiLag184] ⚡ LAG PVP : avant, CHAQUE balle qui touche détruisait puis recréait le tag « creator »
+	--   (+ son « icon ») → 3 objets envoyés à tous les joueurs par balle. Maintenant, si le même tireur
+	--   retouche la même cible, on garde le tag et on prolonge juste sa durée (3 s après la dernière touche,
+	--   comme avant). Les scripts de kill (quêtes, events, combat) lisent toujours le même tag.
+	local alTagUntil = setmetatable({}, { __mode = "k" })
+	local function tagHumanoid(hum, player)
+		local cur = hum:FindFirstChild("creator")
+		if cur and alTagUntil[cur] and cur.Value == player then
+			alTagUntil[cur] = os.clock() + 3
+			return
+		end
+		while hum:FindFirstChild("creator") do hum.creator:Destroy() end
+		local tag = Instance.new("ObjectValue"); tag.Name="creator"; tag.Value=player
+		local icon = Instance.new("StringValue"); icon.Name="icon"; icon.Value=IconURL; icon.Parent=tag
+		tag.Parent=hum
+		alTagUntil[tag] = os.clock() + 3
+		local function expire()
+			if tag.Parent == nil then return end
+			local left = (alTagUntil[tag] or 0) - os.clock()
+			if left > 0.05 then task.delay(left, expire) else tag:Destroy() end
+		end
+		task.delay(3, expire)
+	end]=],
+			},
+			{ -- ws_02_helpers
+				find = [=[
+	Receiver.OnServerEvent:Connect(function(player, action, ...)]=],
+				replace = [=[
+	-- [AntiLag184] 🛡️ RELAIS PROPRES : ce que le client envoie pour les AUTRES joueurs (style de tracer,
+	--   roquette) est recopié champ par champ, avec le bon type et des valeurs bornées. Avant, une table
+	--   géante ou piégée envoyée par un tricheur était renvoyée telle quelle à tout le serveur (réseau
+	--   saturé → tout le monde lag ou se fait déconnecter). Un joueur normal ne voit aucune différence.
+	local AL_STYLE_NUM = { Transparency = { 0, 1 }, TailTransparency = { 0, 1 }, LightBrightness = { 0, 50 },
+		LightRange = { 0, 100 }, Life = { 0, 10 }, TrailLength = { 0, 2000 }, Speed = { 0, 100000 },
+		Width = { 0, 20 }, MaxTravelTime = { 0, 10 }, FarWidthBoost = { 0, 50 }, TailWidth = { 0, 20 } }
+	local AL_STYLE_COL = { "Color", "LightColor", "CoreColor" }
+	local AL_STYLE_BOOL = { "AdaptiveSpeed", "SingleBullet" }
+	local AL_RK_NUM = { Speed = { 1, 2000 }, Gravity = { -500, 500 }, MaxLife = { 0, 15 }, Range = { 0, 5000 },
+		ArmTime = { 0, 2 }, BSize = { 0, 20 }, BLB = { 0, 50 }, BLR = { 0, 100 }, ESize = { 0, 80 },
+		EShake = { 0, 5 }, ERadius = { 0, 100 } }
+	local AL_RK_COL = { "BC1", "BC2", "BLC", "EColor" }
+	local AL_RK_STR = { "MissileModelName", "MissileName", "BoosterName", "ESound" }
+	local function alNum(v, lo, hi)
+		if type(v) ~= "number" or v ~= v then return nil end
+		return math.clamp(v, lo, hi)
+	end
+	local function alStyle(s)
+		if type(s) ~= "table" then return nil end
+		local out = {}
+		for k, r in pairs(AL_STYLE_NUM) do
+			local v = alNum(s[k], r[1], r[2])
+			if v then out[k] = v end
+		end
+		for _, k in ipairs(AL_STYLE_COL) do
+			if typeof(s[k]) == "Color3" then out[k] = s[k] end
+		end
+		for _, k in ipairs(AL_STYLE_BOOL) do
+			if type(s[k]) == "boolean" then out[k] = s[k] end
+		end
+		if type(s.Style) == "string" and #s.Style <= 16 then out.Style = s.Style end
+		local sz = s.Size
+		if typeof(sz) == "Vector3" then
+			local x, y, z = alNum(sz.X, 0, 20), alNum(sz.Y, 0, 20), alNum(sz.Z, 0, 50)
+			if x and y and z then out.Size = Vector3.new(x, y, z) end
+		elseif type(sz) == "number" then
+			out.Size = alNum(sz, 0, 20)
+		end
+		return out
+	end
+	local function alRocket(d)
+		if type(d) ~= "table" then return nil end
+		local out = {}
+		for k, r in pairs(AL_RK_NUM) do
+			local v = alNum(d[k], r[1], r[2])
+			if v then out[k] = v end
+		end
+		for _, k in ipairs(AL_RK_COL) do
+			if typeof(d[k]) == "Color3" then out[k] = d[k] end
+		end
+		for _, k in ipairs(AL_RK_STR) do
+			if type(d[k]) == "string" and #d[k] <= 64 then out[k] = d[k] end
+		end
+		local o = d.Orient
+		if typeof(o) == "CFrame" and o.Position.Magnitude < 1000 and o.LookVector.Magnitude > 0.5 then
+			out.Orient = o
+		end
+		if not (out.MissileModelName and out.MissileName) then return nil end
+		return out
+	end
+	-- le point de départ (canon) doit être près du tireur (sinon : effet ignoré, aucune sanction)
+	local function alNearShooter(ch, pos, maxD)
+		local root = ch and ch:FindFirstChild("HumanoidRootPart")
+		if not (root and root:IsA("BasePart")) then return false end
+		return (root.Position - pos).Magnitude <= maxD
+	end
+	local function alSetAttr(inst, k, v)
+		if inst:GetAttribute(k) ~= v then inst:SetAttribute(k, v) end
+	end
+	-- 🚀 roquettes tirées récemment par CETTE arme (pour les dégâts d'explosion, voir « Damage »)
+	local alShots = {}
+
+	Receiver.OnServerEvent:Connect(function(player, action, ...)]=],
+			},
+			{ -- ws_03_sound
+				find = [=[
+			local s = Handle:FindFirstChild(data[1]); if s then s:Play() end]=],
+				replace = [=[
+			if type(data[1]) ~= "string" then return end   -- [AntiLag184] nom de son seulement
+			local s = Handle:FindFirstChild(data[1]); if s and s:IsA("Sound") then s:Play() end]=],
+			},
+			{ -- ws_04_tracer
+				find = [=[
+			local start, ends = data[1], data[2]
+			if typeof(start) ~= "Vector3" or type(ends) ~= "table" or #ends > 12 then return end
+			-- style : le client ne l'envoie que quand il change → le serveur le garde
+			local st = tracerStyleOf[player]
+			if type(data[3]) == "table" then
+				st = { s = data[3], v = ((st and st.v) or 0) + 1 }
+				tracerStyleOf[player] = st
+			end]=],
+				replace = [=[
+			local start, rawEnds = data[1], data[2]
+			if typeof(start) ~= "Vector3" or type(rawEnds) ~= "table" then return end
+			-- style : le client ne l'envoie que quand il change → le serveur le garde
+			local st = tracerStyleOf[player]
+			if type(data[3]) == "table" then
+				st = { s = alStyle(data[3]), v = ((st and st.v) or 0) + 1 }   -- [AntiLag184] style nettoyé
+				tracerStyleOf[player] = st
+			end
+			-- [AntiLag184] 12 points d'arrivée max, que des positions, à portée de l'arme ; départ près du tireur
+			if not alNearShooter(char, start, 80) then return end
+			local ends = {}
+			for i = 1, 12 do
+				local e = rawEnds[i]
+				if typeof(e) ~= "Vector3" then break end
+				local d = (e - start).Magnitude
+				if not (d <= cfg.Range + 500) then break end
+				ends[i] = e
+			end
+			if #ends == 0 then return end]=],
+			},
+			{ -- ws_05_rocket
+				find = [=[
+			if not budgetOk(player.UserId, "rkt", 4) then return end
+			if data[1] and data[2] and data[3] then
+				WeaponFX:FireAllClients("Rocket", player, data[1], data[2], data[3])
+			end]=],
+				replace = [=[
+			if not budgetOk(player.UserId, "rkt", 4) then return end
+			-- [AntiLag184] 🛡️ la roquette relayée à tous : vrais types, valeurs bornées, départ près du tireur
+			local startCF, dir, rk = data[1], data[2], alRocket(data[3])
+			if typeof(startCF) ~= "CFrame" or typeof(dir) ~= "Vector3" or not rk then return end
+			local dm = dir.Magnitude
+			if not (dm > 0.1 and dm < 10) then return end
+			dir = dir.Unit
+			if not alNearShooter(char, startCF.Position, 60) then return end
+			table.insert(alShots, { t = os.clock(), p = startCF.Position, d = dir, n = 0,
+				r = math.clamp(rk.ERadius or 30, 10, 100) + 60 })
+			if #alShots > 8 then table.remove(alShots, 1) end
+			WeaponFX:FireAllClients("Rocket", player, startCF, dir, rk)]=],
+			},
+			{ -- ws_06_kb
+				find = [=[
+			if hrp and hrp:IsA("BasePart") and typeof(impulse) == "Vector3" then]=],
+				replace = [==[
+			if typeof(hrp) == "Instance" and hrp:IsA("BasePart") and typeof(impulse) == "Vector3" then   -- [AntiLag184]]==],
+			},
+			{ -- ws_07_dmgtype
+				find = [=[
+			if not (hum and hum:IsA("Humanoid") and type(dmg) == "number" and attacker and attacker:IsA("Player")) then return end]=],
+				replace = [=[
+			if not (typeof(hum) == "Instance" and hum:IsA("Humanoid") and type(dmg) == "number" and attacker and attacker:IsA("Player")) then return end   -- [AntiLag184] typeof]=],
+			},
+			{ -- ws_08_rocketdmg
+				find = [=[
+			if aRoot and tRoot and (aRoot.Position - tRoot.Position).Magnitude > cfg.Range + 50 then return end]=],
+				replace = [=[
+			if aRoot and tRoot and (aRoot.Position - tRoot.Position).Magnitude > cfg.Range + 50 then return end
+			-- [AntiLag184] 🚀 ARME À EXPLOSION (RPG) : un dégât doit venir d'une roquette VRAIMENT tirée par
+			--   cette arme (≤ 12 s) et la cible doit être près de sa trajectoire (rayon d'explosion + 60 studs
+			--   de marge pour le lag). Avant, un tricheur pouvait envoyer des dégâts de RPG à tout le serveur
+			--   sans tirer. Un vrai tir n'est jamais bloqué (la roquette touche forcément sur sa ligne).
+			if isExplosive then
+				local tp = tRoot and tRoot.Position
+				if not tp and hum.Parent and hum.Parent:IsA("Model") then tp = hum.Parent:GetPivot().Position end
+				if not tp then return end
+				local nowR, okShot = os.clock(), false
+				for _, s in ipairs(alShots) do
+					if nowR - s.t <= 12 and s.n < 20 and segDist(tp, s.p, s.p + s.d * (cfg.Range + 100)) <= s.r then
+						s.n += 1
+						okShot = true
+						break
+					end
+				end
+				if not okShot then return end
+			end]=],
+			},
+			{ -- ws_09_attrs
+				find = [=[
+			hum:SetAttribute("CombatLastHitBy", attacker.UserId)
+			hum:SetAttribute("CombatLastWeapon", weaponName)
+			hum:SetAttribute("CombatLastTool", tool.Name)
+			hum:SetAttribute("CombatLastHead", isHead)
+			hum:SetAttribute("CombatLastDist", (aRoot and tRoot) and (aRoot.Position - tRoot.Position).Magnitude or 0)
+			hum:SetAttribute("CombatLastAt", os.clock())]=],
+				replace = [=[
+			-- [AntiLag184] ⚡ LAG PVP : ces 6 attributs partaient chez TOUS les joueurs à CHAQUE balle. Ils ne
+			--   servent qu'au serveur, à la mort. On n'envoie plus que ce qui change (distance arrondie au stud,
+			--   heure rafraîchie au plus toutes les 0,25 s). Écran de mort / killfeed : mêmes infos.
+			alSetAttr(hum, "CombatLastHitBy", attacker.UserId)
+			alSetAttr(hum, "CombatLastWeapon", weaponName)
+			alSetAttr(hum, "CombatLastTool", tool.Name)
+			alSetAttr(hum, "CombatLastHead", isHead)
+			alSetAttr(hum, "CombatLastDist", (aRoot and tRoot) and math.floor((aRoot.Position - tRoot.Position).Magnitude + 0.5) or 0)
+			local alAt = hum:GetAttribute("CombatLastAt")
+			if type(alAt) ~= "number" or os.clock() - alAt >= 0.25 then hum:SetAttribute("CombatLastAt", os.clock()) end]=],
+			},
+			{ -- ws_10_incoming
+				find = [=[
+				local style = (type(data[4]) == "table") and data[4] or nil]=],
+				replace = [=[
+				local style = alStyle(data[4])   -- [AntiLag184] style nettoyé (nil si absent)]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "RocketFX" }, class = "ModuleScript", edits = {
+			{ -- rk_01_filter
+				find = [=[
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = opts.ignore or {}]=],
+				replace = [=[
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	-- [AntiLag184] 🚀 FIX RPG : la roquette explosait sur des pièces INVISIBLES ou non solides des maps
+	--   (lasers, zones, boîtes de texte 3D…) → explosion à côté de la cible = pas de dégâts, pas de chiffre.
+	--   Maintenant elle les TRAVERSE (comme les balles). Une partie d'un perso (joueur ou bot) n'est JAMAIS
+	--   traversée, même transparente. Liste propre (sans trou) pour que tout soit bien ignoré.
+	local alIgnore = {}
+	for _, v in pairs(opts.ignore or {}) do
+		if typeof(v) == "Instance" then alIgnore[#alIgnore + 1] = v end
+	end
+	params.FilterDescendantsInstances = alIgnore
+	local function alPassThrough(inst)
+		if not inst or not inst:IsA("BasePart") or inst:IsA("Terrain") then return false end
+		local m = inst:FindFirstAncestorWhichIsA("Model")
+		while m do
+			if m:FindFirstChildOfClass("Humanoid") then return false end
+			m = m:FindFirstAncestorWhichIsA("Model")
+		end
+		return inst.CanCollide == false or inst.Transparency >= 1
+			or inst.Name == "Effect" or inst.Name == "Rocket" or inst.Name == "Bullet"
+	end]=],
+			},
+			{ -- rk_02_cast
+				find = [=[
+		local res = workspace:Raycast(pos, step, params)
+		if res and elapsed >= (opts.armTime or 0.04) then]=],
+				replace = [=[
+		local res = workspace:Raycast(pos, step, params)
+		local alSkips = 0   -- [AntiLag184] pièce invisible / non solide → ignorée, on relance le même pas
+		while res and alSkips < 8 and alPassThrough(res.Instance) do
+			alSkips += 1
+			alIgnore[#alIgnore + 1] = res.Instance
+			params.FilterDescendantsInstances = alIgnore
+			res = workspace:Raycast(pos, step, params)
+		end
+		if res and elapsed >= (opts.armTime or 0.04) then]=],
+			},
+		} },
+		{ path = { "ReplicatedStorage", "WeaponSystem", "WeaponController" }, class = "ModuleScript", edits = {
+			{ -- wc_01_debug
+				find = [=[
+		local DEBUG = true   -- ⬅ mets false une fois que ça marche]=],
+				replace = [=[
+		local DEBUG = false   -- [AntiLag184] plus de messages console à chaque explosion (lag sur mobile)]=],
+			},
+		} },
+		{ path = { "ServerStorage", "RPG", "new server" }, class = "Script", edits = {
+			{ -- rpg_01_dmg
+				find = [=[
+	MaxDamage    = 150,   -- = Damage client (= Rocket.Explosion.MaxDamage)]=],
+				replace = [=[
+	MaxDamage    = 200,   -- = Rocket.Explosion.MaxDamage   [AntiLag184] était 150 : le chiffre affichait 200 mais le serveur coupait à 150 (cible à 195 PV en arène survivait)]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "missile script server" }, class = "Script", edits = {
+			{ -- ms_01_zone
+				find = [=[
+	-- Obtenir les parties dans la région (plus efficace)
+	local partsInRegion = workspace:FindPartsInRegion3(region, nil, math.huge)
+
+	-- Créer un set des joueurs détectés dans la zone
+	local joueursDetectes = {}
+
+	for _, part in pairs(partsInRegion) do
+		if part.Name == "HumanoidRootPart" and part.Parent then
+			local joueur = game.Players:GetPlayerFromCharacter(part.Parent)
+			if joueur then
+				joueursDetectes[joueur] = true
+
+				-- Si le joueur vient d'entrer
+				if not joueursActifs[joueur] then
+					joueursActifs[joueur] = true
+					missileEvent:FireClient(joueur, "EntrerZone", {
+						zonePosition = zoneSpawn.Position,
+						zoneSize = zoneSpawn.Size
+					})
+				end
+			end
+		end
+	end]=],
+				replace = [=[
+	-- [AntiLag184] ⚡ avant : TOUTES les pièces de la zone étaient listées chaque seconde (sans limite).
+	--   Maintenant : on regarde seulement la position de chaque joueur (≈ 15 calculs). Même zone, même résultat.
+	local joueursDetectes = {}
+
+	for _, joueur in ipairs(game.Players:GetPlayers()) do
+		local ch = joueur.Character
+		local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+		if hrp and hrp:IsA("BasePart") and estDansZone(hrp.Position) then
+			joueursDetectes[joueur] = true
+
+			-- Si le joueur vient d'entrer
+			if not joueursActifs[joueur] then
+				joueursActifs[joueur] = true
+				missileEvent:FireClient(joueur, "EntrerZone", {
+					zonePosition = zoneSpawn.Position,
+					zoneSize = zoneSpawn.Size
+				})
+			end
+		end
+	end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "MapVoteBadges" }, class = "Script", edits = {
+			{ -- mv_01_batch
+				find = [=[
+	place(plr.UserId, key)
+	remote:FireAllClients(snapshot())
+end)
+
+-- un joueur qui arrive (ou rouvre le vote) demande l'état actuel
+remote.OnServerEvent:Connect(function(plr, what)
+	if what == "sync" then remote:FireClient(plr, snapshot()) end
+end)]=],
+				replace = [=[
+	place(plr.UserId, key)
+	-- [AntiLag184] ⚡ les votes de 0,25 s sont envoyés ENSEMBLE (avant : 1 envoi à tous par clic, jusqu'à
+	--   ~8 clics/s par joueur × 15 joueurs). Les photos apparaissent au même endroit, ¼ s plus tard au pire.
+	if not alFlushQueued then
+		alFlushQueued = true
+		task.delay(0.25, function()
+			alFlushQueued = false
+			remote:FireAllClients(snapshot())
+		end)
+	end
+end)
+
+-- un joueur qui arrive (ou rouvre le vote) demande l'état actuel
+local alLastSync = setmetatable({}, { __mode = "k" })   -- [AntiLag184] 2 demandes / s max par joueur
+remote.OnServerEvent:Connect(function(plr, what)
+	if what ~= "sync" then return end
+	local now = os.clock()
+	if alLastSync[plr] and now - alLastSync[plr] < 0.5 then return end
+	alLastSync[plr] = now
+	remote:FireClient(plr, snapshot())
+end)]=],
+			},
+			{ -- mv_02_var
+				find = [=[
+castEvent.OnServerEvent:Connect(function(plr, key)]=],
+				replace = [=[
+local alFlushQueued = false   -- [AntiLag184] un envoi groupé est déjà prévu
+castEvent.OnServerEvent:Connect(function(plr, key)]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "PointsBillboardClient" }, class = "LocalScript", edits = {
+			{ -- pb_01_skip
+				find = [=[
+local function updatePoints(player, r)
+	if not (r.text and r.text.Parent) then return end]=],
+				replace = [=[
+local function updatePoints(player, r)
+	if not (r.text and r.text.Parent) then return end
+	-- [AntiLag184] ⚡ billboard caché (adversaires en arène) : on ne recalcule pas le texte chaque seconde,
+	--   il est remis à jour d'un coup quand il réapparaît.
+	if r.gui and not r.gui.Enabled and player ~= Players.LocalPlayer then
+		r.alDirty = true
+		return
+	end]=],
+			},
+			{ -- pb_02_wake
+				find = [=[
+	r.gui, r.text, r.coin, r.boost, r.crown = billboard, textPoints, coinLabel, textBoost, crownLabel]=],
+				replace = [=[
+	r.gui, r.text, r.coin, r.boost, r.crown = billboard, textPoints, coinLabel, textBoost, crownLabel
+	-- [AntiLag184] réaffiché → texte à jour tout de suite
+	billboard:GetPropertyChangedSignal("Enabled"):Connect(function()
+		if billboard.Enabled and r.alDirty and r.gui == billboard then
+			r.alDirty = false
+			updatePoints(player, r)
+		end
+	end)]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "ServerScriptService" }, name = "RemoteGuard184", class = "Script",
+			source = [=[
+--════════════════════════════════════════════════════════════════════════════
+-- 🛡️ REMOTE GUARD   [AntiLag184]   (Script, ServerScriptService)
+--   Filet de sécurité contre le FLOOD réseau : un tricheur qui envoie des milliers
+--   de messages par seconde sur n'importe quel RemoteEvent (pour faire laguer ou
+--   déconnecter tout le serveur) est retiré du serveur.
+--
+--   ⚖️ ZÉRO FAUX POSITIF : un vrai joueur, même en minigun avec tout le reste, envoie
+--      au plus ~150 messages par seconde. Ici il faut :
+--        • plus de 600 messages / s pendant 5 secondes D'AFFILÉE, ou
+--        • plus de 6000 messages en UNE seconde.
+--      Un gros lag réseau qui renvoie d'un coup les messages en retard ne déclenche rien
+--      (une seule seconde chargée, jamais 5 de suite).
+--   Rien n'est bloqué ni modifié pour les joueurs normaux. Pas de ban, pas de sauvegarde :
+--   un simple « kick » (il peut revenir). Chaque cas est écrit dans la console serveur.
+--   Aucune boucle : tout se fait quand un message arrive.
+--   Couper : mets ENABLED = false.
+--════════════════════════════════════════════════════════════════════════════
+local ENABLED = true
+local LIMIT_PER_SEC = 600
+local STRIKES_TO_KICK = 5
+local HARD_LIMIT = 6000
+
+if not ENABLED then return end
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local win = setmetatable({}, { __mode = "k" })      -- [player] = { t = début de la seconde, n = messages, s = secondes chargées d'affilée }
+local kicked = setmetatable({}, { __mode = "k" })
+local hooked = setmetatable({}, { __mode = "k" })   -- remotes déjà surveillés
+
+local function onEvent(player)
+	if typeof(player) ~= "Instance" or kicked[player] then return end
+	local now = os.clock()
+	local w = win[player]
+	if not w then
+		w = { t = now, n = 0, s = 0 }
+		win[player] = w
+	end
+	if now - w.t >= 1 then
+		-- seconde terminée : chargée ? (et collée à la précédente)
+		if now - w.t < 2 and w.n > LIMIT_PER_SEC then w.s += 1 else w.s = 0 end
+		w.t, w.n = now, 0
+	end
+	w.n += 1
+	if w.n > HARD_LIMIT or w.s >= STRIKES_TO_KICK then
+		kicked[player] = true
+		warn(("[RemoteGuard184] %s (%d) retiré : flood réseau (%d messages cette seconde, %d secondes chargées d'affilée)")
+			:format(player.Name, player.UserId, w.n, w.s))
+		pcall(function() player:Kick("Disconnected: too many network requests.") end)
+	end
+end
+
+local function hook(inst)
+	if hooked[inst] then return end
+	local cn = inst.ClassName
+	if cn ~= "RemoteEvent" and cn ~= "UnreliableRemoteEvent" then return end
+	hooked[inst] = true
+	inst.OnServerEvent:Connect(onEvent)
+end
+
+for _, root in ipairs({ ReplicatedStorage, workspace, Players }) do
+	for _, d in ipairs(root:GetDescendants()) do hook(d) end   -- une seule fois au démarrage
+	root.DescendantAdded:Connect(hook)                         -- outils, armes, remotes créés plus tard
+end
+
+Players.PlayerRemoving:Connect(function(p)
+	win[p] = nil
+	kicked[p] = nil
+end)]=] },
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "JoinLagProbe184", class = "LocalScript",
+			source = [=[
+--════════════════════════════════════════════════════════════════════════════
+-- 🔬 JOIN LAG PROBE   [AntiLag184]   (LocalScript, StarterPlayerScripts)
+--   Sert UNIQUEMENT aux admins : pour tous les autres joueurs le script s'arrête
+--   à la 1re ligne (zéro coût).
+--   Mesure les 60 premières secondes après ton arrivée dans le jeu, seconde par
+--   seconde, et l'écrit dans la console (F9, ou /console dans le chat sur téléphone) :
+--     • la pire image (ms) = la durée du plus gros freeze de cette seconde
+--     • le nombre d'objets de la map reçus (streaming)
+--     • le nombre d'éléments d'interface créés
+--     • le « reçu » réseau (Ko/s) et la mémoire
+--   Envoie-moi le résultat : on saura QUOI fait laguer à l'arrivée (map, interface, réseau).
+--   Ne modifie rien dans le jeu, ne parle pas au serveur.
+--════════════════════════════════════════════════════════════════════════════
+local Players = game:GetService("Players")
+local ADMIN = {
+	[3203521470] = true, [11017023724] = true, [8456613930] = true,
+	[8142402169] = true, [10420404767] = true,
+}
+local me = Players.LocalPlayer
+if not me or not ADMIN[me.UserId] then return end
+
+local RunService = game:GetService("RunService")
+local Stats = game:GetService("Stats")
+
+local DURATION = 60
+local t0 = os.clock()
+local rows = {}
+local cur = { worst = 0, frames = 0, ws = 0, gui = 0 }
+local total = { ws = 0, gui = 0 }
+
+local function mem()
+	local ok, v = pcall(function() return Stats:GetTotalMemoryUsageMb() end)
+	return ok and v or 0
+end
+local function recv()
+	local ok, v = pcall(function() return Stats.DataReceiveKbps end)
+	return ok and v or 0
+end
+
+local conns = {}
+table.insert(conns, workspace.DescendantAdded:Connect(function() cur.ws += 1 end))
+local pg = me:WaitForChild("PlayerGui", 10)
+if pg then table.insert(conns, pg.DescendantAdded:Connect(function() cur.gui += 1 end)) end
+
+local lastSec = 0
+table.insert(conns, RunService.Heartbeat:Connect(function(dt)
+	cur.frames += 1
+	if dt > cur.worst then cur.worst = dt end
+	local el = os.clock() - t0
+	local sec = math.floor(el)
+	if sec > lastSec then
+		lastSec = sec
+		total.ws += cur.ws
+		total.gui += cur.gui
+		table.insert(rows, string.format("%3ds | pire image %5.0f ms | %4d img/s | +%5d objets map | +%4d interface | reçu %5.0f Ko/s | mémoire %5.0f Mo",
+			sec, cur.worst * 1000, cur.frames, cur.ws, cur.gui, recv(), mem()))
+		cur = { worst = 0, frames = 0, ws = 0, gui = 0 }
+	end
+	if el >= DURATION then
+		for _, c in ipairs(conns) do c:Disconnect() end
+		print("════════ [JoinLagProbe184] 60 premières secondes après l'arrivée ════════")
+		for _, r in ipairs(rows) do print(r) end
+		print(string.format("Total : %d objets de map reçus, %d éléments d'interface créés", total.ws, total.gui))
+		print("═══════════════════════════════════════════════════════════════════════")
+	end
+end))]=] },
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>

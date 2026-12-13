@@ -1,0 +1,6 @@
+			hum:SetAttribute("CombatLastHitBy", attacker.UserId)
+			hum:SetAttribute("CombatLastWeapon", weaponName)
+			hum:SetAttribute("CombatLastTool", tool.Name)
+			hum:SetAttribute("CombatLastHead", isHead)
+			hum:SetAttribute("CombatLastDist", (aRoot and tRoot) and (aRoot.Position - tRoot.Position).Magnitude or 0)
+			hum:SetAttribute("CombatLastAt", os.clock())

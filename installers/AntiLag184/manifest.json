@@ -1,0 +1,137 @@
+{
+ "id": "AntiLag184",
+ "title": "AntiLag184 — anti-flood des remotes, relais d'armes nettoyés, RPG réparé, moins de lag en PvP",
+ "version": 1,
+ "marker": "[AntiLag184]",
+ "bundle": "v184",
+ "testroot": "/home/user/scratch/ex",
+ "targets": [
+  {
+   "path": [
+    "ServerScriptService",
+    "player joined 1v1 "
+   ],
+   "class": "Script",
+   "edits": [
+    "pj_01_off"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "1v1 notif player joined and left"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "nc_01_dedupe"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponServer"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "ws_01_tag",
+    "ws_02_helpers",
+    "ws_03_sound",
+    "ws_04_tracer",
+    "ws_05_rocket",
+    "ws_06_kb",
+    "ws_07_dmgtype",
+    "ws_08_rocketdmg",
+    "ws_09_attrs",
+    "ws_10_incoming"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "RocketFX"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "rk_01_filter",
+    "rk_02_cast"
+   ]
+  },
+  {
+   "path": [
+    "ReplicatedStorage",
+    "WeaponSystem",
+    "WeaponController"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "wc_01_debug"
+   ]
+  },
+  {
+   "path": [
+    "ServerStorage",
+    "RPG",
+    "new server"
+   ],
+   "class": "Script",
+   "edits": [
+    "rpg_01_dmg"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "missile script server"
+   ],
+   "class": "Script",
+   "edits": [
+    "ms_01_zone"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "MapVoteBadges"
+   ],
+   "class": "Script",
+   "edits": [
+    "mv_01_batch",
+    "mv_02_var"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "PointsBillboardClient"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "pb_01_skip",
+    "pb_02_wake"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "ServerScriptService"
+   ],
+   "name": "RemoteGuard184",
+   "class": "Script",
+   "file": "RemoteGuard184.server.lua"
+  },
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "JoinLagProbe184",
+   "class": "LocalScript",
+   "file": "JoinLagProbe184.client.lua"
+  }
+ ]
+}
