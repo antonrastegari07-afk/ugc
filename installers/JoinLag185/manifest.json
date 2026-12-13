@@ -1,0 +1,58 @@
+{
+ "id": "JoinLag185",
+ "title": "JoinLag185 — arrivée moins laggy (leaderboards construits petit à petit) + board live UGC réparé",
+ "version": 1,
+ "marker": "[JoinLag185]",
+ "bundle": "v185",
+ "testroot": "/home/user/scratch/ex",
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "LeaderboardCore"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "lb_01_lazy",
+    "lb_02_render",
+    "lb_03_destroy",
+    "lb_04_findme"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "UGCLiveFeedClient"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "lf_01_dim",
+    "lf_02_view",
+    "lf_03_scrollui",
+    "lf_04_wheel"
+   ]
+  },
+  {
+   "path": [
+    "ServerScriptService",
+    "UGCLiveFeedServer"
+   ],
+   "class": "Script",
+   "edits": [
+    "sv_01_time"
+   ]
+  }
+ ],
+ "creates": [
+  {
+   "parent": [
+    "StarterPlayer",
+    "StarterPlayerScripts"
+   ],
+   "name": "JoinLagProbe185",
+   "class": "LocalScript",
+   "file": "JoinLagProbe185.client.lua"
+  }
+ ]
+}

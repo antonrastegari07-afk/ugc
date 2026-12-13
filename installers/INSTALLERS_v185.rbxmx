@@ -1,0 +1,946 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<Item class="Folder" referent="RBX0">
+		<Properties>
+			<string name="Name">INSTALLERS_v185</string>
+		</Properties>
+		<Item class="ModuleScript" referent="RBX1">
+			<Properties>
+				<string name="Name">_Core</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	🛠️ _Core — moteur d'installation commun (ModuleScript, ne tourne JAMAIS en jeu)
+
+	Utilisé par les autres modules de ce dossier, depuis la barre de commande de Studio.
+
+	GARANTIES
+	  • TOUT OU RIEN : chaque modification est d'abord préparée en mémoire. Si UN SEUL
+	    repère n'est pas trouvé exactement une fois (ton script est différent de la version
+	    analysée), l'installation s'arrête et AUCUN script n'est touché.
+	  • SAUVEGARDE : chaque script modifié est copié dans ServerStorage ▸ BACKUP_<nom>_v<version>
+	    avant d'être changé (les scripts dans ServerStorage ne s'exécutent jamais).
+	  • RELANÇABLE : déjà installé → il le dit et ne fait rien.
+	  • DÉSINSTALLABLE : ("uninstall") retire exactement ce qui a été ajouté, sans toucher
+	    à tes autres modifications. Si c'est impossible, il te le dit (rien n'est changé).
+	  • Ctrl+Z possible juste après.
+--]]
+
+local Core = {}
+
+local RunService    = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+local CHS           = game:GetService("ChangeHistoryService")
+local okSES, SES    = pcall(function() return game:GetService("ScriptEditorService") end)
+
+local function line() print(string.rep("─", 60)) end
+
+local function resolve(path)
+	local ok, cur = pcall(function() return game:GetService(path[1]) end)
+	if not ok or not cur then return nil, "service introuvable : " .. tostring(path[1]) end
+	for i = 2, #path do
+		local hits = {}
+		for _, c in ipairs(cur:GetChildren()) do
+			if c.Name == path[i] then table.insert(hits, c) end
+		end
+		if #hits == 0 then return nil, "introuvable : " .. table.concat(path, " ▸ ", 1, i) end
+		if #hits > 1 then
+			return nil, string.format("%d objets portent le même nom : %s", #hits, table.concat(path, " ▸ ", 1, i))
+		end
+		cur = hits[1]
+	end
+	return cur
+end
+
+local function count(s, sub)
+	local n, i = 0, 1
+	while true do
+		local a, b = string.find(s, sub, i, true)
+		if not a then return n end
+		n += 1
+		i = b + 1
+	end
+end
+
+local function replaceOnce(s, find, rep)
+	local a, b = string.find(s, find, 1, true)
+	return string.sub(s, 1, a - 1) .. rep .. string.sub(s, b + 1)
+end
+
+local function readSource(inst)
+	local src
+	if okSES and SES then
+		local ok, s = pcall(function() return SES:GetEditorSource(inst) end)
+		if ok and type(s) == "string" then src = s end
+	end
+	if not src then src = inst.Source end
+	return (string.gsub(src, "\r\n", "\n"))
+end
+
+local function writeSource(inst, src)
+	if okSES and SES then
+		pcall(function()
+			SES:UpdateSourceAsync(inst, function() return src end)
+		end)
+		if readSource(inst) == src then return true end
+	end
+	pcall(function() inst.Source = src end)
+	return readSource(inst) == src
+end
+
+local function pathText(path) return table.concat(path, " ▸ ") end
+
+-- Script trouvé par son CONTENU (quand plusieurs dossiers portent le même nom) :
+-- sous `root`, le script nommé `name` dont le code contient `contains`. Il en faut exactement 1.
+local function search(sp)
+	local root, err = resolve(sp.root)
+	if not root then return nil, err end
+	local hits = {}
+	for _, d in ipairs(root:GetDescendants()) do
+		if d.Name == sp.name and d:IsA(sp.class or "LuaSourceContainer") then
+			local ok, src = pcall(readSource, d)
+			if ok and string.find(src, sp.contains, 1, true) then table.insert(hits, d) end
+		end
+	end
+	if #hits ~= 1 then
+		return nil, string.format("%d script(s) « %s » contenant « %s » sous %s (il en faut exactement 1)",
+			#hits, sp.name, sp.contains, pathText(sp.root))
+	end
+	return hits[1]
+end
+
+-- Prépare toutes les modifications EN MÉMOIRE (rien n'est écrit ici)
+local function prepare(spec, reverse)
+	local plan, installed, missing = {}, 0, 0
+	-- vérification préalable (ex. : une ancienne version doit d'abord être désinstallée)
+	if spec.hook and spec.hook.precheck then
+		local okP, e = pcall(spec.hook.precheck, reverse)
+		if not okP then return nil, tostring(e) end
+		if e then return nil, e end
+	end
+	for _, t in ipairs(spec.targets or {}) do
+		local inst, err
+		if t.search then inst, err = search(t.search) else inst, err = resolve(t.path) end
+		if not inst then return nil, err end
+		if t.class and not inst:IsA(t.class) then
+			return nil, string.format("%s n'est pas un %s", pathText(t.path), t.class)
+		end
+		local src = readSource(inst)
+		local has = string.find(src, spec.marker, 1, true) ~= nil
+		if has then installed += 1 else missing += 1 end
+		if has == (not reverse) then
+			-- installer : déjà là → rien à faire ; désinstaller : pas là → rien à faire
+			table.insert(plan, { inst = inst, t = t, skip = true })
+		else
+			local new = src
+			local edits = t.edits
+			for k = 1, #edits do
+				local idx = reverse and (#edits - k + 1) or k
+				local e = edits[idx]
+				local from = reverse and e.replace or e.find
+				local to   = reverse and e.find or e.replace
+				local n = count(new, from)
+				if n ~= 1 then
+					return nil, string.format(
+						"%s : le repère n°%d est présent %d fois (il en faut exactement 1).\n"
+							.. "   → ton script n'est pas identique à la version analysée. RIEN n'a été modifié.\n"
+							.. "   Début du repère : %q",
+						pathText(t.path), idx, n, string.sub(from, 1, 90))
+				end
+				new = replaceOnce(new, from, to)
+			end
+			table.insert(plan, { inst = inst, t = t, old = src, new = new })
+		end
+	end
+	for _, c in ipairs(spec.creates or {}) do
+		local parent, err = resolve(c.parent)
+		if not parent then return nil, err end
+		local existing = parent:FindFirstChild(c.name)
+		local mine = existing and existing:GetAttribute("InstalledBy") == spec.id
+		if existing and not mine then
+			return nil, string.format("%s ▸ %s existe déjà et n'a pas été créé par cet installeur. "
+				.. "Renomme-le ou supprime-le, puis relance.", pathText(c.parent), c.name)
+		end
+		if mine then installed += 1 else missing += 1 end
+		table.insert(plan, { create = c, parent = parent, existing = existing })
+	end
+	-- étape spéciale (réglages d'objets de l'interface, pas de code) : vérifiée ici, appliquée plus bas
+	if spec.hook then
+		local ok, st = pcall(spec.hook.prepare, reverse)
+		if not ok or type(st) ~= "table" then return nil, tostring(not ok and st or "étape spéciale illisible") end
+		if st.err then return nil, st.err end
+		if st.installed then installed += 1 else missing += 1 end
+		table.insert(plan, { hook = st })
+	end
+	return plan, nil, installed, missing
+end
+
+local function backupFolder(spec)
+	local name = string.format("BACKUP_%s_v%s", spec.id, tostring(spec.version))
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = Instance.new("Folder")
+		f.Name = name
+		f.Parent = ServerStorage
+	end
+	return f
+end
+
+local function beginRec(name)
+	local ok, id = pcall(function() return CHS:TryBeginRecording(name) end)
+	if ok and id then return id end
+	pcall(function() CHS:SetWaypoint("Avant " .. name) end)
+	return nil
+end
+local function endRec(id, name)
+	if id then
+		pcall(function() CHS:FinishRecording(id, Enum.FinishRecordingOperation.Commit) end)
+	else
+		pcall(function() CHS:SetWaypoint("Après " .. name) end)
+	end
+end
+
+local function install(spec, dry)
+	local plan, err, installed, missing = prepare(spec, false)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE :\n   " .. err)
+		return false
+	end
+	if missing == 0 then
+		print("✅ " .. spec.title .. " est déjà installé. Rien à faire.")
+		return true
+	end
+	if installed > 0 then
+		warn("⛔ " .. spec.title .. " semble installé à moitié (" .. installed .. " élément(s) déjà présent(s)).\n"
+			.. "   Lance d'abord la désinstallation (\"uninstall\"), puis réinstalle. Rien n'a été modifié.")
+		return false
+	end
+	if dry then
+		print("🔎 " .. spec.title .. " — vérification OK : tous les repères ont été trouvés, l'installation peut se faire.")
+		for _, p in ipairs(plan) do
+			if p.create then print("   ➕ créera  " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+			elseif p.hook then for _, l in ipairs(p.hook.lines or {}) do print("   " .. l) end
+			elseif not p.skip then print("   ✏️ modifiera " .. pathText(p.t.path)) end
+		end
+		return true
+	end
+
+	local rec = beginRec(spec.id)
+	local folder = backupFolder(spec)
+	local written = {}
+	local ok = true
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			local bname = table.concat(p.t.path, " _ ")
+			local old = folder:FindFirstChild(bname)
+			if old then old:Destroy() end
+			local b = p.inst:Clone()
+			pcall(function() b.Disabled = true end)
+			b.Name = bname
+			b:SetAttribute("BackupOf", pathText(p.t.path))
+			b:SetAttribute("BackupAt", os.date("%Y-%m-%d %H:%M"))
+			for _, ch in ipairs(b:GetChildren()) do ch:Destroy() end
+			b.Parent = folder
+			if writeSource(p.inst, p.new) then
+				table.insert(written, p)
+			else
+				ok = false
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+				break
+			end
+		end
+	end
+	if not ok then
+		for _, p in ipairs(written) do writeSource(p.inst, p.old) end
+		endRec(rec, spec.id)
+		warn("⛔ " .. spec.title .. " — installation ANNULÉE, les scripts ont été remis comme avant.")
+		return false
+	end
+	for _, p in ipairs(plan) do
+		if p.create and not p.existing then
+			local c = p.create
+			local inst = Instance.new(c.class)
+			inst.Name = c.name
+			inst.Source = c.source
+			inst:SetAttribute("InstalledBy", spec.id)
+			inst:SetAttribute("InstalledVersion", spec.version)
+			inst.Parent = p.parent
+		end
+	end
+	local hookLines = {}
+	for _, p in ipairs(plan) do
+		if p.hook then
+			local okH, res = pcall(spec.hook.apply)
+			if okH then hookLines = res or {} else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id)
+
+	line()
+	print("✅ " .. spec.title .. " — INSTALLÉ (v" .. tostring(spec.version) .. ")")
+	for _, p in ipairs(plan) do
+		if p.create then
+			print("   ➕ créé     " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook then
+			for _, l in ipairs(hookLines) do print("   " .. l) end
+		elseif not p.skip then
+			print("   ✏️ modifié  " .. pathText(p.t.path) .. "  (" .. #p.t.edits .. " changement(s), repère " .. spec.marker .. ")")
+		end
+	end
+	print("   💾 copies d'origine : ServerStorage ▸ " .. folder.Name)
+	print("   ↩️ pour retirer : require(<ce module>)(\"uninstall\")")
+	print("   ⚠️ pense à PUBLIER le jeu pour que ça arrive sur les serveurs.")
+	line()
+	return true
+end
+
+local function uninstall(spec)
+	local plan, err, installed = prepare(spec, true)
+	if not plan then
+		warn("⛔ " .. spec.title .. " — désinstallation ANNULÉE :\n   " .. err
+			.. "\n   (Les copies d'origine sont toujours dans ServerStorage ▸ BACKUP_" .. spec.id .. "_v" .. tostring(spec.version) .. ")")
+		return false
+	end
+	if installed == 0 then
+		print("ℹ️ " .. spec.title .. " n'est pas installé. Rien à faire.")
+		return true
+	end
+	local rec = beginRec(spec.id .. " uninstall")
+	for _, p in ipairs(plan) do
+		if p.inst and not p.skip then
+			if not writeSource(p.inst, p.new) then
+				warn("⛔ Écriture impossible dans " .. pathText(p.t.path))
+			else
+				print("   ↩️ remis comme avant : " .. pathText(p.t.path))
+			end
+		elseif p.create and p.existing then
+			p.existing.Parent = nil
+			print("   🗑️ retiré : " .. pathText(p.create.parent) .. " ▸ " .. p.create.name)
+		elseif p.hook and p.hook.installed then
+			local okH, res = pcall(spec.hook.revert)
+			if okH then for _, l in ipairs(res or {}) do print("   " .. l) end
+			else warn("⚠️ étape spéciale : " .. tostring(res)) end
+		end
+	end
+	endRec(rec, spec.id .. " uninstall")
+	print("✅ " .. spec.title .. " — DÉSINSTALLÉ")
+	return true
+end
+
+function Core.run(spec, mode)
+	if RunService:IsRunning() then
+		warn("⛔ Arrête d'abord le test (bouton Stop), puis relance la commande.")
+		return false
+	end
+	mode = string.lower(tostring(mode or "install"))
+	if mode == "uninstall" then return uninstall(spec) end
+	if mode == "check" then return install(spec, true) end
+	return install(spec, false)
+end
+
+return Core]]></ProtectedString>
+			</Properties>
+		</Item>
+		<Item class="ModuleScript" referent="RBX2">
+			<Properties>
+				<string name="Name">JoinLag185</string>
+				<ProtectedString name="Source"><![CDATA[--[[
+	JoinLag185 — arrivée moins laggy (leaderboards construits petit à petit) + board live UGC réparé  —  installeur v185
+
+	Barre de commande (Affichage ▸ Barre de commande), colle UNE de ces lignes puis Entrée :
+		require(game.ServerStorage.INSTALLERS_v185.JoinLag185)("check")      -- vérifie sans rien changer
+		require(game.ServerStorage.INSTALLERS_v185.JoinLag185)()               -- installe
+		require(game.ServerStorage.INSTALLERS_v185.JoinLag185)("uninstall")  -- retire
+]]
+local Core = require(script.Parent._Core)
+local SPEC = {
+	id = "JoinLag185", title = "JoinLag185 — arrivée moins laggy (leaderboards construits petit à petit) + board live UGC réparé",
+	version = 1, marker = "[JoinLag185]",
+	targets = {
+		{ path = { "ReplicatedStorage", "LeaderboardCore" }, class = "ModuleScript", edits = {
+			{ -- lb_01_lazy
+				find = [=[
+function ListView:showEmpty(text)
+	for i = #self.entries, 1, -1 do
+		self.entries[i].holder:Destroy()
+		self.entries[i] = nil
+	end
+	self:_message(text or "No data yet...")
+end]=],
+				replace = [=[
+-- [JoinLag185] ⚡ LIGNES CONSTRUITES PAR PAGES
+--   Avant : chaque board construisait ses 100 lignes d'un coup (~50 éléments par ligne),
+--   et il y a 12 boards → ~60 000 éléments d'interface à l'arrivée = gros freeze.
+--   Maintenant : seulement les lignes visibles (+ une marge), la suite se construit
+--   quand tu scrolles vers le bas. Les lignes déjà construites sont réutilisées.
+local function lazyPage(view)
+	local sc = view.scroll
+	local h = (sc and sc.Parent and sc.AbsoluteWindowSize.Y) or 0
+	if h <= 0 then return 20 end
+	local rowH = (tonumber(view.cfg.entryHeight) or 68) + 8
+	return math.max(math.ceil(h / rowH) + 4, 12)
+end
+
+-- presque en bas de la liste et il reste des lignes à construire → une page de plus
+function ListView:_lazyMore()
+	local list, sc = self.lastList, self.scroll
+	if not list or not sc or not sc.Parent then return end
+	local n = math.min(#list, self.cfg.topSize + (tonumber(list.extra) or 0))
+	local built = #self.entries
+	if built >= n then return end
+	local win = sc.AbsoluteWindowSize.Y
+	if win <= 0 then return end   -- panneau pas encore affiché : on attend
+	local last = self.entries[built]
+	local rowH = (last and last.holder.Parent and last.holder.AbsoluteSize.Y or 0)
+	if rowH <= 0 then rowH = (tonumber(self.cfg.entryHeight) or 68) end
+	local left = sc.AbsoluteCanvasSize.Y - (sc.CanvasPosition.Y + win)
+	if left > (rowH + 8) * 3 then return end
+	self._want = built + lazyPage(self)
+	self:render(list)
+end
+
+-- revérifie juste après la mise en page (la taille du canvas se met à jour un peu après)
+function ListView:_lazyKick()
+	if self._lazyPending then return end
+	self._lazyPending = true
+	task.delay(0.25, function()
+		self._lazyPending = false
+		self:_lazyMore()
+	end)
+end
+
+-- construit les lignes jusqu'à celle de ce joueur (FIND ME) ; true si quelque chose a été construit
+function ListView:ensureUser(userId)
+	local list = self.lastList
+	if not list or not userId then return false end
+	local n = math.min(#list, self.cfg.topSize + (tonumber(list.extra) or 0))
+	for i = #self.entries + 1, n do
+		local d = list[i]
+		if type(d) == "table" and d.userId == userId then
+			self._want = math.max(self._want or 0, i + 2)
+			self:render(list)
+			return #self.entries >= i
+		end
+	end
+	return false
+end
+
+function ListView:showEmpty(text)
+	for i = #self.entries, 1, -1 do
+		self.entries[i].holder:Destroy()
+		self.entries[i] = nil
+	end
+	self._want = nil   -- [JoinLag185]
+	self:_message(text or "No data yet...")
+end]=],
+			},
+			{ -- lb_02_render
+				find = [=[
+	for i = 1, n do
+		local E = self.entries[i]
+		-- vue filtrée (FRIENDS) : on garde la VRAIE place du joueur dans le classement
+		local rank = (self.useDataRank and tonumber(list[i].rank)) or i
+		if not E then
+			E = buildEntry(cfg, self.scroll, i)
+			self.entries[i] = E
+			applyEntry(E, rank, list[i])
+			playIntro(E, i)              -- B4 : seulement les nouvelles entries
+		else
+			applyEntry(E, rank, list[i]) -- refresh silencieux, aucun flash
+		end
+	end
+
+	for i = #self.entries, n + 1, -1 do
+		self.entries[i].holder:Destroy()
+		self.entries[i] = nil
+	end
+end]=],
+				replace = [=[
+	-- [JoinLag185] ⚡ seulement les lignes visibles (+ une marge) ; la suite se construit en scrollant
+	local target   = math.min(n, math.max(self._want or 0, #self.entries, lazyPage(self)))
+	local firstNew = nil
+	for i = 1, target do
+		local E = self.entries[i]
+		-- vue filtrée (FRIENDS) : on garde la VRAIE place du joueur dans le classement
+		local rank = (self.useDataRank and tonumber(list[i].rank)) or i
+		if not E then
+			E = buildEntry(cfg, self.scroll, i)
+			self.entries[i] = E
+			applyEntry(E, rank, list[i])
+			firstNew = firstNew or i
+			playIntro(E, i - firstNew + 1)   -- B4 + [JoinLag185] : une page ajoutée apparaît tout de suite
+		else
+			applyEntry(E, rank, list[i]) -- refresh silencieux, aucun flash
+		end
+	end
+
+	for i = #self.entries, n + 1, -1 do
+		self.entries[i].holder:Destroy()
+		self.entries[i] = nil
+	end
+
+	-- [JoinLag185] écoute du scroll (une fois par vue) + vérification après la mise en page
+	if not self._lazyConn and self.scroll then
+		self._lazyConn = self.scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+			self:_lazyMore()
+		end)
+	end
+	if #self.entries < n then self:_lazyKick() end
+end]=],
+			},
+			{ -- lb_03_destroy
+				find = [=[
+function ListView:destroy()
+	for i = #self.entries, 1, -1 do]=],
+				replace = [=[
+function ListView:destroy()
+	if self._lazyConn then self._lazyConn:Disconnect(); self._lazyConn = nil end   -- [JoinLag185]
+	self._want = nil
+	for i = #self.entries, 1, -1 do]=],
+			},
+			{ -- lb_04_findme
+				find = [=[
+	local function scrollToMe(b)
+		local me = LocalPlayer and LocalPlayer.UserId
+		for _, E in ipairs(b.view.entries) do]=],
+				replace = [=[
+	local function scrollToMe(b, again)
+		local me = LocalPlayer and LocalPlayer.UserId
+		-- [JoinLag185] ta ligne n'est peut-être pas encore construite (lignes construites en scrollant) :
+		--   on la construit, puis on scrolle dessus deux images plus tard (le temps du UIListLayout)
+		if not again and me and b.view.ensureUser and b.view:ensureUser(me) then
+			task.spawn(function()
+				RunService.Heartbeat:Wait() ; RunService.Heartbeat:Wait()
+				if b.scroll.Parent then scrollToMe(b, true) end
+			end)
+			return true
+		end
+		for _, E in ipairs(b.view.entries) do]=],
+			},
+		} },
+		{ path = { "StarterPlayer", "StarterPlayerScripts", "UGCLiveFeedClient" }, class = "LocalScript", edits = {
+			{ -- lf_01_dim
+				find = [=[
+	local dim = Instance.new("Frame")
+	dim.Name                   = "Age"
+	dim.Size                   = UDim2.new(1, 0, 1, 0)
+	dim.BackgroundColor3       = P.bgB
+	dim.BackgroundTransparency = 1
+	dim.BorderSizePixel        = 0
+	dim.ZIndex                 = 15
+	dim:SetAttribute("NoFade", true)
+	dim.Parent                 = body
+	Instance.new("UICorner", dim).CornerRadius = UDim.new(0, 12)
+	E.dim = dim]=],
+				replace = [=[
+	-- [JoinLag185] cadre « Age » retiré : il restait toujours invisible (2 éléments de moins par ligne)]=],
+			},
+			{ -- lf_02_view
+				find = [=[
+function View.new(scroll, msgLbl, footerLbl)
+	return setmetatable({ scroll = scroll, msg = msgLbl, footer = footerLbl, byId = {}, loaded = false }, View)
+end
+
+function View:sync(list)
+	if not self.scroll.Parent then return end
+	local keep, firstLoad = {}, not self.loaded
+	local n = math.min(#list, CFG.maxShown)
+	for i = 1, n do
+		local item = list[i]
+		keep[item.id] = true
+		local E = self.byId[item.id]
+		if not E then
+			E = buildEntry(self.scroll, item)
+			self.byId[item.id] = E
+			E.holder.LayoutOrder = i
+			applyStyle(E)
+			if firstLoad then playIntro(E, i) else playNew(E) end
+		end
+		E.holder.LayoutOrder = i
+		-- toutes les lignes gardent la même luminosité (plus de fondu vers le bas)
+		E.dim.BackgroundTransparency = 1
+	end
+	for id, E in pairs(self.byId) do
+		if not keep[id] then
+			self.byId[id] = nil
+			removeEntry(E, not firstLoad)
+		end
+	end
+	self.loaded = true
+	self.msg.Visible = (n == 0)
+	-- le texte n'apparaît que quand la liste est pleine (20 redeems)
+	if self.footer then self.footer.Visible = (n >= CFG.maxShown) end
+end
+]=],
+				replace = [=[
+-- [JoinLag185] ⚡ lignes construites par pages : seulement ce qui se voit (+ une marge),
+--   la suite se construit quand tu scrolles vers le bas (avant : les 50 lignes d'un coup, ×2 boards).
+local function lfPage(scroll)
+	local h = scroll.Parent and scroll.AbsoluteWindowSize.Y or 0
+	if h <= 0 then return 12 end
+	return math.max(math.ceil(h / (CFG.entryHeight + 12)) + 4, 10)
+end
+
+function View.new(scroll, msgLbl, footerLbl)
+	local self = setmetatable({ scroll = scroll, msg = msgLbl, footer = footerLbl, byId = {}, loaded = false,
+		want = 0, built = 0, total = 0 }, View)
+	-- [JoinLag185] presque en bas → une page de plus
+	scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(function() self:more() end)
+	return self
+end
+
+function View:sync(list)
+	if not self.scroll.Parent then return end
+	self.list = list
+	local keep, firstLoad = {}, not self.loaded
+	local total = math.min(#list, CFG.maxShown)
+	local n = math.min(total, math.max(self.want, lfPage(self.scroll)))   -- [JoinLag185]
+	local firstNew = nil
+	for i = 1, n do
+		local item = list[i]
+		keep[item.id] = true
+		local E = self.byId[item.id]
+		if not E then
+			E = buildEntry(self.scroll, item)
+			self.byId[item.id] = E
+			E.holder.LayoutOrder = i
+			applyStyle(E)
+			if firstLoad or self.extending then
+				firstNew = firstNew or i
+				playIntro(E, i - firstNew + 1)   -- [JoinLag185] une page ajoutée apparaît tout de suite
+			else
+				playNew(E)
+			end
+		end
+		E.holder.LayoutOrder = i
+	end
+	-- [JoinLag185] une ligne simplement poussée sous la page (toujours dans le fil) part sans animation
+	local pushed = {}
+	for i = n + 1, total do pushed[list[i].id] = true end
+	for id, E in pairs(self.byId) do
+		if not keep[id] then
+			self.byId[id] = nil
+			removeEntry(E, not firstLoad and not pushed[id])
+		end
+	end
+	self.built, self.total = n, total
+	self.loaded = true
+	self.msg.Visible = (total == 0)
+	-- le texte n'apparaît que quand la liste est pleine ET entièrement affichée
+	if self.footer then self.footer.Visible = (total >= CFG.maxShown and n >= total) end
+	if n < total then self:kick() end
+end
+
+-- [JoinLag185] presque en bas de la liste et il reste des redeems à afficher → une page de plus
+function View:more()
+	local sc = self.scroll
+	if not self.list or not sc.Parent then return end
+	if self.built >= self.total then return end
+	local win = sc.AbsoluteWindowSize.Y
+	if win <= 0 then return end
+	local left = sc.AbsoluteCanvasSize.Y - (sc.CanvasPosition.Y + win)
+	if left > (CFG.entryHeight + 12) * 3 then return end
+	self.want = self.built + lfPage(sc)
+	self.extending = true
+	self:sync(self.list)
+	self.extending = false
+end
+
+-- [JoinLag185] revérifie juste après la mise en page
+function View:kick()
+	if self.kicking then return end
+	self.kicking = true
+	task.delay(0.25, function()
+		self.kicking = false
+		self:more()
+	end)
+end
+]=],
+			},
+			{ -- lf_03_scrollui
+				find = [=[
+	local fc = Instance.new("UITextSizeConstraint", footer)
+	fc.MaxTextSize = 22; fc.MinTextSize = 10
+
+	return { content = content, scroll = scroll, msg = msg, footer = footer }]=],
+				replace = [=[
+	local fc = Instance.new("UITextSizeConstraint", footer)
+	fc.MaxTextSize = 22; fc.MinTextSize = 10
+
+	-- [JoinLag185] 🖱️ SCROLL SUR TOUS LES APPAREILS
+	--   barre plus épaisse (facile à attraper) + flèches ▲ ▼ (tactile, souris) dans la marge de droite.
+	--   Les flèches n'apparaissent que quand on peut aller dans ce sens.
+	scroll.ScrollBarThickness         = 14
+	scroll.ScrollBarImageTransparency = 0.15
+	pad.PaddingRight                  = UDim.new(0, 64)
+	local STEP = (CFG.entryHeight + 12) * 3
+	local SCROLL_INFO = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local function arrow(txt, dir)
+		local bt = Instance.new("TextButton")
+		bt.Name                   = dir < 0 and "ScrollUp" or "ScrollDown"
+		bt.AnchorPoint            = Vector2.new(1, dir < 0 and 0 or 1)
+		bt.Position               = dir < 0 and UDim2.new(1, -18, 0, 14) or UDim2.new(1, -18, 1, -14)
+		bt.Size                   = UDim2.fromOffset(40, 40)
+		bt.BackgroundColor3       = P.cardEdge
+		bt.BackgroundTransparency = 0.1
+		bt.BorderSizePixel        = 0
+		bt.AutoButtonColor        = true
+		bt.Selectable             = false
+		bt.Text                   = txt
+		bt.TextColor3             = P.white
+		bt.TextScaled             = true
+		bt.Font                   = Enum.Font.GothamBold
+		bt.ZIndex                 = 40
+		bt.Visible                = false
+		bt.Parent                 = content
+		Instance.new("UICorner", bt).CornerRadius = UDim.new(1, 0)
+		local st = Instance.new("UIStroke")
+		st.Color, st.Thickness, st.Transparency = P.accent, 2, 0.3
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		st.Parent = bt
+		local tp = Instance.new("UIPadding")
+		tp.PaddingTop, tp.PaddingBottom = UDim.new(0, 9), UDim.new(0, 9)
+		tp.Parent = bt
+		bt.Activated:Connect(function()
+			local maxY = math.max(0, scroll.AbsoluteCanvasSize.Y - scroll.AbsoluteWindowSize.Y)
+			local y = math.clamp(scroll.CanvasPosition.Y + dir * STEP, 0, maxY)
+			tween(scroll, SCROLL_INFO, { CanvasPosition = Vector2.new(0, y) })
+		end)
+		return bt
+	end
+	local up, down = arrow("▲", -1), arrow("▼", 1)
+	local function refreshArrows()
+		local maxY = math.max(0, scroll.AbsoluteCanvasSize.Y - scroll.AbsoluteWindowSize.Y)
+		local y = scroll.CanvasPosition.Y
+		up.Visible   = y > 2
+		down.Visible = y < maxY - 2
+	end
+	scroll:GetPropertyChangedSignal("CanvasPosition"):Connect(refreshArrows)
+	scroll:GetPropertyChangedSignal("AbsoluteCanvasSize"):Connect(refreshArrows)
+	scroll:GetPropertyChangedSignal("AbsoluteWindowSize"):Connect(refreshArrows)
+	task.defer(refreshArrows)
+
+	return { content = content, scroll = scroll, msg = msg, footer = footer }]=],
+			},
+			{ -- lf_04_wheel
+				find = [=[
+Workspace.DescendantAdded:Connect(function(d)
+	if isBoard(d) then
+		task.wait(0.3)
+		initBoard(d)
+	end
+end)]=],
+				replace = [=[
+Workspace.DescendantAdded:Connect(function(d)
+	if isBoard(d) then
+		task.wait(0.3)
+		initBoard(d)
+	end
+end)
+
+-- [JoinLag185] 🖱️ MOLETTE SUR LE PANNEAU
+--   Si la molette n'a pas déjà été prise par une interface, et que la souris vise le panneau
+--   (face affichée, à moins de 120 studs, rien devant) : la liste défile et la caméra ne zoome pas.
+--   Partout ailleurs (pas sur le panneau, menu sous la souris, souris bloquée en 1re personne /
+--   shift lock) : on laisse passer, rien ne change.
+do
+	local UIS        = game:GetService("UserInputService")
+	local CAS        = game:GetService("ContextActionService")
+	local GuiService = game:GetService("GuiService")
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Exclude
+
+	local function screenUiUnder(x, y)
+		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		if not pg then return false end
+		local ok, objs = pcall(function() return pg:GetGuiObjectsAtPosition(x, y) end)
+		if not ok or type(objs) ~= "table" then return false end
+		for _, o in ipairs(objs) do
+			if o.Visible and o:FindFirstAncestorOfClass("ScreenGui")
+				and (o:IsA("ScrollingFrame") or o:IsA("GuiButton") or (o.Active and o.BackgroundTransparency < 1)) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function boardUnderMouse()
+		if UIS.MouseBehavior ~= Enum.MouseBehavior.Default then return nil end
+		local cam = Workspace.CurrentCamera
+		if not cam or #boards == 0 then return nil end
+		local m = UIS:GetMouseLocation()
+		local inset = GuiService:GetGuiInset()
+		if screenUiUnder(m.X - inset.X, m.Y - inset.Y) then return nil end
+		local ray = cam:ViewportPointToRay(m.X, m.Y)
+		local ch = LocalPlayer.Character
+		rp.FilterDescendantsInstances = ch and { ch } or {}
+		local hit = Workspace:Raycast(ray.Origin, ray.Direction * 120, rp)
+		if not hit then return nil end
+		for _, b in ipairs(boards) do
+			if b.part == hit.Instance and b.surfaceGui.Enabled and b.scroll.Parent then
+				local nrm = b.part.CFrame:VectorToWorldSpace(Vector3.FromNormalId(b.surfaceGui.Face))
+				if nrm:Dot(hit.Normal) > 0.5 then return b end
+			end
+		end
+		return nil
+	end
+
+	CAS:BindActionAtPriority("UGCLiveWheel185", function(_, state, input)
+		if state ~= Enum.UserInputState.Change then return Enum.ContextActionResult.Pass end
+		local ok, b = pcall(boardUnderMouse)
+		if not ok or not b then return Enum.ContextActionResult.Pass end
+		local sc = b.scroll
+		local maxY = math.max(0, sc.AbsoluteCanvasSize.Y - sc.AbsoluteWindowSize.Y)
+		local step = (CFG.entryHeight + 12) * 1.5
+		local y = math.clamp(sc.CanvasPosition.Y - input.Position.Z * step, 0, maxY)
+		sc.CanvasPosition = Vector2.new(0, y)
+		return Enum.ContextActionResult.Sink
+	end, false, Enum.ContextActionPriority.High.Value, Enum.UserInputType.MouseWheel)
+end]=],
+			},
+		} },
+		{ path = { "ServerScriptService", "UGCLiveFeedServer" }, class = "Script", edits = {
+			{ -- sv_01_time
+				find = [=[
+	local item = {
+		id = entry.id or HttpService:GenerateGUID(false),
+		u  = uid,
+		n  = resolveName(uid, entry),
+		a  = aid,
+		an = entry.an or ("UGC " .. aid),
+		t  = DateTime.now().UnixTimestampMillis,   -- [Fixes120] heure du redeem
+	}]=],
+				replace = [=[
+	-- [JoinLag185] 🕒 l'heure est prise AVANT de chercher le nom : quand le joueur est déjà parti,
+	--   la recherche du nom peut prendre quelques secondes et le redeem était classé trop tard.
+	local redeemT = DateTime.now().UnixTimestampMillis
+	local item = {
+		id = entry.id or HttpService:GenerateGUID(false),
+		u  = uid,
+		n  = resolveName(uid, entry),
+		a  = aid,
+		an = entry.an or ("UGC " .. aid),
+		t  = redeemT,   -- [Fixes120] heure du redeem
+	}]=],
+			},
+		} },
+	},
+	creates = {
+		{ parent = { "StarterPlayer", "StarterPlayerScripts" }, name = "JoinLagProbe185", class = "LocalScript",
+			source = [=[
+--════════════════════════════════════════════════════════════════════════════
+-- 🔬 JOIN LAG PROBE v185   [JoinLag185]   (LocalScript, StarterPlayerScripts)
+--   Sert UNIQUEMENT aux admins : pour tous les autres joueurs le script s'arrête
+--   à la 1re ligne (zéro coût).
+--   Comme la sonde 184 (60 premières secondes, seconde par seconde, console F9),
+--   mais elle dit en plus QUI crée les éléments d'interface : le nom de chaque
+--   écran / panneau du PlayerGui (ex. « LB_PointsLeaderboard » = un leaderboard).
+--   Les interfaces réservées aux admins sont marquées [admin] : un joueur normal
+--   ne les reçoit pas, il faut les ignorer.
+--   Ne modifie rien dans le jeu, ne parle pas au serveur.
+--════════════════════════════════════════════════════════════════════════════
+local Players = game:GetService("Players")
+local ADMIN = {
+	[3203521470] = true, [11017023724] = true, [8456613930] = true,
+	[8142402169] = true, [10420404767] = true,
+}
+local me = Players.LocalPlayer
+if not me or not ADMIN[me.UserId] then return end
+
+-- la sonde 184 (si elle est encore là) s'arrête : une seule mesure à la fois
+local old = script.Parent and script.Parent:FindFirstChild("JoinLagProbe184")
+if old and old:IsA("LocalScript") then old.Disabled = true end
+
+local RunService = game:GetService("RunService")
+local Stats = game:GetService("Stats")
+
+local DURATION = 60
+local ADMIN_GUI = {
+	AdminTools = true, AdminPanel = true, AC_Detail = true,
+	AdminPurchaseSummary = true, AdminReplayUI = true,
+}
+local t0 = os.clock()
+local rows = {}
+local cur = { worst = 0, frames = 0, ws = 0, gui = 0, by = {} }
+local total = { ws = 0, gui = 0, by = {} }
+
+local function mem()
+	local ok, v = pcall(function() return Stats:GetTotalMemoryUsageMb() end)
+	return ok and v or 0
+end
+local function recv()
+	local ok, v = pcall(function() return Stats.DataReceiveKbps end)
+	return ok and v or 0
+end
+local function label(name)
+	if ADMIN_GUI[name] then return name .. " [admin]" end
+	return name
+end
+local function top(by, k)
+	local arr = {}
+	for name, c in pairs(by) do table.insert(arr, { name, c }) end
+	table.sort(arr, function(a, b) return a[2] > b[2] end)
+	local out = {}
+	for i = 1, math.min(k, #arr) do
+		out[i] = string.format("%s %d", label(arr[i][1]), arr[i][2])
+	end
+	return table.concat(out, ", "), arr
+end
+
+local conns = {}
+table.insert(conns, workspace.DescendantAdded:Connect(function() cur.ws += 1 end))
+local pg = me:WaitForChild("PlayerGui", 10)
+if pg then
+	table.insert(conns, pg.DescendantAdded:Connect(function(d)
+		cur.gui += 1
+		-- remonte jusqu'à l'écran / panneau de 1er niveau du PlayerGui
+		local p, guard = d, 0
+		while p and p.Parent and p.Parent ~= pg and guard < 60 do
+			p = p.Parent
+			guard += 1
+		end
+		local name = (p and p.Parent == pg) and p.Name or "?"
+		cur.by[name] = (cur.by[name] or 0) + 1
+	end))
+end
+
+local lastSec = 0
+table.insert(conns, RunService.Heartbeat:Connect(function(dt)
+	cur.frames += 1
+	if dt > cur.worst then cur.worst = dt end
+	local el = os.clock() - t0
+	local sec = math.floor(el)
+	if sec > lastSec then
+		lastSec = sec
+		total.ws += cur.ws
+		total.gui += cur.gui
+		for name, c in pairs(cur.by) do total.by[name] = (total.by[name] or 0) + c end
+		local line = string.format("%3ds | pire image %5.0f ms | %4d img/s | +%5d objets map | +%5d interface | reçu %5.0f Ko/s | mémoire %5.0f Mo",
+			sec, cur.worst * 1000, cur.frames, cur.ws, cur.gui, recv(), mem())
+		if cur.gui >= 100 then
+			line = line .. "\n      ↳ " .. (top(cur.by, 4))
+		end
+		table.insert(rows, line)
+		cur = { worst = 0, frames = 0, ws = 0, gui = 0, by = {} }
+	end
+	if el >= DURATION then
+		for _, c in ipairs(conns) do c:Disconnect() end
+		print("════════ [JoinLagProbe185] 60 premières secondes après l'arrivée ════════")
+		for _, r in ipairs(rows) do print(r) end
+		print(string.format("Total : %d objets de map reçus, %d éléments d'interface créés", total.ws, total.gui))
+		local _, arr = top(total.by, 0)
+		local adminN = 0
+		for _, e in ipairs(arr) do if ADMIN_GUI[e[1]] then adminN += e[2] end end
+		print(string.format("Dont %d dans des interfaces admin (un joueur normal ne les a pas)", adminN))
+		print("Plus gros créateurs d'interface :")
+		for i = 1, math.min(15, #arr) do
+			print(string.format("   %2d. %-34s %6d", i, label(arr[i][1]), arr[i][2]))
+		end
+		print("═══════════════════════════════════════════════════════════════════════")
+	end
+end))]=] },
+	},
+}
+return function(mode) return Core.run(SPEC, mode) end
+]]></ProtectedString>
+			</Properties>
+		</Item>
+	</Item>
+</roblox>
