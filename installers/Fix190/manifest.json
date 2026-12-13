@@ -1,0 +1,86 @@
+{
+ "id": "Fix190",
+ "title": "Fix190 — corrige les effets de bord des fix v184 à v189 (ordre du shop UGC, badges NEW, shop ouvert tôt, notifs 1v1)",
+ "version": 1,
+ "marker": "[Fix190]",
+ "bundle": "v190",
+ "testroot": "/home/user/scratch/ex",
+ "baseline": [
+  {
+   "path": [
+    "StarterGui",
+    "UGCshop",
+    "ShopFrame",
+    " UGC SHOP GENERATOR"
+   ],
+   "folder": "ShopLag186",
+   "edits": [
+    "ug_01_tweens",
+    "ug_02_play"
+   ]
+  },
+  {
+   "path": [
+    "StarterGui",
+    "UGCshop",
+    "ShopFrame",
+    " UGC SHOP GENERATOR"
+   ],
+   "folder": "Lag187",
+   "edits": [
+    "ug_01_skip"
+   ]
+  },
+  {
+   "path": [
+    "StarterGui",
+    "UGCshop",
+    "ShopFrame",
+    " UGC SHOP GENERATOR"
+   ],
+   "folder": "Lag189",
+   "edits": [
+    "ug_01_spread",
+    "ug_02_early",
+    "ug_03_apply"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "1v1 notif player joined and left"
+   ],
+   "folder": "AntiLag184",
+   "edits": [
+    "nc_01_dedupe"
+   ]
+  }
+ ],
+ "targets": [
+  {
+   "path": [
+    "StarterGui",
+    "UGCshop",
+    "ShopFrame",
+    " UGC SHOP GENERATOR"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "ug_01_catchup"
+   ]
+  },
+  {
+   "path": [
+    "StarterPlayer",
+    "StarterPlayerScripts",
+    "1v1 notif player joined and left"
+   ],
+   "class": "LocalScript",
+   "edits": [
+    "nc_01_sens"
+   ]
+  }
+ ],
+ "creates": []
+}
