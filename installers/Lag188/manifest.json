@@ -1,0 +1,37 @@
+{
+ "id": "Lag188",
+ "title": "Lag188 — leaderboards : plus de construction en rafale des 100 lignes quand un tableau sort du streaming",
+ "version": 1,
+ "marker": "[Lag188]",
+ "bundle": "v188",
+ "testroot": "/home/user/scratch/ex",
+ "baseline": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "LeaderboardCore"
+   ],
+   "folder": "JoinLag185",
+   "edits": [
+    "lb_01_lazy",
+    "lb_02_render",
+    "lb_03_destroy",
+    "lb_04_findme"
+   ]
+  }
+ ],
+ "targets": [
+  {
+   "path": [
+    "ReplicatedStorage",
+    "LeaderboardCore"
+   ],
+   "class": "ModuleScript",
+   "edits": [
+    "lb_01_guard",
+    "lb_02_mark"
+   ]
+  }
+ ],
+ "creates": []
+}
